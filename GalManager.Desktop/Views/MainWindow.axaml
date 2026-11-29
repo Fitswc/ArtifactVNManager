@@ -1,0 +1,69 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:GalManager.ViewModels"
+        x:Class="GalManager.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/avalonia-logo.ico"
+        Title="GalManager"
+        Width="850" Height="540" MinWidth="560" MinHeight="380"
+        RequestedThemeVariant="{Binding Theme}">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="16" RowSpacing="12">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <TextBlock Text="GalManager" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Text="{Binding SearchText}"
+                     PlaceholderText="搜索游戏库" IsEnabled="{Binding IsLibrary}" />
+            <ComboBox Grid.Column="2" MinWidth="118" ItemsSource="{Binding ThemeOptions}"
+                      SelectedItem="{Binding SelectedTheme}" IsEnabled="{Binding CanChooseTheme}"
+                      AutomationProperties.Name="界面主题">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ThemeOption">
+                        <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnDefinitions="150,*" ColumnSpacing="16">
+            <ListBox ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedPage}"
+                     AutomationProperties.Name="主导航">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:NavigationPage">
+                        <TextBlock Text="{Binding Title}" />
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <ScrollViewer Grid.Column="1">
+                <StackPanel Spacing="12" Margin="4">
+                    <TextBlock Text="{Binding PageTitle}" Classes="H3" />
+                    <TextBlock Text="{Binding PageMessage}" TextWrapping="Wrap" />
+                    <StackPanel IsVisible="{Binding IsSettings}" IsEnabled="{Binding IsReady}" Spacing="10">
+                        <TextBlock Text="插件管理" Classes="H5" />
+                        <ItemsControl ItemsSource="{Binding PluginOptions}" IsVisible="{Binding HasPlugins}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PluginOption">
+                                    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12" ColumnSpacing="12">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Info.Description}" Classes="Secondary"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" Theme="{DynamicResource SimpleToggleSwitch}"
+                                                      IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding !IsChanging}"
+                                                      AutomationProperties.Name="{Binding Info.Name}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Spacing="4">
+            <TextBlock Text="{Binding Status}" Classes="Secondary" />
+            <TextBlock Text="{Binding Error}" Classes="Danger" TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</Window>

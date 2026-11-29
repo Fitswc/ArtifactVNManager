@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AvaloniaProject">
+    <option name="projectPerEditor">
+      <map>
+        <entry key="GalManager.Desktop/App.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
+        <entry key="GalManager.Desktop/Views/MainWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
+      </map>
+    </option>
+  </component>
+</project>

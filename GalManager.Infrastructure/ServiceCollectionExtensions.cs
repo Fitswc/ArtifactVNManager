@@ -1,0 +1,32 @@
+using System;
+using GalManager.Core.Plugins;
+using GalManager.Infrastructure.Data;
+using GalManager.Infrastructure.Plugins;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace GalManager.Infrastructure;
+
+public static class ServiceCollectionExtensions
+{
+    public static IServiceCollection AddGalManagerInfrastructure(this IServiceCollection services, AppDataPaths paths)
+    {
+        services.AddSingleton(paths);
+        services.AddSingleton<LocalDatabases>();
+        services.AddSingleton<JsonConfigStore>();
+        services.AddSingleton<IPluginHost>(provider => new PluginHostService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<JsonConfigStore>(),
+            provider.GetServices<PluginRegistration>()));
+        return services;
+    }
+
+    public static IServiceCollection AddGalManagerPlugin<TPlugin>(this IServiceCollection services, PluginInfo info,
+        Func<IServiceProvider, TPlugin> create)
+        where TPlugin : class, IVnPlugin
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(info.Id);
+        services.AddScoped(create);
+        services.AddSingleton(new PluginRegistration(info, provider => provider.GetRequiredService<TPlugin>()));
+        return services;
+    }
+}

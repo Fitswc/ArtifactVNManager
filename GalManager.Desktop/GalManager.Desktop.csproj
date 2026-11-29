@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <AssemblyName>GalManager</AssemblyName>
+        <RootNamespace>GalManager</RootNamespace>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
+        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+        <EnableRssPlugin Condition="'$(EnableRssPlugin)' == ''">true</EnableRssPlugin>
+        <EnableGitBackupPlugin Condition="'$(EnableGitBackupPlugin)' == ''">true</EnableGitBackupPlugin>
+        <DefineConstants Condition="'$(EnableRssPlugin)' == 'true'">$(DefineConstants);FEATURE_RSS</DefineConstants>
+        <DefineConstants Condition="'$(EnableGitBackupPlugin)' == 'true'">$(DefineConstants);FEATURE_GIT_BACKUP</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <AvaloniaResource Include="Assets\**"/>
+        <ProjectReference Include="../GalManager.Infrastructure/GalManager.Infrastructure.csproj"/>
+        <ProjectReference Include="../GalManager.Plugin.Rss/GalManager.Plugin.Rss.csproj" Condition="'$(EnableRssPlugin)' == 'true'"/>
+        <ProjectReference Include="../GalManager.Plugin.GitBackup/GalManager.Plugin.GitBackup.csproj" Condition="'$(EnableGitBackupPlugin)' == 'true'"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="12.2.0"/>
+        <PackageReference Include="Avalonia.Desktop" Version="12.2.0"/>
+        <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0"/>
+        <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+            <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+            <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+        </PackageReference>
+        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2"/>
+        <PackageReference Include="Semi.Avalonia" Version="12.1.0.2"/>
+    </ItemGroup>
+</Project>
