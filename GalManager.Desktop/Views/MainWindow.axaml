@@ -1,12 +1,13 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:icons="using:GalManager"
         xmlns:vm="using:GalManager.ViewModels"
         xmlns:views="using:GalManager.Views"
         x:Class="GalManager.Views.MainWindow"
         x:DataType="vm:MainViewModel"
-        Icon="/Assets/avalonia-logo.ico"
+        Icon="/Assets/galmanager.ico"
         Title="GalManager"
-        Width="1240" Height="785" MinWidth="620" MinHeight="460"
+        Width="1400" Height="950" MinWidth="678" MinHeight="460"
         Background="{DynamicResource SemiColorBackground0}"
         RequestedThemeVariant="{Binding Theme}">
     <Grid ColumnDefinitions="68,*">
@@ -29,17 +30,18 @@
                         <Style Selector="ListBoxItem:selected Border">
                             <Setter Property="Background" Value="{DynamicResource SemiColorPrimaryLight}" />
                         </Style>
-                        <Style Selector="ListBoxItem:selected Path">
-                            <Setter Property="Stroke" Value="{DynamicResource SemiColorPrimary}" />
+                        <Style Selector="ListBoxItem PathIcon">
+                            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+                        </Style>
+                        <Style Selector="ListBoxItem:selected PathIcon">
+                            <Setter Property="Foreground" Value="{DynamicResource SemiColorPrimary}" />
                         </Style>
                     </ListBox.Styles>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:NavigationPage">
                             <Border Width="44" Height="44" CornerRadius="{DynamicResource SemiBorderRadiusLarge}">
-                                <Path Data="{Binding Icon}" Width="21" Height="21" Stretch="Uniform"
-                                      StrokeThickness="1.8" StrokeJoin="Round" StrokeLineCap="Round"
-                                      Stroke="{DynamicResource SemiColorText1}"
-                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <PathIcon Data="{Binding Icon}" Width="21" Height="21"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -53,9 +55,8 @@
                                 Theme="{DynamicResource BorderlessButton}" Padding="0"
                                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                            <Path Data="M10 3H14L14.5 5.5L16.3 6.6L18.7 5.8L20.7 9.2L19 11V13L20.7 14.8L18.7 18.2L16.3 17.4L14.5 18.5L14 21H10L9.5 18.5L7.7 17.4L5.3 18.2L3.3 14.8L5 13V11L3.3 9.2L5.3 5.8L7.7 6.6L9.5 5.5Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"
-                                  Width="20" Height="20" Stretch="Uniform" StrokeThickness="1.7"
-                                  StrokeJoin="Round" Stroke="{DynamicResource SemiColorText1}" />
+                            <PathIcon Data="{x:Static icons:SemiIcons.IconSettingStroked}"
+                                      Width="20" Height="20" Foreground="{DynamicResource SemiColorText1}" />
                         </Button>
                     </Grid>
                 </StackPanel>
@@ -86,12 +87,12 @@
                     <TextBlock Text="{Binding PageTitle}" FontSize="{DynamicResource SemiFontSizeHeader1}"
                                FontWeight="Medium" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBox Grid.Column="1" Width="232" Height="38" VerticalAlignment="Center" IsVisible="{Binding ShowSearch}"
+                    <TextBox Grid.Column="1" Width="232" Height="38" VerticalAlignment="Center"
+                             IsVisible="{Binding IsLibrary}"
                              PlaceholderText="搜索游戏库" Text="{Binding SearchText}" AutomationProperties.Name="搜索游戏库">
                         <TextBox.InnerLeftContent>
-                            <Path Data="M16 10A6 6 0 1 1 4 10A6 6 0 1 1 16 10 M14.5 14.5L20 20"
-                                  Width="16" Height="16" Stretch="Uniform" StrokeThickness="1.6"
-                                  StrokeLineCap="Round" Stroke="{DynamicResource SemiColorText1}" Margin="10,0,3,0" />
+                            <PathIcon Data="{x:Static icons:SemiIcons.IconSearchStroked}"
+                                      Width="16" Height="16" Foreground="{DynamicResource SemiColorText1}" Margin="10,0,3,0" />
                         </TextBox.InnerLeftContent>
                     </TextBox>
                 </Grid>
@@ -99,7 +100,7 @@
                 <views:HomeView Grid.Row="1" IsVisible="{Binding IsHome}" />
 
                 <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}">
-                    <Border IsVisible="{Binding !HasGames}" VerticalAlignment="Top" MinHeight="245"
+                    <Border IsVisible="{Binding !HasDisplayedGames}" VerticalAlignment="Top" MinHeight="245"
                             Background="{DynamicResource SemiColorPrimaryLight}"
                             CornerRadius="{DynamicResource SemiBorderRadiusLarge}" Padding="24">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="9">
@@ -111,7 +112,7 @@
                                        TextAlignment="Center" />
                         </StackPanel>
                     </Border>
-                    <ListBox ItemsSource="{Binding DisplayedGames}" IsVisible="{Binding HasGames}"
+                    <ListBox ItemsSource="{Binding DisplayedGames}" IsVisible="{Binding HasDisplayedGames}"
                              Background="Transparent" AutomationProperties.Name="游戏库列表">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:GameCard">
@@ -125,23 +126,6 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </Grid>
-
-                <ScrollViewer Grid.Row="1" IsVisible="{Binding IsShowcase}" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <views:MediaFrame AutomationProperties.Name="展厅媒体">
-                            <Border Background="{DynamicResource SemiColorPrimaryLight}"
-                                    CornerRadius="{DynamicResource SemiBorderRadiusLarge}">
-                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12">
-                                    <Path Data="M4 4H20V20H4Z M4 16L9 11L13 15L16 12L20 16 M9 8H9.1"
-                                          Width="26" Height="26" Stretch="Uniform" StrokeThickness="1.5"
-                                          StrokeJoin="Round" StrokeLineCap="Round"
-                                          Stroke="{DynamicResource SemiColorPrimary}" HorizontalAlignment="Center" />
-                                    <TextBlock Text="{Binding PageMessage}" Classes="Secondary" TextAlignment="Center" />
-                                </StackPanel>
-                            </Border>
-                        </views:MediaFrame>
-                    </StackPanel>
-                </ScrollViewer>
 
                 <TextBlock Grid.Row="1" Text="{Binding PageMessage}" Classes="Secondary" IsVisible="{Binding IsOtherPage}"
                            TextWrapping="Wrap" />

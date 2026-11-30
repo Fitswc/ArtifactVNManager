@@ -4,6 +4,7 @@
         <AssemblyName>GalManager</AssemblyName>
         <RootNamespace>GalManager</RootNamespace>
         <ApplicationManifest>app.manifest</ApplicationManifest>
+        <ApplicationIcon>Assets/galmanager.ico</ApplicationIcon>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <EnableRssPlugin Condition="'$(EnableRssPlugin)' == ''">true</EnableRssPlugin>
         <EnableGitBackupPlugin Condition="'$(EnableGitBackupPlugin)' == ''">true</EnableGitBackupPlugin>

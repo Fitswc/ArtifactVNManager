@@ -62,6 +62,78 @@ public sealed class Phase1InfrastructureTests : IDisposable
     }
 
     [Fact]
+    public void NewLibraryHasNoGames()
+    {
+        var databases = new LocalDatabases(Paths);
+        databases.InitializeLibrary();
+
+        Assert.Empty(databases.ReadLibraryGames(CancellationToken.None));
+    }
+
+    [Fact]
+    public void LibraryReadReturnsGameDetailsAndSortsByRecentActivity()
+    {
+        var paths = Paths;
+        var databases = new LocalDatabases(paths);
+        databases.InitializeLibrary();
+        string installDirectory = Path.Combine(paths.RootDirectory, "installed games", "station");
+        string executable = Path.Combine(installDirectory, "station.exe");
+        string banner = Path.GetFullPath("../shared media/station.webp", paths.RootDirectory);
+        SeedLibrary(paths.LibraryDatabase, installDirectory, executable, banner);
+
+        var games = databases.ReadLibraryGames(CancellationToken.None);
+
+        Assert.Collection(games,
+            played =>
+            {
+                Assert.Equal("played", played.Id);
+                Assert.Equal("海风经过的站台", played.Title);
+                Assert.Equal("潮風の駅", played.OriginalTitle);
+                Assert.Equal("海风站台", played.TranslatedTitle);
+                Assert.Equal("白潮工作室", played.Developer);
+                Assert.Equal("2023-09-14", played.ReleaseDate);
+                Assert.Equal(8.5, played.Rating);
+                Assert.Equal(Path.Combine(paths.RootDirectory, "art", "cover.webp"), played.CoverPath);
+                Assert.Equal(banner, played.BannerPath);
+                Assert.Equal(installDirectory, played.InstallDirectory);
+                Assert.Equal(executable, played.ExecutablePath);
+                Assert.Equal("--windowed", played.LaunchArguments);
+                Assert.Equal("installed", played.LocalStatus);
+                Assert.Equal(3605L, played.PlaytimeSeconds);
+                Assert.Equal(new[] { "海边", "日常" }, played.Tags);
+            },
+            newer =>
+            {
+                Assert.Equal("newer", newer.Id);
+                Assert.Null(newer.CoverPath);
+                Assert.Null(newer.BannerPath);
+                Assert.Empty(newer.Tags);
+            },
+            older =>
+            {
+                Assert.Equal("older", older.Id);
+                Assert.Equal("not_installed", older.LocalStatus);
+                Assert.Null(older.Rating);
+                Assert.Empty(older.Tags);
+            });
+    }
+
+    [Fact]
+    public void LibraryReadWithGamesObservesCancellation()
+    {
+        var paths = Paths;
+        var databases = new LocalDatabases(paths);
+        databases.InitializeLibrary();
+        SeedLibrary(paths.LibraryDatabase, paths.RootDirectory, Path.Combine(paths.RootDirectory, "station.exe"),
+            Path.Combine(paths.RootDirectory, "banner.webp"));
+        var cancellation = new CancellationToken(canceled: true);
+
+        var error = Assert.Throws<OperationCanceledException>(() => databases.ReadLibraryGames(cancellation));
+
+        Assert.Equal(cancellation, error.CancellationToken);
+    }
+
+    [Fact]
     public async Task ConfigurationInitializesAndPreservesSavedAndUnknownSettings()
     {
         var paths = Paths;
@@ -70,6 +142,7 @@ public sealed class Phase1InfrastructureTests : IDisposable
         var file = Path.Combine(paths.ConfigDirectory, "settings.json");
         await File.WriteAllTextAsync(file, """{"theme":"light","unknown":{"keep":true}}""");
         var settings = await config.ReadSettingsAsync();
+        Assert.Null(settings.HomeMediaPath);
         await config.WriteSettingsAsync(settings with { Theme = "dark" });
         await config.InitializeAsync();
 
@@ -82,6 +155,31 @@ public sealed class Phase1InfrastructureTests : IDisposable
             Assert.Equal(JsonValueKind.Object, json.RootElement.ValueKind);
         }
         Assert.Empty(Directory.GetFiles(paths.ConfigDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task HomeMediaSelectionSurvivesRestartAndCanBeCleared()
+    {
+        var paths = Paths;
+        var config = new JsonConfigStore(paths);
+        await config.InitializeAsync();
+        string mediaPath = Path.Combine(paths.RootDirectory, "本地媒体", "游戏预告.mp4");
+        var settings = await config.ReadSettingsAsync();
+        await config.WriteSettingsAsync(settings with { HomeMediaPath = mediaPath });
+
+        var reopened = new JsonConfigStore(paths);
+        await reopened.InitializeAsync();
+        var saved = await reopened.ReadSettingsAsync();
+        Assert.Equal(mediaPath, saved.HomeMediaPath);
+
+        await reopened.WriteSettingsAsync(saved with { Theme = "dark" });
+        var updated = await reopened.ReadSettingsAsync();
+        Assert.Equal(mediaPath, updated.HomeMediaPath);
+
+        await reopened.WriteSettingsAsync(updated with { HomeMediaPath = null });
+        var cleared = await new JsonConfigStore(paths).ReadSettingsAsync();
+        Assert.Null(cleared.HomeMediaPath);
+        Assert.Equal("dark", cleared.Theme);
     }
 
     [Fact]
@@ -168,6 +266,21 @@ public sealed class Phase1InfrastructureTests : IDisposable
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         connection.Open();
         return connection;
+    }
+
+    private static void SeedLibrary(string databasePath, string installDirectory, string executable, string banner)
+    {
+        using var fixture = typeof(Phase1InfrastructureTests).Assembly
+                .GetManifestResourceStream("GalManager.Tests.LibraryGames.sql")
+            ?? throw new InvalidOperationException("The library game test fixture is missing.");
+        using var reader = new StreamReader(fixture);
+        using var connection = Open(databasePath);
+        using var command = connection.CreateCommand();
+        command.CommandText = reader.ReadToEnd();
+        command.Parameters.AddWithValue("$installDir", installDirectory);
+        command.Parameters.AddWithValue("$executable", executable);
+        command.Parameters.AddWithValue("$banner", banner);
+        command.ExecuteNonQuery();
     }
 
     private static object? Sql(SqliteConnection connection, string sql)

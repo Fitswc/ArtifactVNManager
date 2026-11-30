@@ -2,10 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GalManager.ViewModels;
@@ -14,11 +14,7 @@ namespace GalManager.Views;
 
 public partial class HomeView : UserControl
 {
-    private static readonly FilePickerFileType MediaFiles = new("视频或图片")
-    {
-        Patterns = ["*.mp4", "*.m4v", "*.webm", "*.mkv", "*.mov", "*.avi",
-            "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
-    };
+    private const double CoverPreviewSpace = 88;
 
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
@@ -32,47 +28,17 @@ public partial class HomeView : UserControl
         _frameTimer.Stop();
     }
 
-    private async void ChooseMedia(object? sender, RoutedEventArgs args)
+    private void ToggleVideoPlayback(object? sender, RoutedEventArgs args)
     {
-        if (DataContext is not MainViewModel viewModel || TopLevel.GetTopLevel(this) is not { } top)
-            return;
-
-        try
-        {
-            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = "选择主页媒体",
-                FileTypeFilter = [MediaFiles]
-            });
-            if (files.Count == 0)
-                return;
-
-            var path = files[0].TryGetLocalPath();
-            if (path is null)
-                throw new IOException("请选择本地媒体文件。");
-
-            StopPlayback();
-            await viewModel.SetHomeMediaAsync(path);
-        }
-        catch (Exception error)
-        {
-            Trace.TraceError(error.ToString());
-            viewModel.Error = $"无法选择主页媒体。{error.Message}";
-        }
+        if (_playback is { } playback)
+            TogglePause(playback);
+        else
+            PlayVideo();
     }
 
-    private async void ResetMedia(object? sender, RoutedEventArgs args)
+    private void PlayVideo()
     {
-        if (DataContext is MainViewModel viewModel)
-        {
-            StopPlayback();
-            await viewModel.SetHomeMediaAsync(null);
-        }
-    }
-
-    private void PlayVideo(object? sender, RoutedEventArgs args)
-    {
-        if (DataContext is not MainViewModel { HomeVideoPath: { } path } viewModel || _playback is not null)
+        if (DataContext is not MainViewModel { HomeVideoPath: { } path } viewModel)
             return;
 
         try
@@ -84,14 +50,11 @@ public partial class HomeView : UserControl
             var playback = new HomeVideoPlayback();
             _playback = playback;
             playback.Finished += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, null));
-            playback.Failed += (_, _) => Dispatcher.UIThread.Post(() =>
-                EndPlayback(playback, "无法播放这个视频，请检查文件或选择其他媒体。"));
+            playback.Failed += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, "无法播放这个视频，请检查文件。"));
             if (!playback.Play(path))
                 throw new InvalidOperationException("播放器无法打开所选视频。");
 
-            PlayVideoButton.IsEnabled = false;
-            PauseVideoButton.IsVisible = true;
-            StopVideoButton.IsVisible = true;
+            SetPlaybackAction("暂停", showPauseIcon: true);
             _frameTimer.Start();
         }
         catch (Exception error)
@@ -102,18 +65,23 @@ public partial class HomeView : UserControl
         }
     }
 
-    private void PauseVideo(object? sender, RoutedEventArgs args)
+    private void TogglePause(HomeVideoPlayback playback)
     {
-        if (_playback is not { } playback)
-            return;
-
         _paused = !_paused;
         playback.SetPaused(_paused);
-        PauseVideoButton.Content = _paused ? "继续" : "暂停";
+        SetPlaybackAction(_paused ? "继续" : "暂停", showPauseIcon: !_paused);
         if (_paused)
             _frameTimer.Stop();
         else
             _frameTimer.Start();
+    }
+
+    private void SetPlaybackAction(string label, bool showPauseIcon)
+    {
+        PlayVideoIcon.IsVisible = !showPauseIcon;
+        PauseVideoIcon.IsVisible = showPauseIcon;
+        ToolTip.SetTip(VideoPlaybackButton, label);
+        AutomationProperties.SetName(VideoPlaybackButton, label);
     }
 
     private void StopVideo(object? sender, RoutedEventArgs args) => StopPlayback();
@@ -134,7 +102,7 @@ public partial class HomeView : UserControl
             return;
 
         VideoSurface.Source = _frame;
-        VideoSurface.IsVisible = true;
+        VideoBackdrop.IsVisible = true;
         VideoSurface.InvalidateVisual();
         Poster.IsVisible = false;
     }
@@ -149,15 +117,12 @@ public partial class HomeView : UserControl
         _frameTimer.Stop();
         playback.Dispose();
         VideoSurface.Source = null;
-        VideoSurface.IsVisible = false;
+        VideoBackdrop.IsVisible = false;
         Poster.IsVisible = true;
         _frame?.Dispose();
         _frame = null;
         _paused = false;
-        PlayVideoButton.IsEnabled = true;
-        PauseVideoButton.Content = "暂停";
-        PauseVideoButton.IsVisible = false;
-        StopVideoButton.IsVisible = false;
+        SetPlaybackAction("播放视频", showPauseIcon: false);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -165,6 +130,13 @@ public partial class HomeView : UserControl
         base.OnPropertyChanged(change);
         if (change.Property == IsVisibleProperty && !IsVisible)
             StopPlayback();
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        Classes.Set("compact", e.NewSize.Width < 680 || e.NewSize.Height < 480);
+        FeatureMedia.MaxHeight = Math.Max(0, e.NewSize.Height - CoverPreviewSpace);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
