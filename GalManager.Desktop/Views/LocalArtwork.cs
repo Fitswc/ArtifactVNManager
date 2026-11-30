@@ -1,0 +1,81 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
+
+namespace GalManager.Views;
+
+public sealed class LocalArtwork : Image
+{
+    public static readonly StyledProperty<string?> FilePathProperty =
+        AvaloniaProperty.Register<LocalArtwork, string?>(nameof(FilePath));
+
+    public string? FilePath
+    {
+        get => GetValue(FilePathProperty);
+        set => SetValue(FilePathProperty, value);
+    }
+
+    public int DecodeWidth { get; set; } = 480;
+    private int _request;
+    private Bitmap? _bitmap;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _ = LoadAsync(FilePath);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == FilePathProperty && this.IsAttachedToVisualTree())
+            _ = LoadAsync(FilePath);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _request++;
+        Swap(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private async Task LoadAsync(string? path)
+    {
+        var request = ++_request;
+        Swap(null);
+        if (path is null)
+            return;
+
+        var width = DecodeWidth;
+        var bitmap = await Task.Run(() => Decode(path, width));
+        if (request == _request)
+            Swap(bitmap);
+        else
+            bitmap?.Dispose();
+    }
+
+    private void Swap(Bitmap? next)
+    {
+        var previous = _bitmap;
+        _bitmap = next;
+        Source = next;
+        previous?.Dispose();
+    }
+
+    private static Bitmap? Decode(string path, int width)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return Bitmap.DecodeToWidth(stream, width);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+}

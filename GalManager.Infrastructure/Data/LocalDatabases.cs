@@ -1,5 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using GalManager.Core.Library;
 using Microsoft.Data.Sqlite;
 
 namespace GalManager.Infrastructure.Data;
@@ -9,6 +14,56 @@ public sealed class LocalDatabases(AppDataPaths paths)
     public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library-v1.sql");
 
     public void InitializeTelemetry() => Initialize(paths.TelemetryDatabase, "telemetry-v1.sql");
+
+    public IReadOnlyList<LibraryGame> ReadLibraryGames(CancellationToken cancellationToken)
+    {
+        var settings = new SqliteConnectionStringBuilder
+        {
+            DataSource = paths.LibraryDatabase,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        };
+        using var connection = new SqliteConnection(settings.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = ReadSql("read-library-games.sql");
+        using var reader = command.ExecuteReader();
+        var games = new List<LibraryGame>();
+        while (reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var tags = JsonDocument.Parse(reader.GetString(14));
+            games.Add(new LibraryGame(reader.GetString(0), reader.GetString(1), Text(2), Text(3),
+                Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                ArtworkPath(Text(7)), ArtworkPath(Text(8)), Text(9), Text(10), Text(11),
+                reader.GetString(12), reader.GetInt64(13),
+                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray()));
+        }
+        return games;
+
+        string? Text(int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    }
+
+    private string? ArtworkPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            var absolute = Path.GetFullPath(path, paths.RootDirectory);
+            if (Path.IsPathFullyQualified(path))
+                return absolute;
+
+            var relative = Path.GetRelativePath(paths.RootDirectory, absolute);
+            return relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || Path.IsPathRooted(relative) ? null : absolute;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 
     private void Initialize(string path, string schemaResource)
     {

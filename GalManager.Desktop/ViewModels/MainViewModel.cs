@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Styling;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GalManager.Core.Plugins;
@@ -18,10 +20,16 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LocalDatabases _databases;
     private readonly JsonConfigStore _config;
     private readonly IPluginHost _pluginHost;
-    private readonly NavigationPage _library = new("library", "游戏库", "还没有入库的游戏。");
-    private readonly NavigationPage _settingsPage = new("settings", "设置", "");
+    private readonly NavigationPage _home = new("home", "主页", "", "M3 10.5L12 3L21 10.5 M5.5 9V20H10V14H14V20H18.5V9");
+    private readonly NavigationPage _library = new("library", "游戏库", "还没有入库的游戏。",
+        "M12 6C9 4 6 4 3 5V18C6 17 9 17 12 19C15 17 18 17 21 18V5C18 4 15 4 12 6V19");
+    private readonly NavigationPage _showcase = new("showcase", "展厅", "还没有展厅媒体。",
+        "M4 4H20V20H4Z M4 16L9 11L13 15L16 12L20 16 M9 8H9.1");
+    private readonly NavigationPage _settingsPage = new("settings", "设置", "", "");
     private readonly int _builtInPageCount;
+    private readonly SemaphoreSlim _settingsWrite = new(1);
     private AppSettings _settings = new();
+    private GameCard[] _games = [];
     private CancellationToken _shutdown;
 
     public MainViewModel(LocalDatabases databases, JsonConfigStore config, IPluginHost pluginHost)
@@ -32,11 +40,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
         Pages =
         [
-            _library, new("showcase", "展厅", "还没有展厅媒体。"),
-            new("stats", "统计", "还没有游玩记录。"), _settingsPage
+            _home, _library, _showcase,
+            new("stats", "统计", "还没有游玩记录。", "M4 12H8V20H4Z M10 4H14V20H10Z M16 8H20V20H16Z")
         ];
         _builtInPageCount = Pages.Count;
-        SelectedPage = _library;
+        SelectedPage = _home;
         PluginOptions = pluginHost.Plugins.Select(plugin => new PluginOption(this, plugin.Info)).ToArray();
     }
 
@@ -51,12 +59,27 @@ public sealed partial class MainViewModel : ViewModelBase
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSettings), nameof(IsLibrary), nameof(PageTitle), nameof(PageMessage))]
+    [NotifyPropertyChangedFor(nameof(IsSettings), nameof(IsLibrary), nameof(IsHome), nameof(IsShowcase), nameof(IsOtherPage),
+        nameof(ShowSearch), nameof(PageTitle), nameof(PageMessage), nameof(SelectedNavigation))]
     public partial NavigationPage? SelectedPage { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PageMessage))]
+    [NotifyPropertyChangedFor(nameof(PageMessage), nameof(EmptyTitle), nameof(EmptyDescription))]
     public partial string? SearchText { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGames))]
+    public partial IReadOnlyList<GameCard> DisplayedGames { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFeaturedGame), nameof(FeaturedTags), nameof(FeaturedPlaytime),
+        nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath))]
+    [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
+    public partial GameCard? SelectedGame { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomHomeMedia), nameof(HasHomeVideo), nameof(HomeArtworkPath))]
+    public partial string? HomeMediaPath { get; set; }
 
     [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
     [ObservableProperty] public partial string? Error { get; set; }
@@ -74,11 +97,37 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public bool IsSettings => SelectedPage == _settingsPage;
     public bool IsLibrary => SelectedPage == _library;
+    public bool IsHome => SelectedPage == _home;
+    public bool IsShowcase => SelectedPage == _showcase;
+    public bool IsOtherPage => !IsHome && !IsLibrary && !IsShowcase && !IsSettings;
+    public bool ShowSearch => IsHome || IsLibrary;
+    public bool HasGames => DisplayedGames.Count > 0;
+    public bool HasFeaturedGame => SelectedGame is not null;
+    public string[] FeaturedTags => SelectedGame?.Tags ?? [];
+    public string? FeaturedPlaytime => SelectedGame?.Playtime;
+    public string? FeaturedRating => SelectedGame?.Rating;
+    public bool HasFeaturedPlaytime => FeaturedPlaytime is not null;
+    public bool HasFeaturedRating => FeaturedRating is not null;
+    public bool HasCustomHomeMedia => HomeMediaPath is not null;
+    public string? HomeVideoPath => IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null;
+    public bool HasHomeVideo => HomeVideoPath is not null;
+    public string? HomeArtworkPath => HasHomeVideo ? SelectedGame?.HeroPath : HomeMediaPath ?? SelectedGame?.HeroPath;
+    public string EmptyTitle => string.IsNullOrWhiteSpace(SearchText) ? "还没有入库的游戏" : "没有符合搜索条件的游戏";
+    public string EmptyDescription => string.IsNullOrWhiteSpace(SearchText)
+        ? "入库后的视觉小说会显示在这里。" : "试试其他游戏名、开发商或标签。";
     public bool CanChooseTheme => IsReady && !IsSavingTheme;
-    public string? PageTitle => SelectedPage?.Title;
-    public string? PageMessage => IsLibrary && !string.IsNullOrWhiteSpace(SearchText)
-        ? "没有符合搜索条件的游戏。"
-        : SelectedPage?.Message;
+    public string? PageTitle => IsHome ? "今天玩点什么" : SelectedPage?.Title;
+    public string? PageMessage => SelectedPage?.Message;
+
+    public NavigationPage? SelectedNavigation
+    {
+        get => IsSettings ? null : SelectedPage;
+        set
+        {
+            if (value is not null)
+                SelectedPage = value;
+        }
+    }
 
     internal async Task InitializeAsync(CancellationToken shutdown)
     {
@@ -87,17 +136,22 @@ public sealed partial class MainViewModel : ViewModelBase
         _shutdown = shutdown;
         try
         {
-            _settings = await Task.Run(async () =>
+            var (settings, games) = await Task.Run(async () =>
             {
                 _databases.InitializeLibrary();
                 shutdown.ThrowIfCancellationRequested();
                 _databases.InitializeTelemetry();
                 await _config.InitializeAsync(shutdown);
-                var settings = await _config.ReadSettingsAsync(shutdown);
+                var preferences = await _config.ReadSettingsAsync(shutdown);
                 await _pluginHost.InitializeAsync(shutdown);
-                return settings;
+                return (preferences, _databases.ReadLibraryGames(shutdown));
             }, shutdown);
 
+            _settings = settings;
+            HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
+                ? mediaPath : null;
+            _games = games.Select(game => new GameCard(game)).ToArray();
+            ApplySearch();
             SelectedTheme = ThemeOptions.FirstOrDefault(option => option.Id == _settings.Theme) ?? ThemeOptions[0];
             Theme = SelectedTheme.Variant;
             var states = _pluginHost.Plugins;
@@ -117,6 +171,54 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
+    partial void OnSearchTextChanged(string? value) => ApplySearch();
+
+    private void ApplySearch()
+    {
+        var query = SearchText?.Trim();
+        var results = string.IsNullOrEmpty(query) ? _games : _games.Where(game => game.Matches(query)).ToArray();
+        var previous = SelectedGame;
+        DisplayedGames = results;
+        SelectedGame = previous is not null && results.Contains(previous) ? previous : results.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    private void OpenLibrary() => SelectedPage = _library;
+
+    [RelayCommand]
+    private void OpenSettings() => SelectedPage = _settingsPage;
+
+    private bool CanLaunchGame() => SelectedGame?.CanLaunch == true;
+
+    [RelayCommand(CanExecute = nameof(CanLaunchGame))]
+    private void LaunchGame()
+    {
+        if (SelectedGame is not { CanLaunch: true } selected)
+            return;
+
+        Error = null;
+        var game = selected.Game;
+        var executable = game.ExecutablePath!;
+        try
+        {
+            if (!File.Exists(executable))
+                throw new FileNotFoundException("游戏启动文件不存在。");
+
+            var workingDirectory = game.InstallDirectory is { Length: > 0 } install
+                && Path.IsPathFullyQualified(install) && Directory.Exists(install)
+                ? install : Path.GetDirectoryName(executable)!;
+            using var process = Process.Start(new ProcessStartInfo(executable, game.LaunchArguments ?? "")
+            {
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false
+            });
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            ReportError("无法启动游戏", error);
+        }
+    }
+
     partial void OnSelectedThemeChanged(ThemeOption? value)
     {
         if (IsReady && !IsSavingTheme && value is not null && value.Id != _settings.Theme)
@@ -132,9 +234,7 @@ public sealed partial class MainViewModel : ViewModelBase
         Theme = choice.Variant;
         try
         {
-            var updated = _settings with { Theme = choice.Id };
-            await _config.WriteSettingsAsync(updated, _shutdown);
-            _settings = updated;
+            await SaveSettingsAsync(settings => settings with { Theme = choice.Id });
         }
         catch (Exception error)
         {
@@ -147,6 +247,38 @@ public sealed partial class MainViewModel : ViewModelBase
             IsSavingTheme = false;
         }
     }
+
+    internal async Task SetHomeMediaAsync(string? path)
+    {
+        Error = null;
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { HomeMediaPath = path });
+            HomeMediaPath = path;
+        }
+        catch (Exception error)
+        {
+            ReportError("无法保存主页媒体", error);
+        }
+    }
+
+    private async Task SaveSettingsAsync(Func<AppSettings, AppSettings> update)
+    {
+        await _settingsWrite.WaitAsync(_shutdown);
+        try
+        {
+            var updated = update(_settings);
+            await _config.WriteSettingsAsync(updated, _shutdown);
+            _settings = updated;
+        }
+        finally
+        {
+            _settingsWrite.Release();
+        }
+    }
+
+    internal static bool IsHomeVideo(string? path) => Path.GetExtension(path)?.ToLowerInvariant() is
+        ".mp4" or ".m4v" or ".webm" or ".mkv" or ".mov" or ".avi";
 
     internal async Task SetPluginEnabledAsync(PluginOption option, bool enabled)
     {
@@ -177,14 +309,15 @@ public sealed partial class MainViewModel : ViewModelBase
                 continue;
 
             if (SelectedPage == page)
-                SelectedPage = _library;
+                SelectedPage = _home;
             Pages.RemoveAt(index);
         }
 
         foreach (var plugin in enabled)
         {
             if (!Pages.Any(page => page.Id == plugin.Id))
-                Pages.Add(new(plugin.Id, plugin.NavigationTitle, plugin.Description));
+                Pages.Add(new(plugin.Id, plugin.NavigationTitle, plugin.Description,
+                    "M8 3H16V8H21V16H16V21H8V16H3V8H8Z"));
         }
     }
 
@@ -195,7 +328,10 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 }
 
-public sealed record NavigationPage(string Id, string Title, string Message);
+public sealed record NavigationPage(string Id, string Title, string Message, string IconPath)
+{
+    public Geometry? Icon { get; } = string.IsNullOrEmpty(IconPath) ? null : Geometry.Parse(IconPath);
+}
 
 public sealed record ThemeOption(string Id, string Label, ThemeVariant Variant);
 

@@ -11,6 +11,7 @@ namespace GalManager.Infrastructure.Data;
 public sealed record AppSettings
 {
     public string Theme { get; init; } = "system";
+    public string? HomeMediaPath { get; init; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalSettings { get; init; }

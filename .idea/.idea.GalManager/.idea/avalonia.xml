@@ -4,6 +4,7 @@
     <option name="projectPerEditor">
       <map>
         <entry key="GalManager.Desktop/App.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
+        <entry key="GalManager.Desktop/Views/HomeView.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/MainWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
       </map>
     </option>

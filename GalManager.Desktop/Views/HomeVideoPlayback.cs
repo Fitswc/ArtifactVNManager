@@ -1,0 +1,170 @@
+using System;
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using LibVLCSharp.Shared;
+
+namespace GalManager.Views;
+
+internal sealed class HomeVideoPlayback : IDisposable
+{
+    private readonly LibVLC _library;
+    private readonly MediaPlayer _player;
+    private readonly object _frames = new();
+    private IntPtr _allocation;
+    private IntPtr _pixels;
+    private byte[]? _latestFrame;
+    private PixelSize _size;
+    private int _stride;
+    private bool _newFrame;
+
+    public HomeVideoPlayback()
+    {
+        LibVLCSharp.Shared.Core.Initialize();
+        _library = new LibVLC("--no-video-title-show");
+        try
+        {
+            _player = new MediaPlayer(_library);
+            try
+            {
+                _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
+                _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
+                _player.EndReached += OnFinished;
+                _player.EncounteredError += OnFailed;
+            }
+            catch
+            {
+                _player.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            _library.Dispose();
+            throw;
+        }
+    }
+
+    public event EventHandler? Finished;
+    public event EventHandler? Failed;
+
+    public bool Play(string path)
+    {
+        using var media = new Media(_library, path, FromType.FromPath);
+        return _player.Play(media);
+    }
+
+    public void SetPaused(bool paused) => _player.SetPause(paused);
+
+    private void OnFinished(object? sender, EventArgs args) => Finished?.Invoke(this, args);
+    private void OnFailed(object? sender, EventArgs args) => Failed?.Invoke(this, args);
+
+    public bool TryCopyFrame(ref WriteableBitmap? bitmap)
+    {
+        lock (_frames)
+        {
+            if (!_newFrame || _latestFrame is null)
+                return false;
+
+            if (bitmap?.PixelSize != _size)
+            {
+                bitmap?.Dispose();
+                bitmap = new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            }
+
+            using var target = bitmap.Lock();
+            var bytesPerRow = _size.Width * 4;
+            if (target.RowBytes == _stride)
+                Marshal.Copy(_latestFrame, 0, target.Address, _latestFrame.Length);
+            else
+                for (var line = 0; line < _size.Height; line++)
+                    Marshal.Copy(_latestFrame, line * _stride, target.Address + line * target.RowBytes, bytesPerRow);
+
+            _newFrame = false;
+            return true;
+        }
+    }
+
+    private uint ConfigureFrames(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitch,
+        ref uint lines)
+    {
+        if (width == 0 || height == 0)
+            return 0;
+
+        var scale = Math.Min(1d, Math.Min(1280d / width, 720d / height));
+        var pixelWidth = Math.Max(1, (int)Math.Round(width * scale));
+        var pixelHeight = Math.Max(1, (int)Math.Round(height * scale));
+        var stride = (pixelWidth * 4 + 31) & ~31;
+        var bufferHeight = (pixelHeight + 31) & ~31;
+
+        lock (_frames)
+        {
+            FreeFrames();
+            try
+            {
+                _latestFrame = new byte[stride * pixelHeight];
+                _allocation = Marshal.AllocHGlobal(stride * bufferHeight + 31);
+            }
+            catch (OutOfMemoryException)
+            {
+                FreeFrames();
+                return 0;
+            }
+
+            // LibVLC requires 32-byte-aligned planes. RV32 maps to opaque BGRA on the desktop runtimes we ship.
+            _pixels = _allocation + (int)((32 - (_allocation.ToInt64() & 31)) & 31);
+            _stride = stride;
+            _size = new PixelSize(pixelWidth, pixelHeight);
+            Marshal.Copy("RV32"u8.ToArray(), 0, chroma, 4);
+            width = (uint)pixelWidth;
+            height = (uint)pixelHeight;
+            pitch = (uint)stride;
+            lines = (uint)bufferHeight;
+            return 1;
+        }
+    }
+
+    private IntPtr LockFrame(IntPtr opaque, IntPtr planes)
+    {
+        Marshal.WriteIntPtr(planes, _pixels);
+        return _pixels;
+    }
+
+    private void DisplayFrame(IntPtr opaque, IntPtr picture)
+    {
+        lock (_frames)
+        {
+            if (picture == _pixels && picture != IntPtr.Zero && _latestFrame is not null)
+            {
+                Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
+                _newFrame = true;
+            }
+        }
+    }
+
+    private void ReleaseFrames(ref IntPtr opaque)
+    {
+        lock (_frames)
+            FreeFrames();
+    }
+
+    private void FreeFrames()
+    {
+        Marshal.FreeHGlobal(_allocation);
+        _allocation = _pixels = IntPtr.Zero;
+        _latestFrame = null;
+        _newFrame = false;
+    }
+
+    public void Dispose()
+    {
+        _player.EndReached -= OnFinished;
+        _player.EncounteredError -= OnFailed;
+        _player.Stop();
+        _player.Dispose();
+        _library.Dispose();
+        lock (_frames)
+            FreeFrames();
+    }
+}
