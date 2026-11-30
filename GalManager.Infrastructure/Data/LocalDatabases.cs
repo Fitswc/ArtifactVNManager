@@ -37,7 +37,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
                 Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
                 ArtworkPath(Text(7)), ArtworkPath(Text(8)), Text(9), Text(10), Text(11),
                 reader.GetString(12), reader.GetInt64(13),
-                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray()));
+                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15)));
         }
         return games;
 
@@ -99,7 +99,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         transaction.Commit();
     }
 
-    private static string ReadSql(string resource)
+    internal static string ReadSql(string resource)
     {
         using var stream = typeof(LocalDatabases).Assembly.GetManifestResourceStream($"GalManager.Sql.{resource}")
             ?? throw new InvalidOperationException($"Missing embedded SQLite script: {resource}.");

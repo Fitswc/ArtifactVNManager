@@ -1,6 +1,7 @@
 using System;
 using GalManager.Core.Plugins;
 using GalManager.Infrastructure.Data;
+using GalManager.Infrastructure.Metadata;
 using GalManager.Infrastructure.Plugins;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,6 +13,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton(paths);
         services.AddSingleton<LocalDatabases>();
+        services.AddSingleton<GameRepository>();
+        services.AddSingleton(_ => new VndbClient());
         services.AddSingleton<JsonConfigStore>();
         services.AddSingleton<IPluginHost>(provider => new PluginHostService(
             provider.GetRequiredService<IServiceScopeFactory>(),

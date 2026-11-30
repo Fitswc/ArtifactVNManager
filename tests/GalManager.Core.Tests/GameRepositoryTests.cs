@@ -1,0 +1,231 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using GalManager.Core.Library;
+using GalManager.Infrastructure.Data;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace GalManager.Core.Tests;
+
+public sealed class GameRepositoryTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("GalManager-Crud-");
+    private AppDataPaths Paths => new(_directory.FullName);
+
+    [Fact]
+    public void RecordWithoutLocalPathsCanBeReadAfterReopen()
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("  海边:来信  "));
+
+        var reopened = new GameRepository(Paths).ReadForEdit(id);
+        Assert.Equal(new GameDraft("海边:来信"), reopened);
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Equal(id, game.Id);
+        Assert.Equal("not_installed", game.LocalStatus);
+        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes"), "*.md"));
+        Assert.Equal($"{id}_海边_来信.md", Path.GetFileName(note));
+        Assert.Empty(File.ReadAllText(note));
+        using var metadata = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
+        Assert.Equal(JsonValueKind.Object, metadata.RootElement.ValueKind);
+    }
+
+    [Fact]
+    public void ImportedRecordKeepsVndbIdentityAndPartialReleaseDate()
+    {
+        var repository = Initialize();
+        var metadata = new VndbGame("v123", "Game", "原名", "译名", "Studio", "2004-02", 8.5, "简介");
+        var draft = new GameDraft("译名", "原名", "译名", "Studio", "2004-02", 8.5);
+        string id = repository.Add(draft, metadata);
+
+        Assert.Equal(draft, repository.ReadForEdit(id));
+        using var connection = Open(Paths.LibraryDatabase);
+        using var query = connection.CreateCommand();
+        query.CommandText = ReadSql("game-repository-read-vndb-id.sql");
+        query.Parameters.AddWithValue("$id", id);
+        Assert.Equal("v123", query.ExecuteScalar());
+
+        using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
+        Assert.Equal("v123", json.RootElement.GetProperty("id").GetString());
+        Assert.Equal("简介", json.RootElement.GetProperty("description").GetString());
+        Assert.Equal(2004, GameReleaseDate.GetYear("2004"));
+        Assert.Null(GameReleaseDate.GetYear("2004-13"));
+    }
+
+    [Fact]
+    public void EditingLocalGameKeepsIdentityAndExistingUserData()
+    {
+        var repository = Initialize();
+        string executable = CreateExecutable();
+        string id = repository.Add(new GameDraft("最初的标题", InstallDirectory: Paths.RootDirectory, ExecutablePath: executable));
+        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        File.WriteAllText(note, "# 个人笔记");
+        File.WriteAllText(MetadataPath(id), "{\"description\":\"现有简介\"}");
+        using (var library = Open(Paths.LibraryDatabase))
+        using (var seed = library.CreateCommand())
+        {
+            seed.CommandText = ReadSql("game-repository-seed-edit.sql");
+            seed.Parameters.AddWithValue("$id", id);
+            seed.ExecuteNonQuery();
+        }
+
+        var original = repository.ReadForEdit(id);
+        File.Delete(executable);
+        repository.Update(id, original, original with { Title = "新的标题", Rating = 8.5, Status = "completed" });
+
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Equal(id, game.Id);
+        Assert.Equal("新的标题", game.Title);
+        Assert.Equal(executable, game.ExecutablePath);
+        Assert.Equal(123, game.PlaytimeSeconds);
+        Assert.Equal(8.5, game.Rating);
+        Assert.Equal("completed", repository.ReadForEdit(id).Status);
+        Assert.Equal(note, Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes"))));
+        Assert.Equal("# 个人笔记", File.ReadAllText(note));
+        Assert.Equal("{\"description\":\"现有简介\"}", File.ReadAllText(MetadataPath(id)));
+        Assert.Equal("custom", Scalar(Paths.LibraryDatabase, "game-repository-read-process.sql"));
+    }
+
+    [Fact]
+    public void RemovalKeepsGameFilesNotesMetadataAndPlayHistory()
+    {
+        var repository = Initialize();
+        string executable = CreateExecutable();
+        string id = repository.Add(new GameDraft("本地游戏", InstallDirectory: Paths.RootDirectory, ExecutablePath: executable));
+        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        using (var telemetry = Open(Paths.TelemetryDatabase))
+        using (var session = telemetry.CreateCommand())
+        {
+            session.CommandText = ReadSql("game-repository-seed-session.sql");
+            session.Parameters.AddWithValue("$id", id);
+            session.ExecuteNonQuery();
+        }
+
+        repository.Remove(id);
+
+        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.True(File.Exists(executable));
+        Assert.True(File.Exists(note));
+        Assert.True(File.Exists(MetadataPath(id)));
+        Assert.Equal(60L, Scalar(Paths.TelemetryDatabase, "game-repository-read-duration.sql"));
+    }
+
+    [Fact]
+    public void ChangingPlayStatusUpdatesOnlyTheTargetRecord()
+    {
+        var repository = Initialize();
+        string target = repository.Add(new GameDraft("目标游戏", Rating: 8));
+        string other = repository.Add(new GameDraft("其他游戏"));
+        var before = repository.ReadForEdit(target);
+
+        repository.SetPlayStatus(target, "completed");
+
+        Assert.Equal(before with { Status = "completed" }, repository.ReadForEdit(target));
+        Assert.Equal("want_to_play", repository.ReadForEdit(other).Status);
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None), game => game.Id == target);
+        Assert.Equal("completed", game.Status);
+        Assert.Throws<ArgumentException>(() => repository.SetPlayStatus(target, "unknown"));
+        Assert.Throws<InvalidOperationException>(() => repository.SetPlayStatus("missing", "playing"));
+        Assert.Equal("completed", repository.ReadForEdit(target).Status);
+    }
+
+    [Fact]
+    public void BatchRemovalRollsBackWhenARecordHasAlreadyBeenRemoved()
+    {
+        var repository = Initialize();
+        string first = repository.Add(new GameDraft("第一项"));
+        string second = repository.Add(new GameDraft("第二项"));
+
+        Assert.Throws<InvalidOperationException>(() => repository.RemoveMany([first, "missing", second]));
+        Assert.Equal("第一项", repository.ReadForEdit(first).Title);
+        Assert.Equal("第二项", repository.ReadForEdit(second).Title);
+
+        repository.RemoveMany([first, second]);
+
+        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.True(File.Exists(MetadataPath(first)));
+        Assert.True(File.Exists(MetadataPath(second)));
+    }
+
+    [Fact]
+    public void ConcurrentEditRejectsStaleForm()
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("原标题"));
+        var original = repository.ReadForEdit(id);
+        repository.Update(id, original, original with { Title = "先保存的标题" });
+
+        Assert.Throws<InvalidOperationException>(() => repository.Update(id, original, original with { Title = "旧窗口的标题" }));
+        Assert.Equal("先保存的标题", repository.ReadForEdit(id).Title);
+    }
+
+    [Fact]
+    public void FailedInitialFileWriteRollsBackRecordAndNote()
+    {
+        var repository = Initialize();
+        string games = Path.Combine(Paths.RootDirectory, "games");
+        File.WriteAllText(games, "用户已有文件");
+
+        Assert.ThrowsAny<IOException>(() => repository.Add(new GameDraft("无法保存")));
+
+        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        Assert.Equal("用户已有文件", File.ReadAllText(games));
+    }
+
+    [Fact]
+    public void MissingNewExecutableIsRejectedBeforeCreatingAnyFiles()
+    {
+        var repository = Initialize();
+        var draft = new GameDraft("不可用游戏", InstallDirectory: Paths.RootDirectory,
+            ExecutablePath: Path.Combine(Paths.RootDirectory, "missing.exe"));
+
+        Assert.Throws<ArgumentException>(() => repository.Add(draft));
+        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
+    }
+
+    private GameRepository Initialize()
+    {
+        var databases = new LocalDatabases(Paths);
+        databases.InitializeLibrary();
+        databases.InitializeTelemetry();
+        return new GameRepository(Paths);
+    }
+
+    private string CreateExecutable()
+    {
+        string executable = Path.Combine(Paths.RootDirectory, "game.exe");
+        File.WriteAllText(executable, "fixture");
+        return executable;
+    }
+
+    private string MetadataPath(string id) => Path.Combine(Paths.RootDirectory, "games", id, "metadata.json");
+
+    private static SqliteConnection Open(string path)
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        connection.Open();
+        return connection;
+    }
+
+    private static object? Scalar(string path, string fixture)
+    {
+        using var connection = Open(path);
+        using var command = connection.CreateCommand();
+        command.CommandText = ReadSql(fixture);
+        return command.ExecuteScalar();
+    }
+
+    private static string ReadSql(string fixture)
+    {
+        using var stream = typeof(GameRepositoryTests).Assembly.GetManifestResourceStream($"GalManager.Tests.{fixture}")
+            ?? throw new InvalidOperationException($"Missing test fixture: {fixture}.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    public void Dispose() => _directory.Delete(recursive: true);
+}

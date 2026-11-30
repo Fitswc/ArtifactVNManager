@@ -10,5 +10,6 @@
         <ProjectReference Include="../../GalManager.Core/GalManager.Core.csproj"/>
         <ProjectReference Include="../../GalManager.Infrastructure/GalManager.Infrastructure.csproj"/>
         <EmbeddedResource Include="Fixtures/library-games.sql" LogicalName="GalManager.Tests.LibraryGames.sql"/>
+        <EmbeddedResource Include="Fixtures/game-repository-*.sql" LogicalName="GalManager.Tests.%(Filename)%(Extension)"/>
     </ItemGroup>
 </Project>

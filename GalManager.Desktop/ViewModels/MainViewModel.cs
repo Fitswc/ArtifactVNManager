@@ -6,12 +6,13 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia.Media;
 using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using GalManager.Core.Library;
 using GalManager.Core.Plugins;
 using GalManager.Infrastructure.Data;
+using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.ViewModels;
 
@@ -20,26 +21,32 @@ public sealed partial class MainViewModel : ViewModelBase
     public const string LibraryEmptyDescription = "入库后的视觉小说会显示在这里。";
 
     private readonly LocalDatabases _databases;
+    private readonly GameRepository _gameRepository;
+    private readonly VndbClient _vndb;
     private readonly JsonConfigStore _config;
     private readonly IPluginHost _pluginHost;
-    private readonly NavigationPage _home = new("home", "主页", "", SemiIcons.IconHomeStroked);
-    private readonly NavigationPage _library = new("library", "游戏库", "还没有入库的游戏。", SemiIcons.IconBookOpenStroked);
-    private readonly NavigationPage _settingsPage = new("settings", "设置", "", SemiIcons.IconSettingStroked);
+    private readonly NavigationPage _home = new("home", "主页", "", "FluentIconHomeRegular");
+    private readonly NavigationPage _library = new("library", "游戏库", "还没有入库的游戏。", "FluentIconBookOpenRegular");
+    private readonly NavigationPage _settingsPage = new("settings", "设置", "", "FluentIconSettingsRegular");
     private readonly int _builtInPageCount;
     private readonly SemaphoreSlim _settingsWrite = new(1);
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
+    private int _backgroundActivities;
 
-    public MainViewModel(LocalDatabases databases, JsonConfigStore config, IPluginHost pluginHost)
+    public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
+        IPluginHost pluginHost, VndbClient vndb)
     {
         _databases = databases;
+        _gameRepository = gameRepository;
+        _vndb = vndb;
         _config = config;
         _pluginHost = pluginHost;
 
         Pages =
         [
             _home, _library,
-            new("stats", "统计", "还没有游玩记录。", SemiIcons.IconBarChartVStroked)
+            new("stats", "统计", "还没有游玩记录。", "FluentIconDataBarVerticalRegular")
         ];
         _builtInPageCount = Pages.Count;
         SelectedPage = _home;
@@ -61,18 +68,33 @@ public sealed partial class MainViewModel : ViewModelBase
         nameof(PageTitle), nameof(PageMessage), nameof(SelectedNavigation))]
     public partial NavigationPage? SelectedPage { get; set; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PageMessage), nameof(EmptyTitle), nameof(EmptyDescription))]
-    public partial string? SearchText { get; set; }
+    [ObservableProperty] public partial string? SearchText { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasGames), nameof(CanBrowseGames))]
+    [NotifyPropertyChangedFor(nameof(HasGames), nameof(CanBrowseGames), nameof(EmptyTitle), nameof(EmptyDescription))]
     [NotifyCanExecuteChangedFor(nameof(PreviousGameCommand), nameof(NextGameCommand))]
     public partial IReadOnlyList<GameCard> LibraryGames { get; private set; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDisplayedGames))]
     public partial IReadOnlyList<GameCard> DisplayedGames { get; set; } = [];
+
+    [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
+
+    [ObservableProperty] public partial bool ShowLibraryPlayStatus { get; set; }
+    [ObservableProperty] public partial bool DistinguishNonLocalGames { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLibraryFiltered))]
+    public partial bool ShowNonLocalGames { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLibraryFiltered))]
+    public partial LibraryInstallationFilter LibraryFilter { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLibrarySorted))]
+    public partial LibrarySortOrder LibrarySort { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFeaturedGame), nameof(FeaturedTags), nameof(FeaturedPlaytime),
@@ -96,6 +118,8 @@ public sealed partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanChooseTheme))]
     public partial bool IsSavingTheme { get; set; }
 
+    [ObservableProperty] public partial bool IsBackgroundActivityRunning { get; private set; }
+
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
 
     public bool IsSettings => SelectedPage == _settingsPage;
@@ -114,9 +138,10 @@ public sealed partial class MainViewModel : ViewModelBase
     public string? HomeVideoPath => IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null;
     public bool HasHomeVideo => HomeVideoPath is not null;
     public string? HomeArtworkPath => HasHomeVideo ? SelectedGame?.HeroPath : HomeMediaPath ?? SelectedGame?.HeroPath;
-    public string EmptyTitle => string.IsNullOrWhiteSpace(SearchText) ? "还没有入库的游戏" : "没有符合搜索条件的游戏";
-    public string EmptyDescription => string.IsNullOrWhiteSpace(SearchText)
-        ? LibraryEmptyDescription : "试试其他游戏名、开发商或标签。";
+    public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames;
+    public bool IsLibrarySorted => LibrarySort != LibrarySortOrder.Recent;
+    public string EmptyTitle => HasGames ? "没有符合条件的游戏" : "还没有入库的游戏";
+    public string EmptyDescription => HasGames ? "试试调整搜索或过滤条件。" : "可以添加本地游戏或仅添加记录。";
     public bool CanChooseTheme => IsReady && !IsSavingTheme;
     public string? PageTitle => IsHome ? "今天玩点什么" : SelectedPage?.Title;
     public string? PageMessage => SelectedPage?.Message;
@@ -136,6 +161,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (shutdown.IsCancellationRequested)
             return;
         _shutdown = shutdown;
+        using var activity = BeginBackgroundActivity();
         try
         {
             var (settings, games) = await Task.Run(async () =>
@@ -152,9 +178,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _settings = settings;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
                 ? mediaPath : null;
-            LibraryGames = [.. games.Select(game => new GameCard(game))];
-            SelectedGame = LibraryGames.FirstOrDefault();
-            ApplySearch();
+            ReplaceLibrary(games);
             SelectedTheme = ThemeOptions.FirstOrDefault(option => option.Id == _settings.Theme) ?? ThemeOptions[0];
             Theme = SelectedTheme.Variant;
             var states = _pluginHost.Plugins;
@@ -176,11 +200,134 @@ public sealed partial class MainViewModel : ViewModelBase
 
     partial void OnSearchTextChanged(string? value) => ApplySearch();
 
+    partial void OnShowNonLocalGamesChanged(bool value) => ApplySearch();
+
+    [RelayCommand]
+    private void SetLibraryFilter(LibraryInstallationFilter filter)
+    {
+        LibraryFilter = filter;
+        ApplySearch();
+    }
+
+    [RelayCommand]
+    private void SetLibrarySort(LibrarySortOrder sort)
+    {
+        LibrarySort = sort;
+        ApplySearch();
+    }
+
     private void ApplySearch()
     {
+        var selected = SelectedLibraryGame;
         var query = SearchText?.Trim();
-        DisplayedGames = string.IsNullOrEmpty(query)
-            ? LibraryGames : [.. LibraryGames.Where(game => game.Matches(query))];
+        IEnumerable<GameCard> results = LibraryGames;
+        if (!string.IsNullOrEmpty(query))
+            results = results.Where(card => card.Matches(query));
+
+        if (!ShowNonLocalGames)
+            results = results.Where(card => !card.IsNonLocal);
+
+        results = LibraryFilter switch
+        {
+            LibraryInstallationFilter.Installed => results.Where(card => card.Game.LocalStatus == "installed"),
+            LibraryInstallationFilter.NotInstalled => results.Where(card => card.Game.LocalStatus is not ("installed" or "missing_path")),
+            LibraryInstallationFilter.MissingPath => results.Where(card => card.Game.LocalStatus == "missing_path"),
+            _ => results
+        };
+        results = LibrarySort switch
+        {
+            LibrarySortOrder.Title => results.OrderBy(card => card.Title, StringComparer.CurrentCultureIgnoreCase),
+            LibrarySortOrder.Rating => results.OrderByDescending(card => card.Game.Rating),
+            _ => results
+        };
+
+        DisplayedGames = results as IReadOnlyList<GameCard> ?? [.. results];
+        SelectedLibraryGame = selected is not null && DisplayedGames.Contains(selected) ? selected : null;
+    }
+
+    private void ReplaceLibrary(IReadOnlyList<LibraryGame> games, string? librarySelectionId = null)
+    {
+        var homeSelectionId = SelectedGame?.Game.Id;
+        librarySelectionId ??= SelectedLibraryGame?.Game.Id;
+        LibraryGames = [.. games.Select(game => new GameCard(game))];
+        SelectedGame = LibraryGames.FirstOrDefault(card => card.Game.Id == homeSelectionId) ?? LibraryGames.FirstOrDefault();
+        ApplySearch();
+        SelectedLibraryGame = DisplayedGames.FirstOrDefault(card => card.Game.Id == librarySelectionId);
+    }
+
+    internal Task<GameDraft> ReadGameForEditAsync(string id) => RunLibraryIoAsync(() => _gameRepository.ReadForEdit(id));
+
+    internal Task<string> AddGameAsync(GameDraft game, VndbGame? metadata) =>
+        RunLibraryIoAsync(() => _gameRepository.Add(game, metadata));
+
+    internal async Task<VndbSearchResult> SearchVndbAsync(string title, CancellationToken cancellationToken)
+    {
+        using var activity = BeginBackgroundActivity();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
+        return await _vndb.SearchAsync(title, request.Token);
+    }
+
+    internal async Task<byte[]> DownloadVndbCoverAsync(Uri thumbnail, CancellationToken cancellationToken)
+    {
+        using var activity = BeginBackgroundActivity();
+        return await _vndb.DownloadCoverAsync(thumbnail, cancellationToken);
+    }
+
+    internal Task UpdateGameAsync(string id, GameDraft original, GameDraft game) =>
+        RunLibraryIoAsync(() => _gameRepository.Update(id, original, game));
+
+    internal Task SetGamePlayStatusAsync(string id, string status) =>
+        RunLibraryIoAsync(() => _gameRepository.SetPlayStatus(id, status));
+
+    internal Task RemoveGamesAsync(IReadOnlyList<string> ids) =>
+        RunLibraryIoAsync(() => _gameRepository.RemoveMany(ids));
+
+    private async Task<T> RunLibraryIoAsync<T>(Func<T> operation)
+    {
+        using var activity = BeginBackgroundActivity();
+        return await Task.Run(operation, _shutdown);
+    }
+
+    private async Task RunLibraryIoAsync(Action operation)
+    {
+        using var activity = BeginBackgroundActivity();
+        await Task.Run(operation, _shutdown);
+    }
+
+    private IDisposable BeginBackgroundActivity()
+    {
+        _backgroundActivities++;
+        IsBackgroundActivityRunning = true;
+        return new BackgroundActivity(this);
+    }
+
+    private sealed class BackgroundActivity(MainViewModel owner) : IDisposable
+    {
+        public void Dispose() => owner.IsBackgroundActivityRunning = --owner._backgroundActivities > 0;
+    }
+
+    internal async Task RefreshLibraryAsync(string? selectedId = null, bool revealAddedGame = false)
+    {
+        Error = null;
+        try
+        {
+            var games = await RunLibraryIoAsync(() => _databases.ReadLibraryGames(_shutdown));
+            if (revealAddedGame)
+            {
+                SearchText = null;
+                LibraryFilter = LibraryInstallationFilter.All;
+                if (games.Any(game => game.Id == selectedId && GameCard.IsNonLocalGame(game)))
+                    ShowNonLocalGames = true;
+            }
+            ReplaceLibrary(games, selectedId);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            ReportError("游戏库已保存，但无法刷新", error);
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanBrowseGames))]
@@ -253,6 +400,7 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private async Task SaveThemeAsync(ThemeOption choice)
     {
+        using var activity = BeginBackgroundActivity();
         IsSavingTheme = true;
         Error = null;
         var previousTheme = Theme;
@@ -293,6 +441,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task SetPluginEnabledAsync(PluginOption option, bool enabled)
     {
+        using var activity = BeginBackgroundActivity();
         Error = null;
         try
         {
@@ -327,7 +476,7 @@ public sealed partial class MainViewModel : ViewModelBase
         foreach (var plugin in enabled)
         {
             if (!Pages.Any(page => page.Id == plugin.Id))
-                Pages.Add(new(plugin.Id, plugin.NavigationTitle, plugin.Description, SemiIcons.IconPuzzle));
+                Pages.Add(new(plugin.Id, plugin.NavigationTitle, plugin.Description, "FluentIconPuzzlePieceRegular"));
         }
     }
 
@@ -338,7 +487,22 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 }
 
-public sealed record NavigationPage(string Id, string Title, string Message, Geometry Icon);
+public enum LibraryInstallationFilter
+{
+    All,
+    Installed,
+    NotInstalled,
+    MissingPath
+}
+
+public enum LibrarySortOrder
+{
+    Recent,
+    Title,
+    Rating
+}
+
+public sealed record NavigationPage(string Id, string Title, string Message, string IconResourceKey);
 
 public sealed record ThemeOption(string Id, string Label, ThemeVariant Variant);
 

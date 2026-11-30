@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -11,6 +12,11 @@ public sealed class GameCard(LibraryGame game)
     public LibraryGame Game { get; } = game;
     public string Title => Game.Title;
     public string? CoverPath => Game.CoverPath;
+    public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
+    public bool IsNonLocal => IsNonLocalGame(Game);
+
+    internal static bool IsNonLocalGame(LibraryGame game) =>
+        string.IsNullOrWhiteSpace(game.InstallDirectory) && string.IsNullOrWhiteSpace(game.ExecutablePath);
     public string? HeroPath => Game.BannerPath ?? Game.CoverPath;
     public string Metadata => string.Join("  ·  ", new[] { Game.Developer, ReleaseYear }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -25,9 +31,7 @@ public sealed class GameCard(LibraryGame game)
         _ => "未安装"
     };
 
-    private string? ReleaseYear => DateOnly.TryParseExact(Game.ReleaseDate, "yyyy-MM-dd",
-        CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-        ? date.Year.ToString(CultureInfo.InvariantCulture) : null;
+    private string? ReleaseYear => GameReleaseDate.GetYear(Game.ReleaseDate)?.ToString(CultureInfo.InvariantCulture);
 
     public bool CanLaunch => Game.LocalStatus == "installed"
         && Game.ExecutablePath is { Length: > 0 } path && Path.IsPathFullyQualified(path)
@@ -35,4 +39,15 @@ public sealed class GameCard(LibraryGame game)
 
     public bool Matches(string search) => new[] { Game.Title, Game.OriginalTitle, Game.TranslatedTitle, Game.Developer }
         .Concat(Game.Tags).Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+}
+
+internal sealed record PlayState(string Id, string Label)
+{
+    public static IReadOnlyList<PlayState> Options { get; } =
+    [
+        new("want_to_play", "想玩"), new("playing", "在玩"), new("completed", "已通关"),
+        new("on_hold", "搁置"), new("dropped", "弃坑")
+    ];
+
+    public override string ToString() => Label;
 }

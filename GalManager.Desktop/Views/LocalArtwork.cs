@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 
@@ -20,27 +21,45 @@ public sealed class LocalArtwork : Image
     }
 
     public int DecodeWidth { get; set; } = 480;
+    public bool LoadInViewport { get; set; }
+
+    private bool _inViewport;
     private int _request;
     private Bitmap? _bitmap;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _ = LoadAsync(FilePath);
+        if (LoadInViewport)
+            EffectiveViewportChanged += OnEffectiveViewportChanged;
+        else
+            _ = LoadAsync(FilePath);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == FilePathProperty && this.IsAttachedToVisualTree())
+        if (change.Property == FilePathProperty && this.IsAttachedToVisualTree() && (!LoadInViewport || _inViewport))
             _ = LoadAsync(FilePath);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        EffectiveViewportChanged -= OnEffectiveViewportChanged;
+        _inViewport = false;
         _request++;
         Swap(null);
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
+    {
+        bool inViewport = e.EffectiveViewport.Intersects(new Rect(Bounds.Size));
+        if (_inViewport == inViewport)
+            return;
+
+        _inViewport = inViewport;
+        _ = LoadAsync(inViewport ? FilePath : null);
     }
 
     private async Task LoadAsync(string? path)

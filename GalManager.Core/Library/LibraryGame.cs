@@ -3,4 +3,4 @@ namespace GalManager.Core.Library;
 public sealed record LibraryGame(string Id, string Title, string? OriginalTitle, string? TranslatedTitle,
     string? Developer, string? ReleaseDate, double? Rating, string? CoverPath, string? BannerPath,
     string? InstallDirectory, string? ExecutablePath, string? LaunchArguments, string LocalStatus,
-    long PlaytimeSeconds, string[] Tags);
+    long PlaytimeSeconds, string[] Tags, string Status = "want_to_play");

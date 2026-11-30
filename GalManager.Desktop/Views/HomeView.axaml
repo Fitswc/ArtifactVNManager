@@ -1,6 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:icons="using:GalManager"
              xmlns:vm="using:GalManager.ViewModels"
              xmlns:views="using:GalManager.Views"
              x:Class="GalManager.Views.HomeView"
@@ -48,21 +47,19 @@
             <Setter Property="Spacing" Value="6" />
         </Style>
         <Style Selector="TextBlock.featureTitle">
-            <Setter Property="FontSize" Value="{DynamicResource SemiFontSizeHeader1}" />
+            <Setter Property="FontSize" Value="32" />
         </Style>
         <Style Selector=":is(UserControl).compact TextBlock.featureTitle">
-            <Setter Property="FontSize" Value="{DynamicResource SemiFontSizeHeader3}" />
+            <Setter Property="FontSize" Value="21" />
         </Style>
         <Style Selector=":is(UserControl).compact ScrollViewer.featureTags">
             <Setter Property="MaxHeight" Value="48" />
         </Style>
         <Style Selector="Button#PreviousGameButton, Button#NextGameButton">
-            <Setter Property="Theme" Value="{DynamicResource BorderlessButton}" />
-            <Setter Property="Background" Value="{DynamicResource SemiColorBackground0}" />
-            <Setter Property="Foreground" Value="{DynamicResource SemiColorText0}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{DynamicResource SemiBorderRadiusMedium}" />
+            <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
             <Setter Property="Padding" Value="0" />
@@ -73,131 +70,135 @@
     </UserControl.Styles>
     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="16">
-            <views:MediaFrame x:Name="FeatureMedia" HorizontalAlignment="Center"
-                              IsVisible="{Binding HasFeaturedGame}" AutomationProperties.Name="主页媒体">
-                <Border Background="{DynamicResource SemiColorBackground0}"
-                        BorderBrush="{DynamicResource SemiColorBorder}"
-                        CornerRadius="{DynamicResource SemiBorderRadiusLarge}"
-                        BorderThickness="1" ClipToBounds="True">
-                    <Grid ColumnDefinitions="5*,6*">
-                        <Grid Grid.ColumnSpan="2">
-                            <Grid ColumnDefinitions="5*,6*" IsHitTestVisible="False">
-                                <Grid Grid.Column="1">
-                                    <Grid.OpacityMask>
-                                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-                                            <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.30" Color="White" />
-                                        </LinearGradientBrush>
-                                    </Grid.OpacityMask>
-                                    <Image Source="/Assets/home-library.jpg" Stretch="UniformToFill" />
-                                    <views:LocalArtwork FilePath="{Binding HomeArtworkPath}"
-                                                        DecodeWidth="1200" Stretch="UniformToFill" />
+            <views:MediaFrame x:Name="FeatureMedia" HorizontalAlignment="Center" AutomationProperties.Name="主页媒体">
+                <Border Classes="surfaceCard" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                        ClipToBounds="True">
+                    <Grid>
+                        <Grid ColumnDefinitions="5*,6*" IsVisible="{Binding HasFeaturedGame}">
+                            <Grid Grid.ColumnSpan="2">
+                                <Grid ColumnDefinitions="5*,6*" IsHitTestVisible="False">
+                                    <Grid Grid.Column="1">
+                                        <Grid.OpacityMask>
+                                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                                                <GradientStop Offset="0" Color="Transparent" />
+                                                <GradientStop Offset="0.30" Color="White" />
+                                            </LinearGradientBrush>
+                                        </Grid.OpacityMask>
+                                        <Image Source="/Assets/home-library.jpg" Stretch="UniformToFill" />
+                                        <views:LocalArtwork FilePath="{Binding HomeArtworkPath}"
+                                                            DecodeWidth="1200" Stretch="UniformToFill" />
+                                    </Grid>
                                 </Grid>
+                                <Border x:Name="VideoBackdrop" IsVisible="False" Background="Black">
+                                    <Image x:Name="VideoSurface" Stretch="Uniform" AutomationProperties.Name="主页视频" />
+                                </Border>
                             </Grid>
-                            <Border x:Name="VideoBackdrop" IsVisible="False" Background="Black">
-                                <Image x:Name="VideoSurface" Stretch="Uniform" AutomationProperties.Name="主页视频" />
+                            <Grid x:Name="Poster" Grid.Column="0">
+                                <StackPanel Classes="featureDetails" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding SelectedGame.Title, FallbackValue=''}"
+                                               Classes="featureTitle" ToolTip.Tip="{Binding SelectedGame.Title}"
+                                               FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SelectedGame.Metadata, FallbackValue=''}"
+                                               Classes="secondary"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <WrapPanel>
+                                        <StackPanel IsVisible="{Binding HasFeaturedRating}" Orientation="Horizontal"
+                                                    Spacing="5" Margin="0,0,12,0">
+                                            <PathIcon Data="{DynamicResource FluentIconStarRegular}" Width="12" Height="12"
+                                                      Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                      VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding FeaturedRating}" />
+                                        </StackPanel>
+                                        <TextBlock IsVisible="{Binding HasFeaturedPlaytime}" Classes="secondary"
+                                                   Text="{Binding FeaturedPlaytime, StringFormat='已玩 {0}'}" />
+                                    </WrapPanel>
+                                    <ScrollViewer Classes="featureTags" HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl ItemsSource="{Binding FeaturedTags}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                                                            Padding="8,3" Margin="0,0,7,5" ToolTip.Tip="{Binding}">
+                                                        <TextBlock Text="{Binding}" MaxWidth="128" FontSize="12"
+                                                                   Classes="secondary" TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <Button Classes="accent"
+                                                Command="{Binding LaunchGameCommand}"
+                                                Padding="15,9" Margin="0,0,12,0">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <PathIcon Data="{DynamicResource FluentIconPlayRegular}" Width="14"
+                                                          Height="14"
+                                                          VerticalAlignment="Center" />
+                                                <TextBlock Text="开始游戏" />
+                                            </StackPanel>
+                                        </Button>
+                                        <TextBlock Text="{Binding SelectedGame.Installation, FallbackValue=''}"
+                                                   Classes="secondary" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Grid>
+                            <Border x:Name="PlaybackHotspot" Grid.Column="1" HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Width="88" Height="64" Padding="0,0,12,12" Background="Transparent"
+                                    IsVisible="{Binding HasHomeVideo}">
+                                <Button x:Name="VideoPlaybackButton" Click="ToggleVideoPlayback"
+                                        Theme="{StaticResource MediaOverlayButton}"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        ToolTip.Tip="播放视频" AutomationProperties.Name="播放视频">
+                                    <Grid>
+                                        <Grid.Effect>
+                                            <DropShadowEffect Color="Black" BlurRadius="4" OffsetY="1" />
+                                        </Grid.Effect>
+                                        <PathIcon x:Name="PlayVideoIcon" Data="{DynamicResource FluentIconPlayRegular}"
+                                                  Width="17" Height="17" Foreground="White" />
+                                        <PathIcon x:Name="PauseVideoIcon"
+                                                  Data="{DynamicResource FluentIconPauseRegular}"
+                                                  Width="16" Height="16" Foreground="White" IsVisible="False" />
+                                    </Grid>
+                                </Button>
                             </Border>
                         </Grid>
-                        <Grid x:Name="Poster" Grid.Column="0">
-                            <StackPanel Classes="featureDetails" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedGame.Title, FallbackValue=''}"
-                                           Classes="featureTitle" ToolTip.Tip="{Binding SelectedGame.Title}"
-                                           FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2"
-                                           TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding SelectedGame.Metadata, FallbackValue=''}" Classes="Secondary"
-                                           TextTrimming="CharacterEllipsis" />
-                                <WrapPanel>
-                                    <StackPanel IsVisible="{Binding HasFeaturedRating}" Orientation="Horizontal"
-                                                Spacing="5" Margin="0,0,12,0">
-                                        <PathIcon Data="{x:Static icons:SemiIcons.IconStar}" Width="12" Height="12"
-                                                  Foreground="{DynamicResource SemiColorWarning}"
-                                                  VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding FeaturedRating}" />
-                                    </StackPanel>
-                                    <TextBlock IsVisible="{Binding HasFeaturedPlaytime}" Classes="Secondary"
-                                               Text="{Binding FeaturedPlaytime, StringFormat='已玩 {0}'}" />
-                                </WrapPanel>
-                                <ScrollViewer Classes="featureTags" HorizontalScrollBarVisibility="Disabled"
-                                              VerticalScrollBarVisibility="Auto">
-                                    <ItemsControl ItemsSource="{Binding FeaturedTags}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="x:String">
-                                                <Label Theme="{DynamicResource TagLabel}" Margin="0,0,7,5"
-                                                       ToolTip.Tip="{Binding}">
-                                                    <TextBlock Text="{Binding}" MaxWidth="128"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </Label>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                                <WrapPanel VerticalAlignment="Center">
-                                    <Button Classes="Primary" Theme="{DynamicResource SolidButton}"
-                                            Command="{Binding LaunchGameCommand}"
-                                            Padding="15,9" Margin="0,0,12,0">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <PathIcon Data="{x:Static icons:SemiIcons.IconPlay}" Width="14" Height="14"
-                                                      Foreground="{Binding $parent[Button].Foreground}"
-                                                      VerticalAlignment="Center" />
-                                            <TextBlock Text="开始游戏" />
-                                        </StackPanel>
-                                    </Button>
-                                    <TextBlock Text="{Binding SelectedGame.Installation, FallbackValue=''}"
-                                               Classes="Secondary" VerticalAlignment="Center" />
-                                </WrapPanel>
-                            </StackPanel>
-                        </Grid>
-                        <Border x:Name="PlaybackHotspot" Grid.Column="1" HorizontalAlignment="Right"
-                                VerticalAlignment="Bottom"
-                                Width="88" Height="64" Padding="0,0,12,12" Background="Transparent"
-                                IsVisible="{Binding HasHomeVideo}">
-                            <Button x:Name="VideoPlaybackButton" Click="ToggleVideoPlayback"
-                                    Theme="{StaticResource MediaOverlayButton}"
-                                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                    ToolTip.Tip="播放视频" AutomationProperties.Name="播放视频">
-                                <Grid>
-                                    <Grid.Effect>
-                                        <DropShadowEffect Color="Black" BlurRadius="4" OffsetY="1" />
-                                    </Grid.Effect>
-                                    <PathIcon x:Name="PlayVideoIcon" Data="{x:Static icons:SemiIcons.IconPlay}"
-                                              Width="17" Height="17" Foreground="White" />
-                                    <PathIcon x:Name="PauseVideoIcon" Data="M 1,0 H 5 V 14 H 1 Z M 9,0 H 13 V 14 H 9 Z"
-                                              Width="16" Height="16" Foreground="White" IsVisible="False" />
-                                </Grid>
-                            </Button>
-                        </Border>
+                        <TextBlock Text="请先添加游戏" IsVisible="{Binding !HasFeaturedGame}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   FontSize="18"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Border>
             </views:MediaFrame>
 
             <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <TextBlock Text="游戏库" FontSize="{DynamicResource SemiFontSizeHeader4}" FontWeight="SemiBold"
+                    <TextBlock Text="游戏库" Classes="sectionTitle"
                                VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                         <Button x:Name="PreviousGameButton" Command="{Binding PreviousGameCommand}" Click="StopVideo"
                                 IsVisible="{Binding CanBrowseGames}" AutomationProperties.Name="上一款游戏"
                                 ToolTip.Tip="上一款游戏">
-                            <PathIcon Data="{x:Static icons:SemiIcons.IconChevronLeft}" Width="16" Height="16"
-                                      Foreground="{Binding $parent[Button].Foreground}" />
+                            <PathIcon Data="{DynamicResource FluentIconChevronLeftRegular}" Width="16" Height="16" />
                         </Button>
                         <Button x:Name="NextGameButton" Command="{Binding NextGameCommand}" Click="StopVideo"
                                 IsVisible="{Binding CanBrowseGames}" AutomationProperties.Name="下一款游戏"
                                 ToolTip.Tip="下一款游戏">
-                            <PathIcon Data="{x:Static icons:SemiIcons.IconChevronRight}" Width="16" Height="16"
-                                      Foreground="{Binding $parent[Button].Foreground}" />
+                            <PathIcon Data="{DynamicResource FluentIconChevronRightRegular}" Width="16" Height="16" />
                         </Button>
                         <Button Content="打开游戏库" Command="{Binding OpenLibraryCommand}"
-                                Theme="{DynamicResource BorderlessButton}" />
+                                Classes="quiet" />
                     </StackPanel>
                 </Grid>
                 <TextBlock Text="{x:Static vm:MainViewModel.LibraryEmptyDescription}"
-                           Foreground="{DynamicResource SemiColorText1}"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap"
                            IsVisible="{Binding !HasGames}" />
                 <ListBox ItemsSource="{Binding LibraryGames}" SelectedItem="{Binding SelectedGame, Mode=TwoWay}"
@@ -221,20 +222,20 @@
                             <Setter Property="VerticalAlignment" Value="Top" />
                         </Style>
                         <Style Selector="ListBoxItem:selected Border">
-                            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                         </Style>
                     </ListBox.Styles>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:GameCard">
                             <StackPanel Width="106" Spacing="5">
                                 <Border Height="140" BorderThickness="2" ClipToBounds="True"
-                                        CornerRadius="{DynamicResource SemiBorderRadiusMedium}"
-                                        Background="{DynamicResource SemiColorPrimaryLight}"
-                                        BorderBrush="{DynamicResource SemiColorBorder}">
+                                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
                                     <Grid>
-                                        <PathIcon Data="{x:Static icons:SemiIcons.IconBookOpenStroked}" Width="28"
+                                        <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="28"
                                                   Height="28"
-                                                  Foreground="{DynamicResource SemiColorPrimary}"
+                                                  Foreground="{DynamicResource AccentFillColorDefaultBrush}"
                                                   HorizontalAlignment="Center"
                                                   VerticalAlignment="Center" />
                                         <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="280"

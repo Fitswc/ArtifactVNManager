@@ -6,6 +6,7 @@ SELECT g.id, g.title, g.original_title, g.translated_title, g.developer, g.relea
               FROM game_tags AS gt
               JOIN tags AS t ON t.id = gt.tag_id
               WHERE gt.game_id = g.id
-              ORDER BY t.id) AS names) AS tags
+              ORDER BY t.id) AS names) AS tags,
+       g.status
 FROM games AS g
 ORDER BY g.last_played_at DESC, g.created_at DESC, g.id;
