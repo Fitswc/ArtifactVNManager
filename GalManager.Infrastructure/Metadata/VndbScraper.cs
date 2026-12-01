@@ -1,0 +1,29 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using GalManager.Core.Library;
+
+namespace GalManager.Infrastructure.Metadata;
+
+public sealed class VndbScraper(VndbClient client) : IMetadataScraper
+{
+    public string Id => "vndb";
+    public string Name => "VNDB";
+
+    public async Task<ScraperSearchResult> SearchAsync(string title, CancellationToken cancellationToken)
+    {
+        var result = await client.SearchAsync(title, cancellationToken).ConfigureAwait(false);
+        return new(result.Games.Select(ScrapedGame.FromVndb).ToArray(), result.More);
+    }
+
+    public Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken) =>
+        client.ReadPlayStateAsync(gameId, token, cancellationToken);
+
+    public Task<VndbArtworkGallery> GetGalleryAsync(ScrapedGame game, CancellationToken cancellationToken) =>
+        client.GetGalleryAsync(game.Id, game.CoverThumbnail, cancellationToken);
+
+    public Task<byte[]> DownloadImageAsync(Uri address, bool original, CancellationToken cancellationToken) =>
+        original ? client.DownloadOriginalAsync(address, cancellationToken)
+            : client.DownloadCoverAsync(address, cancellationToken);
+}

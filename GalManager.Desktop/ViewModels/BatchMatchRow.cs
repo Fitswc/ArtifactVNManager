@@ -1,0 +1,31 @@
+using System.Collections.Generic;
+using CommunityToolkit.Mvvm.ComponentModel;
+using GalManager.Core.Library;
+
+namespace GalManager.ViewModels;
+
+internal sealed partial class BatchMatchRow(GameScanCandidate candidate) : ObservableObject
+{
+    public GameScanCandidate Candidate { get; } = candidate;
+    public string Title => Candidate.Title;
+    public string ExecutablePath => Candidate.ExecutablePath;
+
+    public string Query { get; set; } = candidate.Title;
+    public IReadOnlyList<ScraperSearchRow> Results { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Status))]
+    public partial ScraperSearchRow? Match { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Status))]
+    public partial string? SearchSummary { get; set; }
+
+    public string Status => Match is { } match ? $"已匹配 · {match.Title}" : SearchSummary ?? "待搜索";
+
+    public void ClearSearch()
+    {
+        Results = [];
+        SearchSummary = null;
+    }
+}

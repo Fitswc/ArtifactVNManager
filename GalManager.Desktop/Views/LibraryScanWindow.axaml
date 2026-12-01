@@ -15,10 +15,10 @@
                 <TextBox x:Name="FolderPath" PlaceholderText="选择或粘贴游戏所在的父级目录"
                          AutomationProperties.LabeledBy="{Binding #FolderLabel}" TextChanged="ChangeFolder" />
                 <Button Grid.Column="1" x:Name="BrowseButton" Content="浏览…" Click="Browse" />
-                <Button Grid.Column="2" x:Name="ScanButton" Content="扫描" Click="Scan" IsEnabled="False" />
+                <Button Grid.Column="2" x:Name="ScanButton" Content="再次扫描" Click="Scan" IsEnabled="False" />
             </Grid>
         </StackPanel>
-        <TextBlock Grid.Row="2" x:Name="Summary" Classes="secondary" Text="选择目录后扫描，再勾选要入库的游戏。"
+        <TextBlock Grid.Row="2" x:Name="Summary" Classes="secondary" Text="通过“浏览”选择文件夹后会自动扫描。"
                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         <ListBox Grid.Row="3" x:Name="Results" AutomationProperties.Name="扫描结果"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderThickness="0" Padding="0"
@@ -30,46 +30,60 @@
                     <Setter Property="Focusable" Value="False" />
                 </Style>
             </ListBox.Styles>
-            <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:GameScanRow">
+            <ListBox.DataTemplates>
+                <DataTemplate DataType="vm:GameScanFolder" x:DataType="vm:GameScanFolder">
+                    <Border Margin="0,6,0,0" Padding="10,8"
+                            Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="{DynamicResource ControlCornerRadius}">
+                        <Grid ColumnDefinitions="Auto,*,2*" ColumnSpacing="8" ToolTip.Tip="{Binding Path}">
+                            <PathIcon Width="18" Height="18" Data="{DynamicResource FluentIconFolderOpenRegular}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding Path}" Classes="secondary" FontSize="12"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+                <DataTemplate DataType="vm:GameScanRow" x:DataType="vm:GameScanRow">
                     <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
-                            Padding="8,5">
+                            Padding="18,5,8,5">
                         <Grid ColumnDefinitions="*,88,64" ColumnSpacing="12">
                             <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanImport}"
                                       Click="UpdateSelection" HorizontalAlignment="Stretch"
-                                      AutomationProperties.Name="{Binding Candidate.Title}">
+                                      AutomationProperties.Name="{Binding ExecutableName}">
                                 <Grid ColumnDefinitions="32,*" ColumnSpacing="9">
                                     <Panel Width="32" Height="32" VerticalAlignment="Center">
                                         <PathIcon Data="{DynamicResource FluentIconPlayRegular}" Width="20" Height="20"
                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                   IsVisible="{Binding #CandidateIcon.Source, Converter={x:Static converters:ObjectConverters.IsNull}}" />
-                                        <views:ExecutableIcon x:Name="CandidateIcon" FilePath="{Binding Candidate.ExecutablePath}"
+                                        <views:ExecutableIcon x:Name="CandidateIcon"
+                                                              FilePath="{Binding Candidate.ExecutablePath}"
                                                               Stretch="Uniform" />
                                     </Panel>
-                                    <StackPanel Grid.Column="1" Spacing="3">
-                                        <TextBlock Text="{Binding Candidate.Title}" FontWeight="Medium"
-                                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Candidate.Title}" />
-                                        <TextBlock Text="{Binding Candidate.ExecutablePath}" Classes="secondary" FontSize="12"
-                                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Candidate.ExecutablePath}" />
-                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding ExecutableName}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding Candidate.ExecutablePath}" />
                                 </Grid>
                             </CheckBox>
-                            <TextBlock Grid.Column="1" Text="{Binding Engine}" Classes="secondary" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Text="{Binding Status}" Classes="secondary" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Engine}" Classes="secondary"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding Status}" Classes="secondary"
+                                       VerticalAlignment="Center" />
                         </Grid>
                     </Border>
                 </DataTemplate>
-            </ListBox.ItemTemplate>
+            </ListBox.DataTemplates>
         </ListBox>
         <TextBlock Grid.Row="4" x:Name="Failure" IsVisible="False" Classes="error" TextWrapping="Wrap"
                    AutomationProperties.LiveSetting="Assertive" />
         <StackPanel Grid.Row="5" Spacing="10">
             <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBlock x:Name="SelectionCount" Classes="secondary" Text="已选 0 款" VerticalAlignment="Center" />
+                <TextBlock x:Name="SelectionCount" Classes="secondary" Text="已选 0 个启动文件" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Button x:Name="CancelButton" Content="取消" Click="Cancel" IsCancel="True" />
-                    <Button x:Name="ImportButton" Content="添加到游戏库" Classes="accent" Click="Import" IsEnabled="False" />
+                    <Button x:Name="NextButton" Content="下一步" Classes="accent" Click="OpenMatching" IsEnabled="False" />
                 </StackPanel>
             </Grid>
         </StackPanel>

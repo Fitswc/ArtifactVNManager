@@ -14,6 +14,27 @@ internal static class LocalThumbnailCache
     private static readonly Dictionary<ThumbnailKey, LinkedListNode<Entry>> Entries = new();
     private static readonly LinkedList<Entry> Recent = new();
 
+    public static Lease? TryGetReady(string path, int width)
+    {
+        lock (Gate)
+        {
+            for (var node = Recent.First; node is not null; node = node.Next)
+            {
+                var entry = node.Value;
+                if (entry.Key.Path != path || entry.Key.Width != width
+                    || !entry.Load.IsCompletedSuccessfully || entry.Load.Result is not { } bitmap
+                    || (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height > MaxCachedPixelsPerImage)
+                    continue;
+
+                Recent.Remove(node);
+                Recent.AddFirst(node);
+                entry.Leases++;
+                return new Lease(entry, bitmap);
+            }
+        }
+        return null;
+    }
+
     public static async Task<Lease?> GetAsync(string path, int width)
     {
         var key = await Task.Run(() => ReadKey(path, width));

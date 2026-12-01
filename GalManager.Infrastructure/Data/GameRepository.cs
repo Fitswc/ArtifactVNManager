@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using GalManager.Core.Library;
 using GalManager.Infrastructure.Metadata;
@@ -18,15 +19,26 @@ public sealed class GameRepository(AppDataPaths paths)
         return Find(connection, null, id).Game;
     }
 
-    public string Add(GameDraft draft, VndbGame? metadata = null)
+    public string Add(GameDraft draft, VndbGame? metadata = null) =>
+        AddGame(draft, metadata is null ? null : ScrapedGame.FromVndb(metadata), cover: null);
+
+    public string AddScrapedGame(GameDraft draft, ScrapedGame metadata, byte[]? cover = null)
+    {
+        ValidateMetadataIdentity(metadata);
+        return AddGame(draft, metadata, cover);
+    }
+
+    private string AddGame(GameDraft draft, ScrapedGame? metadata, byte[]? cover)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
-        return WriteNewGames((connection, transaction, created) =>
-            Insert(connection, transaction, created, game, localStatus, metadata));
+        return WriteNewGames((connection, transaction, created) => Insert(connection, transaction, created, game, localStatus, metadata, cover));
     }
 
     public IReadOnlyList<string> AddScannedGames(IReadOnlyList<GameScanCandidate> candidates) =>
+        AddScannedGamesWithMetadata(candidates.Select(candidate => new ScannedGameImport(candidate)).ToArray());
+
+    public IReadOnlyList<string> AddScannedGamesWithMetadata(IReadOnlyList<ScannedGameImport> imports) =>
         WriteNewGames<IReadOnlyList<string>>((connection, transaction, created) =>
         {
             var known = new HashSet<string>(LocalGameScanner.PathComparer);
@@ -42,20 +54,30 @@ public sealed class GameRepository(AppDataPaths paths)
                 }
             }
 
-            var newGames = new List<(GameDraft Game, string LocalStatus)>(candidates.Count);
-            foreach (var candidate in candidates)
+            var newGames = new List<(GameDraft Game, string LocalStatus, ScannedGameImport Import)>(imports.Count);
+            foreach (var import in imports)
             {
+                var candidate = import.Candidate;
                 string executable = LocalGameExecutable.NormalizeAbsolutePath(candidate.ExecutablePath)
                     ?? throw new ArgumentException("启动文件路径无效。");
                 if (!known.Add(executable))
                     continue;
-                var draft = Normalize(new GameDraft(candidate.Title, InstallDirectory: candidate.InstallDirectory,
-                    ExecutablePath: executable, MetadataLanguage: candidate.IsLikelyJapanese ? "ja" : null));
-                newGames.Add((draft, Validate(draft, previous: null)));
+                if (import.Metadata is { } metadata)
+                    ValidateMetadataIdentity(metadata);
+                var draft = Normalize(GameDraft.ForImport(candidate.Title, import.Metadata, candidate.InstallDirectory,
+                    executable, candidate.IsLikelyJapanese ? "ja" : null));
+                newGames.Add((draft, Validate(draft, previous: null), import));
             }
 
-            return newGames.Select(game => Insert(connection, transaction, created, game.Game, game.LocalStatus, metadata: null)).ToArray();
+            return newGames.Select(game => Insert(connection, transaction, created, game.Game, game.LocalStatus,
+                game.Import.Metadata, game.Import.Cover)).ToArray();
         });
+
+    private static void ValidateMetadataIdentity(ScrapedGame metadata)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(metadata.SourceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(metadata.Id);
+    }
 
     internal string ReadNotePath(string id)
     {
@@ -100,21 +122,33 @@ public sealed class GameRepository(AppDataPaths paths)
     }
 
     private string Insert(SqliteConnection connection, SqliteTransaction transaction, List<string> created,
-        GameDraft game, string localStatus, VndbGame? metadata)
+        GameDraft game, string localStatus, ScrapedGame? metadata, byte[]? cover = null)
     {
         var id = Guid.NewGuid().ToString("N");
         var notePath = $"notes/{id}_{SafeTitle(game.Title)}.md";
+        if (cover is { Length: > 0 } && game.CoverPath is null)
+        {
+            string coverPath = $"cache/covers/{id}.img";
+            CreateFile(Path.Combine(paths.RootDirectory, coverPath), cover, created);
+            game = game with { CoverPath = coverPath };
+        }
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
         Bind(command, id, game, localStatus);
         command.Parameters.AddWithValue("$notes", notePath);
-        command.Parameters.AddWithValue("$vndb_id", (object?)metadata?.Id ?? DBNull.Value);
+        bool isVndb = metadata?.SourceId == "vndb";
+        command.Parameters.AddWithValue("$vndb_id", isVndb ? metadata!.Id : DBNull.Value);
+        command.Parameters.AddWithValue("$external_source", (object?)metadata?.SourceId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$external_id", (object?)metadata?.Id ?? DBNull.Value);
         command.ExecuteNonQuery();
 
-        CreateFile(Path.Combine(paths.RootDirectory, notePath), "", created);
-        string metadataJson = metadata is null ? "{}" : JsonSerializer.Serialize(metadata, VndbJsonContext.Default.VndbGame);
-        CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), metadataJson + "\n", created);
+        CreateFile(Path.Combine(paths.RootDirectory, notePath), [], created);
+        string metadataJson = metadata is null ? "{}"
+            : isVndb ? JsonSerializer.Serialize(metadata.ToVndbGame(), VndbJsonContext.Default.VndbGame)
+            : JsonSerializer.Serialize(metadata, ConfigJsonContext.Default.ScrapedGame);
+        CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"),
+            Encoding.UTF8.GetBytes(metadataJson + "\n"), created);
         return id;
     }
 
@@ -144,6 +178,26 @@ public sealed class GameRepository(AppDataPaths paths)
         command.CommandText = LocalDatabases.ReadSql("update-library-play-status.sql");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$status", status);
+        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        ExecuteForGame(command);
+    }
+
+    public void ApplyVndbPlayState(string id, string vndbId, VndbPlayState state)
+    {
+        if (state.Status is { } status)
+            ValidatePlayStatus(status);
+        if (state.Rating is { } rating && (!double.IsFinite(rating) || rating is < 1 or > 10))
+            throw new ArgumentException("VNDB 个人评分必须在 1 到 10 之间。", nameof(state));
+        if (state is { Status: null, Rating: null })
+            return;
+
+        using var connection = Open(SqliteOpenMode.ReadWrite);
+        using var command = connection.CreateCommand();
+        command.CommandText = LocalDatabases.ReadSql("sync-vndb-play-state.sql");
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$vndb_id", vndbId);
+        command.Parameters.AddWithValue("$status", (object?)state.Status ?? DBNull.Value);
+        command.Parameters.AddWithValue("$rating", (object?)state.Rating ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         ExecuteForGame(command);
     }
@@ -289,12 +343,11 @@ public sealed class GameRepository(AppDataPaths paths)
             .Select(rune => rune.IsAscii && (rune.Value < 32 || invalid.Contains((char)rune.Value)) ? "_" : rune.ToString()));
     }
 
-    private static void CreateFile(string path, string content, List<string> created)
+    private static void CreateFile(string path, byte[] content, List<string> created)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         created.Add(path);
-        using var writer = new StreamWriter(stream);
-        writer.Write(content);
+        stream.Write(content);
     }
 }

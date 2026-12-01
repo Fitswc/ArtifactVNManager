@@ -4,8 +4,11 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -23,7 +26,8 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
     private readonly MarkdownNoteService _notes;
-    private readonly VndbClient _vndb;
+    private readonly VndbScraper _vndbScraper;
+    private readonly ScraperManager _scrapers;
     private readonly JsonConfigStore _config;
     private readonly IPluginHost _pluginHost;
     private readonly NavigationPage _home = new("home", "主页", "", "FluentIconHomeRegular");
@@ -39,12 +43,13 @@ public sealed partial class MainViewModel : ViewModelBase
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, VndbClient vndb, MarkdownNoteService notes)
+        IPluginHost pluginHost, MarkdownNoteService notes, ScraperManager scrapers, VndbScraper vndbScraper)
     {
         _databases = databases;
         _gameRepository = gameRepository;
         _notes = notes;
-        _vndb = vndb;
+        _vndbScraper = vndbScraper;
+        _scrapers = scrapers;
         _config = config;
         _pluginHost = pluginHost;
 
@@ -75,6 +80,9 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial string? SearchText { get; set; }
 
+    [ObservableProperty] public partial string? VndbTokenInput { get; set; }
+    [ObservableProperty] public partial string? VndbTokenNotice { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasGames), nameof(CanBrowseGames), nameof(EmptyTitle), nameof(EmptyDescription))]
     [NotifyCanExecuteChangedFor(nameof(PreviousGameCommand), nameof(NextGameCommand))]
@@ -82,7 +90,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDisplayedGames))]
-    public partial IReadOnlyList<GameCard> DisplayedGames { get; set; } = [];
+    public partial ObservableCollection<GameCard> DisplayedGames { get; private set; } = [];
 
     [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
 
@@ -187,6 +195,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }, shutdown);
 
             _settings = settings;
+            VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
                 ? mediaPath : null;
             ReplaceLibrary(games);
@@ -242,6 +251,14 @@ public sealed partial class MainViewModel : ViewModelBase
     private void ApplySearch()
     {
         var selected = SelectedLibraryGame;
+        var next = FindDisplayedGames().ToArray();
+        if (!DisplayedGames.SequenceEqual(next))
+            DisplayedGames = new ObservableCollection<GameCard>(next);
+        SelectedLibraryGame = selected is not null && DisplayedGames.Contains(selected) ? selected : null;
+    }
+
+    private IEnumerable<GameCard> FindDisplayedGames()
+    {
         var query = SearchText?.Trim();
         IEnumerable<GameCard> results = LibraryGames;
         if (!string.IsNullOrEmpty(query))
@@ -263,7 +280,7 @@ public sealed partial class MainViewModel : ViewModelBase
             LibraryInstallationFilter.MissingPath => results.Where(card => card.Game.LocalStatus == "missing_path"),
             _ => results
         };
-        results = LibrarySort switch
+        return LibrarySort switch
         {
             LibrarySortOrder.Title => results.OrderBy(card => card.Title, StringComparer.CurrentCultureIgnoreCase),
             LibrarySortOrder.Rating => results.OrderByDescending(card => card.Game.Rating),
@@ -271,8 +288,6 @@ public sealed partial class MainViewModel : ViewModelBase
             _ => results
         };
 
-        DisplayedGames = results as IReadOnlyList<GameCard> ?? [.. results];
-        SelectedLibraryGame = selected is not null && DisplayedGames.Contains(selected) ? selected : null;
     }
 
     private void ReplaceLibrary(IReadOnlyList<LibraryGame> games, string? librarySelectionId = null)
@@ -296,8 +311,8 @@ public sealed partial class MainViewModel : ViewModelBase
         return await Task.Run(() => LocalGameScanner.Scan(root, paths, token), token);
     }
 
-    internal Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<GameScanCandidate> candidates) =>
-        RunLibraryIoAsync(() => _gameRepository.AddScannedGames(candidates));
+    internal Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games) =>
+        RunLibraryIoAsync(() => _gameRepository.AddScannedGamesWithMetadata(games));
 
     internal Task<MarkdownNote> ReadNoteAsync(string id) => RunLibraryIoAsync(() => _notes.Read(id));
 
@@ -306,41 +321,152 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task OpenNoteAsync(string id) => RunLibraryIoAsync(() => _notes.OpenInEditor(id));
 
-    internal Task<string> AddGameAsync(GameDraft game, VndbGame? metadata) =>
-        RunLibraryIoAsync(() => _gameRepository.Add(game, metadata));
+    internal Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover) =>
+        RunLibraryIoAsync(() => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
 
-    internal async Task<VndbSearchResult> SearchVndbAsync(string title, CancellationToken cancellationToken)
+    internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
+    {
+        try
+        {
+            return (await _scrapers.GetSourcesAsync(_shutdown), null);
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            return (_scrapers.BuiltInSources, $"无法读取刮削源配置，已加载内置来源。{error.Message}");
+        }
+    }
+
+    internal async Task<ScraperSearchResult> SearchMetadataAsync(IMetadataScraper scraper, string title,
+        CancellationToken cancellationToken)
     {
         using var activity = BeginBackgroundActivity();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await _vndb.SearchAsync(title, request.Token);
+        return await scraper.SearchAsync(title, request.Token);
     }
 
-    internal async Task<byte[]> DownloadVndbCoverAsync(Uri thumbnail, CancellationToken cancellationToken)
-    {
-        using var activity = BeginBackgroundActivity();
-        return await _vndb.DownloadCoverAsync(thumbnail, cancellationToken);
-    }
-
-    internal async Task<byte[]> DownloadVndbOriginalAsync(Uri address, CancellationToken cancellationToken)
+    internal async Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
+        CancellationToken cancellationToken)
     {
         using var activity = BeginBackgroundActivity();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await _vndb.DownloadOriginalAsync(address, request.Token);
+        return await scraper.DownloadImageAsync(address, original, request.Token);
     }
 
-    internal async Task<VndbArtworkGallery> GetVndbGalleryAsync(VndbGame game, CancellationToken cancellationToken)
+    internal async Task<byte[]?> ReadCoverForImportAsync(ScraperSearchRow row, CancellationToken cancellationToken)
+    {
+        if ((row.Game.CoverThumbnail ?? row.Game.CoverOriginal) is not { } address)
+            return null;
+
+        try
+        {
+            byte[] bytes = await DownloadScraperImageAsync(row.Scraper, address,
+                original: row.Game.CoverThumbnail is null, cancellationToken);
+            await Task.Run(() =>
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                using var preview = Bitmap.DecodeToWidth(stream, 300);
+            }, cancellationToken);
+            return bytes;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException
+                                          or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal async Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationToken cancellationToken)
     {
         using var activity = BeginBackgroundActivity();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await _vndb.GetGalleryAsync(game.Id, game.CoverThumbnail, request.Token);
+        return await _vndbScraper.GetGalleryAsync(game, request.Token);
+    }
+
+    internal async Task<string> SyncVndbPlayStateAsync(LibraryGame game)
+    {
+        if (game.VndbId is not { } vndbId)
+            throw new InvalidOperationException("这款游戏尚未关联 VNDB 条目。");
+        if (string.IsNullOrWhiteSpace(_settings.VndbToken))
+            throw new InvalidOperationException("请先在设置中保存带有 listread 权限的 VNDB API Token。");
+
+        using var activity = BeginBackgroundActivity();
+        VndbPlayState? state;
+        try
+        {
+            state = await _vndbScraper.ReadPlayStateAsync(vndbId, _settings.VndbToken, _shutdown);
+        }
+        catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("VNDB 查询超时，请重试。");
+        }
+        catch (HttpRequestException error) when (error.StatusCode is null)
+        {
+            throw new InvalidOperationException("无法连接 VNDB，请检查网络后重试。");
+        }
+
+        if (state is null or { Status: null, Rating: null })
+            return "VNDB 列表中没有可下载的游玩状态或个人评分。";
+
+        await RunLibraryIoAsync(() => _gameRepository.ApplyVndbPlayState(game.Id, vndbId, state));
+        UpdatePlayState(game.Id, state.Status, state.Rating);
+        return state switch
+        {
+            { Status: null } => "已下载 VNDB 个人评分。",
+            { Rating: null } => "已下载 VNDB 游玩状态。",
+            _ => "已下载 VNDB 游玩状态和个人评分。"
+        };
     }
 
     internal Task UpdateGameAsync(string id, GameDraft original, GameDraft game) =>
         RunLibraryIoAsync(() => _gameRepository.Update(id, original, game));
 
-    internal Task SetGamePlayStatusAsync(string id, string status) =>
-        RunLibraryIoAsync(() => _gameRepository.SetPlayStatus(id, status));
+    internal async Task SetGamePlayStatusAsync(string id, string status)
+    {
+        await RunLibraryIoAsync(() => _gameRepository.SetPlayStatus(id, status));
+        UpdatePlayState(id, status, rating: null);
+    }
+
+    private void UpdatePlayState(string id, string? status, double? rating)
+    {
+        if (LibraryGames.FirstOrDefault(game => game.Game.Id == id) is not { } card)
+            return;
+
+        var previous = card.Game;
+        card.ApplyPlayState(status ?? previous.Status, rating ?? previous.Rating);
+        bool ratingChanged = !Nullable.Equals(previous.Rating, card.Game.Rating);
+        if (ratingChanged && SelectedGame == card)
+        {
+            OnPropertyChanged(nameof(FeaturedRating));
+            OnPropertyChanged(nameof(HasFeaturedRating));
+        }
+
+        bool affectsFilter = previous.Status != card.Game.Status && _libraryPlayStatus is not null;
+        bool affectsRating = ratingChanged && (_libraryMinimumRating is not null || LibrarySort == LibrarySortOrder.Rating);
+        if (!affectsFilter && !affectsRating)
+            return;
+
+        int oldIndex = DisplayedGames.IndexOf(card);
+        int newIndex = Array.IndexOf(FindDisplayedGames().ToArray(), card);
+        if (oldIndex == newIndex)
+            return;
+
+        bool hadGames = HasDisplayedGames;
+        var selected = SelectedLibraryGame;
+        if (oldIndex < 0)
+            DisplayedGames.Insert(newIndex, card);
+        else if (newIndex < 0)
+            DisplayedGames.RemoveAt(oldIndex);
+        else
+            DisplayedGames.Move(oldIndex, newIndex);
+
+        SelectedLibraryGame = selected is not null && DisplayedGames.Contains(selected) ? selected : null;
+        if (hadGames != HasDisplayedGames)
+            OnPropertyChanged(nameof(HasDisplayedGames));
+    }
 
     internal Task RemoveGamesAsync(IReadOnlyList<string> ids) =>
         RunLibraryIoAsync(() => _gameRepository.RemoveMany(ids));
@@ -488,6 +614,49 @@ public sealed partial class MainViewModel : ViewModelBase
         finally
         {
             IsSavingTheme = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveVndbTokenAsync()
+    {
+        VndbTokenNotice = null;
+        Error = null;
+        string? token = VndbTokenInput?.Trim();
+        if (!string.IsNullOrEmpty(token) && token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
+        {
+            Error = "VNDB API Token 格式无效。";
+            return;
+        }
+
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { VndbToken = string.IsNullOrEmpty(token) ? null : token });
+            VndbTokenNotice = string.IsNullOrEmpty(token) ? "VNDB Token 已移除。" : "VNDB Token 已保存。";
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ReportError("无法保存 VNDB Token", error);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenScrapersConfig()
+    {
+        Error = null;
+        try
+        {
+            var startInfo = OperatingSystem.IsWindows()
+                ? new ProcessStartInfo("notepad.exe") { ArgumentList = { _config.ScrapersPath } }
+                : new ProcessStartInfo(_config.ScrapersPath) { UseShellExecute = true };
+            using var process = Process.Start(startInfo);
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            ReportError("无法打开刮削源配置", error);
         }
     }
 

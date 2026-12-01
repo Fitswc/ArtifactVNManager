@@ -6,5 +6,6 @@
     <Project Path="GalManager.Plugin.GitBackup/GalManager.Plugin.GitBackup.csproj"/>
     <Folder Name="/tests/">
         <Project Path="tests/GalManager.Core.Tests/GalManager.Core.Tests.csproj"/>
+        <Project Path="tests/GalManager.Desktop.Tests/GalManager.Desktop.Tests.csproj"/>
     </Folder>
 </Solution>

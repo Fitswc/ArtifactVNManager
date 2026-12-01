@@ -3,13 +3,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using CommunityToolkit.Mvvm.ComponentModel;
 using GalManager.Core.Library;
 
 namespace GalManager.ViewModels;
 
-public sealed class GameCard(LibraryGame game)
+public sealed class GameCard(LibraryGame game) : ObservableObject
 {
-    public LibraryGame Game { get; } = game;
+    public LibraryGame Game { get; private set; } = game;
     public string Title => Game.Title;
     public string? CoverPath => Game.CoverPath;
     public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
@@ -41,6 +42,21 @@ public sealed class GameCard(LibraryGame game)
 
     public bool Matches(string search) => new[] { Game.Title, Game.OriginalTitle, Game.TranslatedTitle, Game.Developer }
         .Concat(Game.Tags).Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+
+    internal void ApplyPlayState(string status, double? rating)
+    {
+        bool statusChanged = Game.Status != status;
+        bool ratingChanged = !Nullable.Equals(Game.Rating, rating);
+        if (!statusChanged && !ratingChanged)
+            return;
+
+        Game = Game with { Status = status, Rating = rating };
+        OnPropertyChanged(nameof(Game));
+        if (statusChanged)
+            OnPropertyChanged(nameof(PlayStatus));
+        if (ratingChanged)
+            OnPropertyChanged(nameof(Rating));
+    }
 }
 
 internal sealed record PlayState(string Id, string Label)

@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
+using GalManager.Core.Library;
+using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.Infrastructure.Data;
 
@@ -12,15 +14,18 @@ public sealed record AppSettings
 {
     public string Theme { get; init; } = "system";
     public string? HomeMediaPath { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VndbToken { get; init; }
 
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? AdditionalSettings { get; init; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalSettings { get; init; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(Dictionary<string, bool>))]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
+[JsonSerializable(typeof(ScraperSettings))]
+[JsonSerializable(typeof(ScrapedGame))]
 internal partial class ConfigJsonContext : JsonSerializerContext;
 
 public sealed class JsonConfigStore(AppDataPaths paths)
@@ -32,12 +37,17 @@ public sealed class JsonConfigStore(AppDataPaths paths)
         Directory.CreateDirectory(paths.ConfigDirectory);
         await CreateIfMissingAsync("settings.json", new AppSettings(), Json.AppSettings, cancellationToken);
         await CreateIfMissingAsync("plugins.json", [], Json.DictionaryStringBoolean, cancellationToken);
-        await CreateIfMissingAsync("scrapers.json", [], Json.DictionaryStringJsonElement, cancellationToken);
+        await CreateIfMissingAsync("scrapers.json", new ScraperSettings(), Json.ScraperSettings, cancellationToken);
         await CreateIfMissingAsync("layout.json", [], Json.DictionaryStringJsonElement, cancellationToken);
     }
 
     public Task<AppSettings> ReadSettingsAsync(CancellationToken cancellationToken = default) =>
         ReadAsync("settings.json", Json.AppSettings, cancellationToken);
+
+    public string ScrapersPath => ConfigPath("scrapers.json");
+
+    internal Task<ScraperSettings> ReadScrapersAsync(CancellationToken cancellationToken) =>
+        ReadAsync("scrapers.json", Json.ScraperSettings, cancellationToken);
 
     public Task WriteSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default) =>
         WriteAsync("settings.json", settings, Json.AppSettings, overwrite: true, cancellationToken);
@@ -58,8 +68,8 @@ public sealed class JsonConfigStore(AppDataPaths paths)
 
     private Task CreateIfMissingAsync<T>(string name, T value, JsonTypeInfo<T> typeInfo,
         CancellationToken cancellationToken) => File.Exists(ConfigPath(name))
-            ? Task.CompletedTask
-            : WriteAsync(name, value, typeInfo, overwrite: false, cancellationToken);
+        ? Task.CompletedTask
+        : WriteAsync(name, value, typeInfo, overwrite: false, cancellationToken);
 
     private async Task WriteAsync<T>(string name, T value, JsonTypeInfo<T> typeInfo, bool overwrite,
         CancellationToken cancellationToken)

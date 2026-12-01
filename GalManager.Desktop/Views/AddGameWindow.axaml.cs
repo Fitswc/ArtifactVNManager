@@ -14,18 +14,15 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using GalManager.Core.Library;
-using GalManager.Infrastructure.Metadata;
 using GalManager.ViewModels;
 
 namespace GalManager.Views;
 
 public partial class AddGameWindow : Window
 {
-    private readonly Func<string, CancellationToken, Task<VndbSearchResult>>? _search;
-    private readonly Func<GameDraft, VndbGame?, Task<string>>? _save;
-    private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadCover;
-    private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadOriginal;
-    private readonly Func<VndbGame, CancellationToken, Task<VndbArtworkGallery>>? _getGallery;
+    private readonly MainViewModel? _library;
+    private readonly bool _searchOnly;
+    private byte[]? _coverBytes;
     private CancellationTokenSource? _searchRequest;
     private CancellationTokenSource? _coverRequest;
     private CancellationTokenSource? _galleryRequest;
@@ -39,7 +36,18 @@ public partial class AddGameWindow : Window
     {
         InitializeComponent();
         BrowseBundleButton.IsVisible = OperatingSystem.IsMacOS();
-        Opened += (_, _) => GamePath.Focus();
+        Opened += async (_, _) =>
+        {
+            if (_searchOnly)
+            {
+                SearchTitle.Focus();
+                await SearchAsync();
+            }
+            else
+            {
+                GamePath.Focus();
+            }
+        };
         Closed += (_, _) =>
         {
             _closed = true;
@@ -49,16 +57,25 @@ public partial class AddGameWindow : Window
         };
     }
 
-    internal AddGameWindow(Func<string, CancellationToken, Task<VndbSearchResult>> search,
-        Func<GameDraft, VndbGame?, Task<string>> save, Func<Uri, CancellationToken, Task<byte[]>> downloadCover,
-        Func<VndbGame, CancellationToken, Task<VndbArtworkGallery>> getGallery,
-        Func<Uri, CancellationToken, Task<byte[]>> downloadOriginal) : this()
+    internal AddGameWindow(MainViewModel library, IReadOnlyList<IMetadataScraper> sources, string? sourceWarning,
+        string? recordedTitle = null) : this()
     {
-        _search = search;
-        _save = save;
-        _downloadCover = downloadCover;
-        _getGallery = getGallery;
-        _downloadOriginal = downloadOriginal;
+        _library = library;
+        _searchOnly = recordedTitle is not null;
+        SourceWarning.Text = sourceWarning;
+        SourceWarning.IsVisible = sourceWarning is not null;
+        SearchSource.ItemsSource = sources;
+        SearchSource.SelectedIndex = sources.Count == 0 ? -1 : 0;
+        if (_searchOnly)
+        {
+            Title = "搜索游戏信息";
+            StepNumber.IsVisible = false;
+            CancelButton.Content = "关闭";
+            SearchTitle.Text = recordedTitle;
+            ShowStep(search: true);
+        }
+        SetSearchPrompt();
+        UpdateActions();
     }
 
     private async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
@@ -126,8 +143,8 @@ public partial class AddGameWindow : Window
         }
 
         ShowStep(search: true);
-        if (SearchResults.SelectedItem is VndbSearchRow row)
-            ShowArtwork(row.Game);
+        if (SearchResults.SelectedItem is ScraperSearchRow row)
+            ShowArtwork(row);
         SearchTitle.Focus();
         UpdateActions();
         if (_resultsQuery != CurrentTitle)
@@ -146,8 +163,9 @@ public partial class AddGameWindow : Window
     private void ShowStep(bool search)
     {
         PathStep.IsVisible = NextButton.IsVisible = NextButton.IsDefault = !search;
-        SearchStep.IsVisible = BackButton.IsVisible = ManualButton.IsVisible = AddButton.IsVisible = search;
-        StepHeading.Text = search ? "在 VNDB 中匹配游戏" : "选择游戏路径";
+        SearchStep.IsVisible = search;
+        BackButton.IsVisible = ManualButton.IsVisible = AddButton.IsVisible = search && !_searchOnly;
+        StepHeading.Text = _searchOnly ? "搜索游戏信息" : search ? "匹配游戏信息" : "选择游戏路径";
         StepNumber.Text = search ? "2 / 2" : "1 / 2";
         SaveError.IsVisible = false;
         if (WindowState != WindowState.Normal)
@@ -180,13 +198,28 @@ public partial class AddGameWindow : Window
     }
 
     private string CurrentTitle => SearchTitle.Text?.Trim() ?? "";
+    private IMetadataScraper? CurrentSource => SearchSource.SelectedItem as IMetadataScraper;
+
+    private void ChangeSearchSource(object? sender, SelectionChangedEventArgs e)
+    {
+        CancelSearch();
+        ClearResults();
+        SetSearchPrompt();
+        UpdateActions();
+    }
+
+    private string ManualAddSuffix => _searchOnly ? "。" : "，或手动添加。";
+
+    private void SetSearchPrompt() => SearchStatus.Text = CurrentSource is { } source
+        ? $"输入标题后搜索 {source.Name}。"
+        : _searchOnly ? "当前没有启用的刮削源。" : "当前没有启用的刮削源，可以手动添加游戏。";
 
     private void ChangeSearchTitle(object? sender, TextChangedEventArgs e)
     {
         if (_searchRequest is null && _resultsQuery != CurrentTitle)
         {
             ClearResults();
-            SearchStatus.Text = "输入标题后搜索 VNDB。";
+            SetSearchPrompt();
         }
         UpdateActions();
     }
@@ -205,24 +238,25 @@ public partial class AddGameWindow : Window
     private async Task SearchAsync()
     {
         string title = CurrentTitle;
-        if (_closed || _saving || _search is null || _searchRequest is not null || title.Length == 0)
+        if (_closed || _saving || _library is null || CurrentSource is not { } scraper
+            || _searchRequest is not null || title.Length == 0)
             return;
 
         using var request = new CancellationTokenSource();
         _searchRequest = request;
         ClearResults();
-        SearchStatus.Text = "正在搜索 VNDB…";
+        SearchStatus.Text = $"正在搜索 {scraper.Name}…";
         UpdateActions();
         try
         {
-            var result = await _search(title, request.Token);
+            var result = await _library.SearchMetadataAsync(scraper, title, request.Token);
             if (_searchRequest != request || _closed)
                 return;
 
             _resultsQuery = title;
-            SearchResults.ItemsSource = result.Games.Select(game => new VndbSearchRow(game)).ToArray();
+            SearchResults.ItemsSource = result.Games.Select(game => new ScraperSearchRow(scraper, game)).ToArray();
             SearchStatus.Text = result.Games.Count == 0
-                ? "未找到匹配游戏。试试其他标题，或手动添加。"
+                ? "未找到匹配游戏。试试其他标题" + ManualAddSuffix
                 : result.More ? $"显示前 {result.Games.Count} 条结果，可用更完整的标题缩小范围。"
                     : $"找到 {result.Games.Count} 条结果";
         }
@@ -232,18 +266,19 @@ public partial class AddGameWindow : Window
         catch (OperationCanceledException)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = "VNDB 查询超时，请重试。";
+                SearchStatus.Text = $"{scraper.Name} 查询超时，请重试。";
         }
         catch (HttpRequestException error)
         {
             if (_searchRequest == request)
                 SearchStatus.Text = error.StatusCode == HttpStatusCode.TooManyRequests
-                    ? error.Message : "无法连接 VNDB，请重试或手动添加。";
+                    ? $"{scraper.Name} 查询过于频繁，请稍后重试。"
+                    : $"无法连接 {scraper.Name}，请重试{ManualAddSuffix}";
         }
-        catch (Exception error) when (error is JsonException or IOException)
+        catch (Exception error) when (error is JsonException or InvalidDataException or IOException)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = "无法读取 VNDB 的返回结果，请重试。";
+                SearchStatus.Text = $"无法读取 {scraper.Name} 的返回结果，请重试。";
         }
         finally
         {
@@ -270,13 +305,13 @@ public partial class AddGameWindow : Window
         _searchRequest = null;
         request?.Cancel();
         if (request is not null)
-            SearchStatus.Text = "输入标题后搜索 VNDB。";
+            SetSearchPrompt();
         UpdateActions();
     }
 
     private void SelectResult(object? sender, SelectionChangedEventArgs e)
     {
-        var row = SearchResults.SelectedItem as VndbSearchRow;
+        var row = SearchResults.SelectedItem as ScraperSearchRow;
         Details.Content = row;
         GameDescription.Text = row?.Description;
         DetailsHint.IsVisible = row is null;
@@ -284,7 +319,7 @@ public partial class AddGameWindow : Window
         DetailsScroll.Offset = default;
         SaveError.IsVisible = false;
         UpdateActions();
-        ShowArtwork(row?.Game);
+        ShowArtwork(row);
     }
 
     private void ArrangeDetailHeader(object? sender, SizeChangedEventArgs e)
@@ -296,16 +331,16 @@ public partial class AddGameWindow : Window
         CoverFrame.Margin = stack ? new Thickness(0, 0, 0, 12) : new Thickness(0, 0, 16, 0);
     }
 
-    private void ShowArtwork(VndbGame? game)
+    private void ShowArtwork(ScraperSearchRow? row)
     {
-        _ = ShowCoverAsync(game);
-        _ = ShowGalleryAsync(game);
+        _ = ShowCoverAsync(row);
+        _ = ShowGalleryAsync(row);
     }
 
-    private async Task ShowGalleryAsync(VndbGame? game)
+    private async Task ShowGalleryAsync(ScraperSearchRow? row)
     {
         ClearGallery();
-        if (_closed || !SearchStep.IsVisible || game is null || _getGallery is null || _downloadCover is null)
+        if (_closed || !SearchStep.IsVisible || row?.Game.SourceId != "vndb" || _library is null)
             return;
 
         using var request = new CancellationTokenSource();
@@ -314,11 +349,12 @@ public partial class AddGameWindow : Window
         GalleryStatus.Text = "正在加载图片…";
         try
         {
-            var result = await _getGallery(game, request.Token);
+            var result = await _library.GetVndbGalleryAsync(row.Game, request.Token);
             if (_galleryRequest != request)
                 return;
 
-            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, _downloadCover)).ToArray();
+            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image,
+                (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: false, token))).ToArray();
             GalleryScroll.IsVisible = result.Images.Count > 0;
             GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
             GalleryStatus.Text = result.IsIncomplete
@@ -360,8 +396,7 @@ public partial class AddGameWindow : Window
 
     private async Task OpenImagePreviewAsync(Button? button, VndbArtworkTile? selected)
     {
-        if (_closed || _downloadCover is null || _downloadOriginal is null
-            || SearchResults.SelectedItem is not VndbSearchRow row)
+        if (_closed || _library is null || SearchResults.SelectedItem is not ScraperSearchRow row)
             return;
 
         var images = new List<VndbPreviewImage>();
@@ -382,7 +417,9 @@ public partial class AddGameWindow : Window
         if (index < 0)
             return;
 
-        var preview = new VndbImagePreviewWindow(images, index, _downloadCover, _downloadOriginal)
+        var preview = new VndbImagePreviewWindow(images, index,
+            (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: false, token),
+            (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: true, token))
         {
             Width = Math.Clamp(Bounds.Width - 64, 320, 1100),
             Height = Math.Clamp(Bounds.Height - 56, 250, 720),
@@ -393,15 +430,15 @@ public partial class AddGameWindow : Window
             button?.Focus();
     }
 
-    private async Task ShowCoverAsync(VndbGame? game)
+    private async Task ShowCoverAsync(ScraperSearchRow? row)
     {
         ClearCover();
-        if (_closed || !SearchStep.IsVisible || game is null
-            || (game.CoverThumbnail is null && game.CoverOriginal is null) || _downloadCover is null)
+        if (_closed || !SearchStep.IsVisible || row is null || _library is null
+            || (row.Game.CoverThumbnail is null && row.Game.CoverOriginal is null))
             return;
 
         CoverFrame.IsVisible = CoverStatus.IsVisible = true;
-        if (game.CoverThumbnail is not { } thumbnail)
+        if (row.Game.CoverThumbnail is not { } thumbnail)
         {
             CoverStatus.Text = "点击查看封面";
             return;
@@ -412,7 +449,7 @@ public partial class AddGameWindow : Window
         CoverStatus.Text = "正在加载封面…";
         try
         {
-            byte[] bytes = await _downloadCover(thumbnail, request.Token);
+            byte[] bytes = await _library.DownloadScraperImageAsync(row.Scraper, thumbnail, original: false, request.Token);
             var preview = await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
@@ -421,6 +458,7 @@ public partial class AddGameWindow : Window
 
             if (_coverRequest == request)
             {
+                _coverBytes = bytes;
                 CoverPreview.Source = preview;
                 CoverStatus.IsVisible = false;
             }
@@ -448,6 +486,7 @@ public partial class AddGameWindow : Window
         _coverRequest = null;
         request?.Cancel();
 
+        _coverBytes = null;
         var preview = CoverPreview.Source as Bitmap;
         CoverPreview.Source = null;
         preview?.Dispose();
@@ -457,24 +496,27 @@ public partial class AddGameWindow : Window
     private void UpdateActions()
     {
         bool ready = !_saving && _searchRequest is null;
+        bool hasTitle = CurrentTitle.Length > 0;
         SearchTitle.IsEnabled = ready;
-        SearchButton.IsEnabled = ManualButton.IsEnabled = ready && CurrentTitle.Length > 0;
-        AddButton.IsEnabled = ready && _resultsQuery == CurrentTitle && SearchResults.SelectedItem is VndbSearchRow;
+        SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
+        ManualButton.IsEnabled = !_searchOnly && ready && hasTitle;
+        SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
+        AddButton.IsEnabled = !_searchOnly && ready && _resultsQuery == CurrentTitle && SearchResults.SelectedItem is ScraperSearchRow;
         SearchResults.IsEnabled = ready;
         BackButton.IsEnabled = CancelButton.IsEnabled = !_saving;
     }
 
     private async void AddSelected(object? sender, RoutedEventArgs e)
     {
-        if (_resultsQuery == CurrentTitle && SearchResults.SelectedItem is VndbSearchRow row)
-            await SaveAsync(row.Title, row.Game);
+        if (_resultsQuery == CurrentTitle && SearchResults.SelectedItem is ScraperSearchRow row)
+            await SaveAsync(row.Title, row);
     }
 
     private async void AddManual(object? sender, RoutedEventArgs e) => await SaveAsync(CurrentTitle, null);
 
-    private async Task SaveAsync(string title, VndbGame? metadata)
+    private async Task SaveAsync(string title, ScraperSearchRow? row)
     {
-        if (_save is null || _saving || _searchRequest is not null || title.Length == 0)
+        if (_searchOnly || _library is null || _saving || _searchRequest is not null || title.Length == 0)
             return;
 
         SaveError.IsVisible = false;
@@ -483,11 +525,13 @@ public partial class AddGameWindow : Window
         string? id = null;
         try
         {
-            var draft = new GameDraft(title, metadata?.OriginalTitle, metadata?.ChineseTitle,
-                metadata?.Developer, metadata?.ReleaseDate, metadata?.Rating,
-                InstallDirectory: _executablePath is null ? null : Path.GetDirectoryName(_executablePath),
-                ExecutablePath: _executablePath);
-            id = await _save(draft, metadata);
+            var metadata = row?.Game;
+            var draft = GameDraft.ForImport(title, metadata,
+                _executablePath is null ? null : Path.GetDirectoryName(_executablePath), _executablePath);
+            byte[]? cover = row is null ? null : _coverBytes ?? await _library.ReadCoverForImportAsync(row, CancellationToken.None);
+            id = await _library.AddGameAsync(draft, metadata, cover);
+            if (cover is null && metadata is not null && (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null)
+                _library.LibraryNotice = "游戏已添加，封面暂不可用。";
         }
         catch (Exception error)
         {

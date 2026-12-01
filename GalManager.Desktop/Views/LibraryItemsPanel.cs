@@ -12,8 +12,7 @@ namespace GalManager.Views;
 
 public sealed class LibraryItemsPanel : VirtualizingPanel
 {
-    public static readonly StyledProperty<bool> IsListViewProperty =
-        AvaloniaProperty.Register<LibraryItemsPanel, bool>(nameof(IsListView));
+    public static readonly StyledProperty<bool> IsListViewProperty = AvaloniaProperty.Register<LibraryItemsPanel, bool>(nameof(IsListView));
 
     private const double CoverWidth = 150;
     private const double CoverSpacing = 30;
@@ -75,10 +74,53 @@ public sealed class LibraryItemsPanel : VirtualizingPanel
 
     protected override void OnItemsChanged(IReadOnlyList<object?> items, NotifyCollectionChangedEventArgs e)
     {
-        foreach (var (index, container) in _realized.ToArray())
-            Remove(index, container);
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add when e.NewStartingIndex >= 0 && e.NewItems is { } added:
+                RemapRealized(index => index < e.NewStartingIndex ? index : index + added.Count);
+                break;
+            case NotifyCollectionChangedAction.Remove when e.OldStartingIndex >= 0 && e.OldItems is { } removed:
+                int end = e.OldStartingIndex + removed.Count;
+                RemapRealized(index => index < e.OldStartingIndex ? index : index < end ? null : index - removed.Count);
+                break;
+            case NotifyCollectionChangedAction.Move when e.OldItems?.Count == 1
+                && e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0:
+                RemapRealized(index => IndexAfterMove(index, e.OldStartingIndex, e.NewStartingIndex));
+                break;
+            default:
+                foreach (var (index, container) in _realized.ToArray())
+                    Remove(index, container);
+                break;
+        }
         InvalidateMeasure();
     }
+
+    private void RemapRealized(Func<int, int?> map)
+    {
+        var changes = _realized.Select(item => (OldIndex: item.Key, NewIndex: map(item.Key), Container: item.Value)).ToArray();
+        _realized.Clear();
+        foreach (var (_, newIndex, container) in changes)
+        {
+            if (newIndex is { } index)
+                _realized.Add(index, container);
+        }
+
+        foreach (var (oldIndex, newIndex, container) in changes)
+        {
+            if (newIndex is null)
+                Detach(container);
+            else if (newIndex.Value != oldIndex)
+                ItemContainerGenerator!.ItemContainerIndexChanged(container, oldIndex, newIndex.Value);
+        }
+    }
+
+    private static int IndexAfterMove(int index, int from, int to) => index switch
+    {
+        _ when index == from => to,
+        _ when from < index && index <= to => index - 1,
+        _ when to <= index && index < from => index + 1,
+        _ => index
+    };
 
     protected override void OnItemsControlChanged(ItemsControl? oldValue)
     {
@@ -168,9 +210,14 @@ public sealed class LibraryItemsPanel : VirtualizingPanel
 
     private void Remove(int index, Control container)
     {
+        Detach(container);
+        _realized.Remove(index);
+    }
+
+    private void Detach(Control container)
+    {
         ItemContainerGenerator!.ClearItemContainer(container);
         RemoveInternalChild(container);
-        _realized.Remove(index);
     }
 
     private void UpdateViewport(object? sender, EffectiveViewportChangedEventArgs e)

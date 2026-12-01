@@ -39,7 +39,8 @@ public sealed class LocalDatabases(AppDataPaths paths)
                 Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
                 ArtworkPath(Text(7)), ArtworkPath(Text(8)), directory, executable, Text(11),
                 LocalGameExecutable.CurrentStatus(directory, executable), reader.GetInt64(13),
-                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15), Text(12)));
+                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15), Text(12),
+                Text(16), Text(17), Text(18)));
         }
         return games;
 

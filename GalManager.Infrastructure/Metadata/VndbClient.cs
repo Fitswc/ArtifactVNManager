@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,6 +19,7 @@ public sealed class VndbClient(HttpClient httpClient)
 {
     private static readonly Uri VisualNovels = new("https://api.vndb.org/kana/vn");
     private static readonly Uri Releases = new("https://api.vndb.org/kana/release");
+    private static readonly Uri UserList = new("https://api.vndb.org/kana/ulist");
     private const int MaxThumbnailBytes = 1024 * 1024;
     private const int MaxOriginalBytes = 16 * 1024 * 1024;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
@@ -53,6 +55,47 @@ public sealed class VndbClient(HttpClient httpClient)
             .Where(item => IsVisualNovelId(item.Id) && !string.IsNullOrWhiteSpace(item.Title))
             .Select(ToGame).ToArray();
         return new VndbSearchResult(games, page.More);
+    }
+
+    public async Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken)
+    {
+        if (!IsVisualNovelId(gameId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
+        if (string.IsNullOrWhiteSpace(token) || token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
+            throw new ArgumentException("VNDB API Token 格式无效。", nameof(token));
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        request.CancelAfter(RequestTimeout);
+        var query = new VndbQuery(new JsonArray("id", "=", gameId), "vote,labels.id", "id", 1);
+        using var message = new HttpRequestMessage(HttpMethod.Post, UserList);
+        message.Headers.Authorization = new AuthenticationHeaderValue("token", token);
+        message.Content = JsonContent.Create(query, Json.VndbQuery);
+        using var response = await httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, request.Token)
+            .ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new HttpRequestException("VNDB 拒绝读取游玩记录，请检查 Token 和 listread 权限。", null, response.StatusCode);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+        response.EnsureSuccessStatusCode();
+
+        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
+        var page = await response.Content.ReadFromJsonAsync(Json.VndbUserListPage, request.Token).ConfigureAwait(false);
+        if (page?.Results is null)
+            throw new InvalidDataException("VNDB 返回的数据缺少游玩记录。");
+
+        var entry = page.Results.FirstOrDefault(item => item.Id == gameId);
+        if (entry is null)
+            return null;
+        int[] labels = (entry.Labels ?? []).Select(label => label.Id).Distinct().ToArray();
+        int[] active = labels.Where(id => id is >= 1 and <= 4).ToArray();
+        string? status = active.Length == 1 ? active[0] switch
+        {
+            1 => "playing",
+            2 => "completed",
+            3 => "on_hold",
+            _ => "dropped"
+        } : active.Length == 0 && labels.Contains(5) ? "want_to_play" : null;
+        return new VndbPlayState(status, entry.Vote is >= 10 and <= 100 ? entry.Vote / 10.0 : null);
     }
 
     public async Task<VndbArtworkGallery> GetGalleryAsync(string gameId, Uri? coverThumbnail, CancellationToken cancellationToken)
@@ -198,9 +241,16 @@ internal sealed record VndbTitle(string? Lang, string? Title, bool Main);
 
 internal sealed record VndbDeveloper(string? Name);
 
+internal sealed record VndbUserListPage(VndbUserListEntry[]? Results);
+
+internal sealed record VndbUserListEntry(string? Id, int? Vote, VndbUserListLabel[]? Labels);
+
+internal sealed record VndbUserListLabel(int Id);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(VndbQuery))]
 [JsonSerializable(typeof(VndbPage))]
 [JsonSerializable(typeof(VndbArtworkPage))]
+[JsonSerializable(typeof(VndbUserListPage))]
 [JsonSerializable(typeof(VndbGame))]
 internal partial class VndbJsonContext : JsonSerializerContext;

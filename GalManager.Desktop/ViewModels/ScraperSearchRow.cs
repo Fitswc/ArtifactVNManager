@@ -3,11 +3,12 @@ using GalManager.Core.Library;
 
 namespace GalManager.ViewModels;
 
-internal sealed class VndbSearchRow(VndbGame game)
+internal sealed class ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game)
 {
-    public VndbGame Game { get; } = game;
+    public IMetadataScraper Scraper { get; } = scraper;
+    public ScrapedGame Game { get; } = game;
     public string Title => Game.ChineseTitle ?? Game.Title;
-    public string Source => $"VNDB · {Game.Id}";
+    public string Source => $"{Scraper.Name} · {Game.Id}";
     public string? AlternateTitle => Game.OriginalTitle != Title ? Game.OriginalTitle : null;
     public bool HasAlternateTitle => !string.IsNullOrWhiteSpace(AlternateTitle);
     public string Developer => Game.Developer ?? "暂无记录";

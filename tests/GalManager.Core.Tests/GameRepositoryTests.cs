@@ -57,6 +57,48 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void ScrapedRecordStoresProviderIdentityMetadataAndCachedCover()
+    {
+        var repository = Initialize();
+        var metadata = new ScrapedGame("bangumi", "13", "游戏", Description: "原始简介");
+        byte[] cover = [1, 2, 3];
+        string id = repository.AddScrapedGame(new GameDraft("游戏"), metadata, cover);
+
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken));
+        Assert.Equal(id, game.Id);
+        Assert.Equal("bangumi", game.ExternalSource);
+        Assert.Equal("13", game.ExternalId);
+        Assert.Null(game.VndbId);
+        Assert.Equal(cover, File.ReadAllBytes(Assert.IsType<string>(game.CoverPath)));
+        using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
+        Assert.Equal("bangumi", json.RootElement.GetProperty("sourceId").GetString());
+        Assert.Equal("原始简介", json.RootElement.GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public void VndbPlayStateUpdatesOnlyPresentFieldsForTheLinkedEntry()
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("游戏", Rating: 8.5, Status: "playing"),
+            new VndbGame("v17", "游戏", null, null, null, null, 9, "原始简介"));
+        string before = File.ReadAllText(MetadataPath(id));
+        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        File.WriteAllText(note, "私人笔记");
+
+        Assert.Throws<InvalidOperationException>(() => repository.ApplyVndbPlayState(id, "v18", new VndbPlayState("dropped", 3)));
+        Assert.Equal("playing", repository.ReadForEdit(id).Status);
+        repository.ApplyVndbPlayState(id, "v17", new VndbPlayState("completed", null));
+        Assert.Equal(8.5, repository.ReadForEdit(id).Rating);
+        repository.ApplyVndbPlayState(id, "v17", new VndbPlayState(null, 7.4));
+        var game = new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken).Single();
+        Assert.Equal("v17", game.VndbId);
+        Assert.Equal("completed", game.Status);
+        Assert.Equal(7.4, game.Rating);
+        Assert.Equal(before, File.ReadAllText(MetadataPath(id)));
+        Assert.Equal("私人笔记", File.ReadAllText(note));
+    }
+
+    [Fact]
     public void EditingLocalGameKeepsIdentityAndExistingUserData()
     {
         var repository = Initialize();

@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using GalManager.Core.Library;
+using GalManager.ViewModels;
+
+namespace GalManager.Views;
+
+public partial class BatchMetadataWindow : Window
+{
+    private const int CoverCacheBudget = 32 * 1024 * 1024;
+    private readonly MainViewModel? _library;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly BatchMatchRow[] _rows = [];
+    private CancellationTokenSource? _searchRequest;
+    private bool _importing;
+    private bool _committing;
+    private bool _closed;
+
+    public BatchMetadataWindow() => InitializeComponent();
+
+    internal BatchMetadataWindow(MainViewModel library, IReadOnlyList<GameScanCandidate> candidates,
+        IReadOnlyList<IMetadataScraper> sources, string? sourceWarning) : this()
+    {
+        _library = library;
+        _rows = candidates.Select(candidate => new BatchMatchRow(candidate)).ToArray();
+        SourceWarning.Text = sourceWarning;
+        SourceWarning.IsVisible = sourceWarning is not null;
+        SearchSource.ItemsSource = sources;
+        SearchSource.SelectedIndex = sources.Count == 0 ? -1 : 0;
+        PendingGames.ItemsSource = _rows;
+        PendingGames.SelectedIndex = _rows.Length == 0 ? -1 : 0;
+        UpdateActions();
+        ShowMatchCount();
+    }
+
+    private BatchMatchRow? CurrentGame => PendingGames.SelectedItem as BatchMatchRow;
+    private IMetadataScraper? CurrentSource => SearchSource.SelectedItem as IMetadataScraper;
+
+    private void SelectGame(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized)
+            return;
+
+        SearchTitle.Text = CurrentGame?.Query;
+        ShowResults();
+    }
+
+    private void ChangeSource(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized)
+            return;
+
+        foreach (var row in _rows)
+            row.ClearSearch();
+        ShowResults();
+    }
+
+    private void ChangeQuery(object? sender, TextChangedEventArgs e)
+    {
+        if (!IsInitialized || CurrentGame is not { } game || game.Query == SearchTitle.Text)
+            return;
+
+        game.Query = SearchTitle.Text ?? "";
+        game.ClearSearch();
+        ShowResults();
+    }
+
+    private void SelectResult(object? sender, SelectionChangedEventArgs e) => UpdateActions();
+
+    private void ShowResults()
+    {
+        var game = CurrentGame;
+        SearchResults.ItemsSource = game?.Results;
+        SearchResults.SelectedItem = game?.Match is { } match && game.Results.Contains(match) ? match : null;
+        SearchStatus.Text = CurrentSource is null ? "当前没有启用的刮削源。"
+            : game?.SearchSummary ?? "搜索当前游戏，或搜索所有未匹配的游戏。";
+        UpdateActions();
+    }
+
+    private async void SearchSelected(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentGame is { } game)
+            await SearchAsync([game]);
+    }
+
+    private async void SearchOnEnter(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && CurrentGame is { } game)
+        {
+            e.Handled = true;
+            await SearchAsync([game]);
+        }
+    }
+
+    private async void SearchAllOrStop(object? sender, RoutedEventArgs e)
+    {
+        if (_searchRequest is { } pending)
+        {
+            pending.Cancel();
+            return;
+        }
+
+        await SearchAsync(_rows.Where(row => row.Match is null).ToArray());
+    }
+
+    private async Task SearchAsync(IReadOnlyList<BatchMatchRow> games)
+    {
+        if (_closed || _library is null || _importing || _searchRequest is not null || CurrentSource is not { } source)
+            return;
+        var pending = games.Where(game => !string.IsNullOrWhiteSpace(game.Query)).ToArray();
+        if (pending.Length == 0)
+            return;
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _searchRequest = request;
+        Failure.IsVisible = false;
+        BeginProgress(pending.Length);
+        UpdateActions();
+        try
+        {
+            for (int index = 0; index < pending.Length; index++)
+            {
+                request.Token.ThrowIfCancellationRequested();
+                var game = pending[index];
+                BatchStatus.Text = $"正在搜索 {index + 1} / {pending.Length} · {game.Title}";
+                game.SearchSummary = "正在搜索…";
+                if (game == CurrentGame)
+                    SearchStatus.Text = game.SearchSummary;
+
+                bool keepSearching;
+                try
+                {
+                    keepSearching = await SearchGameAsync(game, source, request.Token);
+                }
+                catch (OperationCanceledException) when (request.IsCancellationRequested)
+                {
+                    game.SearchSummary = "搜索已停止。";
+                    if (!_closed && game == CurrentGame)
+                        ShowResults();
+                    break;
+                }
+
+                if (_closed)
+                    break;
+                BatchProgress.Value = index + 1;
+                if (game == CurrentGame)
+                    ShowResults();
+                if (!keepSearching)
+                    break;
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            _searchRequest = null;
+            if (!_closed)
+            {
+                BatchProgress.IsVisible = false;
+                UpdateActions();
+                ShowMatchCount();
+            }
+        }
+    }
+
+    private async Task<bool> SearchGameAsync(BatchMatchRow game, IMetadataScraper source, CancellationToken token)
+    {
+        try
+        {
+            var result = await _library!.SearchMetadataAsync(source, game.Query, token);
+            token.ThrowIfCancellationRequested();
+            game.Results = result.Games.Select(item => new ScraperSearchRow(source, item)).ToArray();
+            game.SearchSummary = game.Results.Count == 0 ? "没有找到匹配结果，可修改标题重试。"
+                : result.More ? $"显示前 {game.Results.Count} 条结果。" : $"找到 {game.Results.Count} 条结果。";
+        }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            game.SearchSummary = $"{source.Name} 请求过于频繁，请稍后重试。";
+            if (!_closed)
+                ShowError(game.SearchSummary);
+            return false;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            game.SearchSummary = "搜索超时，请重试。";
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException)
+        {
+            game.SearchSummary = $"无法读取 {source.Name} 的结果，请重试。";
+        }
+        return true;
+    }
+
+    private void ApplyMatch(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentGame is { } game && SearchResults.SelectedItem is ScraperSearchRow match)
+        {
+            game.Match = match;
+            ShowMatchCount();
+            UpdateActions();
+        }
+    }
+
+    private void ClearMatch(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentGame is { } game)
+        {
+            game.Match = null;
+            ShowMatchCount();
+            UpdateActions();
+        }
+    }
+
+    private async void Import(object? sender, RoutedEventArgs e)
+    {
+        if (_closed || _library is null || _importing || _searchRequest is not null || _rows.Length == 0)
+            return;
+
+        _importing = true;
+        Failure.IsVisible = false;
+        BeginProgress(_rows.Length);
+        UpdateActions();
+        GameScanImportResult? result = null;
+        var token = _lifetime.Token;
+        try
+        {
+            int remainingCoverBytes = CoverCacheBudget;
+            bool hasUncachedCovers = false;
+            var imports = new List<ScannedGameImport>(_rows.Length);
+            foreach (var row in _rows)
+            {
+                token.ThrowIfCancellationRequested();
+                BatchStatus.Text = $"正在准备入库 {imports.Count + 1} / {_rows.Length} · {row.Title}";
+                var match = row.Match;
+                byte[]? cover = null;
+                if (match is not null && (match.Game.CoverThumbnail ?? match.Game.CoverOriginal) is not null)
+                {
+                    if (remainingCoverBytes > 0)
+                        cover = await _library.ReadCoverForImportAsync(match, token);
+                    if (cover is null || cover.Length > remainingCoverBytes)
+                    {
+                        cover = null;
+                        hasUncachedCovers = true;
+                    }
+                    else
+                    {
+                        remainingCoverBytes -= cover.Length;
+                    }
+                }
+                imports.Add(new ScannedGameImport(row.Candidate, match?.Game, cover));
+                BatchProgress.Value = imports.Count;
+            }
+
+            token.ThrowIfCancellationRequested();
+            _committing = true;
+            BatchStatus.Text = "正在写入游戏库…";
+            UpdateActions();
+            var ids = await _library.ImportScannedGamesAsync(imports);
+            result = new GameScanImportResult(ids, imports.Count, hasUncachedCovers);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            if (!_closed)
+                ShowError(error.Message);
+        }
+        finally
+        {
+            _committing = _importing = false;
+            if (!_closed)
+            {
+                BatchProgress.IsVisible = false;
+                UpdateActions();
+                ShowMatchCount();
+            }
+        }
+
+        if (result is not null)
+            Close(result);
+    }
+
+    private void UpdateActions()
+    {
+        if (!IsInitialized)
+            return;
+
+        bool searching = _searchRequest is not null;
+        bool idle = !_importing && !searching;
+        PendingGames.IsEnabled = !_importing;
+        SearchResults.IsEnabled = idle;
+        SearchSource.IsEnabled = idle && SearchSource.ItemCount > 0;
+        SearchTitle.IsEnabled = idle && CurrentGame is not null && CurrentSource is not null;
+        SearchButton.IsEnabled = SearchTitle.IsEnabled && !string.IsNullOrWhiteSpace(CurrentGame?.Query);
+        SearchAllButton.Content = searching ? "停止搜索" : "搜索全部";
+        SearchAllButton.IsEnabled = !_importing && (searching || CurrentSource is not null
+            && _rows.Any(row => row.Match is null && !string.IsNullOrWhiteSpace(row.Query)));
+        ClearMatchButton.IsEnabled = idle && CurrentGame?.Match is not null;
+        ApplyMatchButton.IsEnabled = idle && CurrentGame is { } game && SearchResults.SelectedItem is ScraperSearchRow match
+            && match != game.Match;
+        ImportButton.IsEnabled = idle && _rows.Length > 0;
+        BackButton.IsEnabled = !_committing;
+    }
+
+    private void BeginProgress(int count)
+    {
+        BatchProgress.Maximum = count;
+        BatchProgress.Value = 0;
+        BatchProgress.IsVisible = true;
+    }
+
+    private void ShowMatchCount()
+    {
+        int matched = _rows.Count(row => row.Match is not null);
+        BatchStatus.Text = $"已匹配 {matched} / {_rows.Length} 款"
+            + (matched < _rows.Length ? " · 未匹配游戏按扫描信息入库" : "");
+    }
+
+    private void ShowError(string message)
+    {
+        Failure.Text = message;
+        Failure.IsVisible = true;
+    }
+
+    private void Back(object? sender, RoutedEventArgs e) => Close();
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (_committing)
+            e.Cancel = true;
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        base.OnClosed(e);
+    }
+}

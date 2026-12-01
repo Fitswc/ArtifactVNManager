@@ -11,8 +11,7 @@ namespace GalManager.Views;
 
 public sealed class LocalArtwork : Image
 {
-    public static readonly StyledProperty<string?> FilePathProperty =
-        AvaloniaProperty.Register<LocalArtwork, string?>(nameof(FilePath));
+    public static readonly StyledProperty<string?> FilePathProperty = AvaloniaProperty.Register<LocalArtwork, string?>(nameof(FilePath));
 
     public string? FilePath
     {
@@ -21,6 +20,7 @@ public sealed class LocalArtwork : Image
     }
 
     public int DecodeWidth { get; set; } = 480;
+    public int PreviewDecodeWidth { get; set; }
     public bool LoadInViewport { get; set; }
     public bool CacheThumbnail { get; set; }
 
@@ -66,7 +66,9 @@ public sealed class LocalArtwork : Image
     private async Task LoadAsync(string? path)
     {
         var request = ++_request;
-        Swap(null);
+        var preview = path is not null && PreviewDecodeWidth > 0
+            ? LocalThumbnailCache.TryGetReady(path, PreviewDecodeWidth) : null;
+        Swap(preview?.Bitmap, preview);
         if (path is null)
             return;
 

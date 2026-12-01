@@ -378,7 +378,7 @@
                                                                   Foreground="{Binding $parent[MenuItem].Foreground}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
-                                                <MenuItem Header="虚化显示非本地游戏" ToggleType="CheckBox"
+                                                <MenuItem Header="显示非本地游戏标记" ToggleType="CheckBox"
                                                           IsChecked="{Binding DistinguishNonLocalGames, Mode=TwoWay}">
                                                     <MenuItem.Icon>
                                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconCloudRegular}"
@@ -448,13 +448,13 @@
                             <Style Selector="ListBoxItem:pointerover Border.coverOutline">
                                 <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
                             </Style>
-                            <Style Selector="ListBoxItem:focus-visible Border.coverOutline, ListBoxItem:selected Border.coverOutline">
+                            <Style Selector="ListBoxItem:focus-visible Border.coverOutline">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                             </Style>
                             <Style Selector="ListBoxItem:pointerover Border.libraryListRow">
                                 <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                             </Style>
-                            <Style Selector="ListBoxItem:focus-visible Border.libraryListRow, ListBoxItem:selected Border.libraryListRow">
+                            <Style Selector="ListBoxItem:focus-visible Border.libraryListRow">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                             </Style>
                         </ListBox.Styles>
@@ -486,6 +486,26 @@
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                             </Grid>
+                        </Border>
+                        <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                    <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="打开来源配置"
+                                            Command="{Binding OpenScrapersConfigCommand}" />
+                                </Grid>
+                                <TextBlock Text="VNDB API Token" FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBox Text="{Binding VndbTokenInput, Mode=TwoWay}" PasswordChar="●"
+                                             PlaceholderText="输入带有 listread 权限的 Token"
+                                             AutomationProperties.Name="VNDB API Token" />
+                                    <Button Grid.Column="1" Content="保存" Command="{Binding SaveVndbTokenCommand}" />
+                                </Grid>
+                                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                           Text="用于从 VNDB 下载游玩状态和个人评分。留空保存可移除 Token。" />
+                                <TextBlock Classes="secondary" Text="{Binding VndbTokenNotice}"
+                                           AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
                         </Border>
                         <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
                             <TextBlock Text="插件管理" Classes="sectionTitle" />

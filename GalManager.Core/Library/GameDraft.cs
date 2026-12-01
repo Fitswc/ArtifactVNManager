@@ -15,4 +15,11 @@ public sealed record GameDraft(
     string Status = "want_to_play",
     string? WalkthroughPath = null,
     string? MonitoredProcessName = null,
-    string? MetadataLanguage = null);
+    string? MetadataLanguage = null)
+{
+    public static GameDraft ForImport(string fallbackTitle, ScrapedGame? metadata, string? installDirectory,
+        string? executablePath, string? metadataLanguage = null) =>
+        new(metadata?.ChineseTitle ?? metadata?.Title ?? fallbackTitle, metadata?.OriginalTitle, metadata?.ChineseTitle,
+            metadata?.Developer, metadata?.ReleaseDate, metadata?.Rating, InstallDirectory: installDirectory,
+            ExecutablePath: executablePath, MetadataLanguage: metadataLanguage);
+}

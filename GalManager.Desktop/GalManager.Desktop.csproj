@@ -13,6 +13,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="GalManager.Desktop.Tests"/>
         <AvaloniaResource Include="Assets\**"/>
         <ProjectReference Include="../GalManager.Infrastructure/GalManager.Infrastructure.csproj"/>
         <ProjectReference Include="../GalManager.Plugin.Rss/GalManager.Plugin.Rss.csproj" Condition="'$(EnableRssPlugin)' == 'true'"/>

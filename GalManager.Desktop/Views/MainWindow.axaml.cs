@@ -74,10 +74,12 @@ public partial class MainWindow : Window
             outgoing.IsVisible = false;
     }
 
-    private async void AddGame(object? sender, RoutedEventArgs e) => await RunLibraryActionAsync(async viewModel =>
+    private async void AddGame(object? sender, RoutedEventArgs e) => await OpenGameDialogAsync();
+
+    private Task OpenGameDialogAsync(string? recordedTitle = null) => RunLibraryActionAsync(async viewModel =>
     {
-        var dialog = new AddGameWindow(viewModel.SearchVndbAsync, viewModel.AddGameAsync, viewModel.DownloadVndbCoverAsync,
-            viewModel.GetVndbGalleryAsync, viewModel.DownloadVndbOriginalAsync)
+        var (sources, warning) = await viewModel.ReadScraperSourcesAsync();
+        var dialog = new AddGameWindow(viewModel, sources, warning, recordedTitle)
         {
             RequestedThemeVariant = ActualThemeVariant
         };
@@ -96,6 +98,8 @@ public partial class MainWindow : Window
         int duplicates = result.Requested - result.Ids.Count;
         viewModel.LibraryNotice = duplicates == 0 ? $"已添加 {result.Ids.Count} 款游戏。"
             : $"已添加 {result.Ids.Count} 款游戏，跳过 {duplicates} 个重复路径。";
+        if (result is { HasUncachedCovers: true, Ids.Count: > 0 })
+            viewModel.LibraryNotice += "部分封面暂未缓存。";
     });
 
     private async void RefreshLibrary(object? sender, RoutedEventArgs e) =>
@@ -180,7 +184,7 @@ public partial class MainWindow : Window
 
     private void OpenGameContextMenu(object? sender, ContextRequestedEventArgs e)
     {
-        if (!LibraryGrid.IsEnabled || DataContext is not MainViewModel { IsReady: true }
+        if (!LibraryCommands.IsEnabled || !LibraryGrid.IsEnabled || DataContext is not MainViewModel { IsReady: true }
             || e.Source is not Visual source
             || source.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { DataContext: GameCard card } container)
             return;
@@ -206,8 +210,12 @@ public partial class MainWindow : Window
         var edit = GameMenuItem("修改游戏信息", "FluentIconEditRegular");
         edit.Click += async (_, _) => await EditGameAsync(card);
 
-        var download = GameMenuItem("下载游戏信息", "FluentIconArrowDownloadRegular");
-        download.IsEnabled = false;
+        var search = GameMenuItem("搜索游戏信息", "FluentIconSearchRegular");
+        search.Click += async (_, _) => await OpenGameDialogAsync(card.Title);
+        var syncVndb = GameMenuItem("下载 VNDB 游玩状态", "FluentIconArrowDownloadRegular");
+        syncVndb.IsVisible = card.Game.VndbId is not null;
+        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(
+            async viewModel => viewModel.LibraryNotice = await viewModel.SyncVndbPlayStateAsync(card.Game), keepGridEnabled: true);
 
         var notes = GameMenuItem("编辑笔记", "FluentIconBookOpenRegular");
         notes.Click += async (_, _) => await EditNoteAsync(card);
@@ -231,7 +239,7 @@ public partial class MainWindow : Window
         var menu = new ContextMenu
         {
             Placement = e.TryGetPosition(container, out _) ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft,
-            Items = { status, edit, download, notes, open, remove }
+            Items = { status, edit, search, syncVndb, notes, open, remove }
         };
         e.Handled = true;
         menu.Open(container);
@@ -261,11 +269,8 @@ public partial class MainWindow : Window
             await viewModel.RefreshLibraryAsync(id);
     });
 
-    private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(async viewModel =>
-    {
-        await viewModel.SetGamePlayStatusAsync(card.Game.Id, status);
-        await viewModel.RefreshLibraryAsync();
-    });
+    private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(
+        viewModel => viewModel.SetGamePlayStatusAsync(card.Game.Id, status), keepGridEnabled: true);
 
     private Task EditNoteAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
     {
@@ -290,12 +295,14 @@ public partial class MainWindow : Window
         return editor.ShowDialog<bool>(this);
     }
 
-    private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action)
+    private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action, bool keepGridEnabled = false)
     {
         if (!LibraryCommands.IsEnabled || DataContext is not MainViewModel { IsReady: true } viewModel)
             return;
 
-        LibraryCommands.IsEnabled = LibraryBatchActions.IsEnabled = LibraryGrid.IsEnabled = false;
+        LibraryCommands.IsEnabled = LibraryBatchActions.IsEnabled = false;
+        if (!keepGridEnabled)
+            LibraryGrid.IsEnabled = false;
         viewModel.Error = null;
         viewModel.LibraryNotice = null;
         try

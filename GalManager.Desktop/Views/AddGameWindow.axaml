@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:GalManager.ViewModels"
+        xmlns:library="using:GalManager.Core.Library"
         xmlns:views="using:GalManager.Views"
         x:Class="GalManager.Views.AddGameWindow"
         Title="添加游戏" Width="580" Height="286" MinWidth="480" MinHeight="286"
@@ -40,24 +41,35 @@
 
         <Grid x:Name="SearchStep" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="14" IsVisible="False">
             <StackPanel Spacing="6">
-                <TextBlock x:Name="TitleLabel" Text="游戏标题" Classes="fieldLabel" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox x:Name="SearchTitle" PlaceholderText="输入游戏标题"
+                <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+                    <TextBlock x:Name="TitleLabel" Text="游戏标题" Classes="fieldLabel" />
+                    <TextBlock x:Name="SourceLabel" Grid.Column="1" Text="来源" Classes="fieldLabel" />
+                    <TextBox x:Name="SearchTitle" Grid.Row="1" PlaceholderText="输入游戏标题"
                              AutomationProperties.LabeledBy="{Binding #TitleLabel}"
                              TextChanged="ChangeSearchTitle" KeyDown="SearchOnEnter" />
-                    <Button x:Name="SearchButton" Grid.Column="1" Click="Search" IsEnabled="False"
-                            AutomationProperties.Name="搜索 VNDB">
+                    <ComboBox x:Name="SearchSource" Grid.Row="1" Grid.Column="1" MinWidth="120" MaxWidth="220"
+                              SelectionChanged="ChangeSearchSource" AutomationProperties.LabeledBy="{Binding #SourceLabel}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="library:IMetadataScraper">
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button x:Name="SearchButton" Grid.Row="1" Grid.Column="2" Click="Search" IsEnabled="False"
+                            AutomationProperties.Name="搜索游戏信息">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <PathIcon Data="{DynamicResource FluentIconSearchRegular}" Width="15" Height="15" />
-                            <TextBlock Text="搜索 VNDB" VerticalAlignment="Center" />
+                            <TextBlock Text="搜索" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </Grid>
+                <TextBlock x:Name="SourceWarning" IsVisible="False" Classes="secondary" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
 
             <Grid Grid.Row="1" ColumnDefinitions="1.25*,*" ColumnSpacing="16">
                 <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
-                    <TextBlock x:Name="SearchStatus" Classes="secondary" Text="输入标题后搜索 VNDB。"
+                    <TextBlock x:Name="SearchStatus" Classes="secondary" Text="输入标题后搜索游戏信息。"
                                AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
                     <Border Grid.Row="1" Margin="4,0" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             CornerRadius="{DynamicResource ControlCornerRadius}" Padding="10,8">
@@ -69,18 +81,18 @@
                         </Grid>
                     </Border>
                     <ListBox Grid.Row="2" x:Name="SearchResults" SelectionChanged="SelectResult"
-                             AutomationProperties.Name="VNDB 搜索结果"
+                             AutomationProperties.Name="游戏搜索结果"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              Background="Transparent" BorderThickness="0" Padding="0">
                         <ListBox.Styles>
-                            <Style Selector="ListBoxItem" x:DataType="vm:VndbSearchRow">
+                            <Style Selector="ListBoxItem" x:DataType="vm:ScraperSearchRow">
                                 <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
                             </Style>
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:VndbSearchRow">
+                            <DataTemplate x:DataType="vm:ScraperSearchRow">
                                 <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="0,0,0,1"
                                         Padding="10,9" MinHeight="38">
@@ -132,7 +144,7 @@
                                     <ContentControl Grid.Column="1" x:Name="Details"
                                                     HorizontalContentAlignment="Stretch">
                                         <ContentControl.ContentTemplate>
-                                            <DataTemplate x:DataType="vm:VndbSearchRow">
+                                            <DataTemplate x:DataType="vm:ScraperSearchRow">
                                                 <StackPanel Spacing="12">
                                                     <StackPanel Spacing="4">
                                                         <TextBlock Text="{Binding Source}" Classes="secondary" />
@@ -150,7 +162,7 @@
                                                         <TextBlock Grid.Row="1" Text="发行日期" Classes="secondary" />
                                                         <TextBlock Grid.Row="1" Grid.Column="1"
                                                                    Text="{Binding ReleaseDate}" />
-                                                        <TextBlock Grid.Row="2" Text="VNDB 评分" Classes="secondary" />
+                                                        <TextBlock Grid.Row="2" Text="来源评分" Classes="secondary" />
                                                         <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Rating}" />
                                                     </Grid>
                                                 </StackPanel>

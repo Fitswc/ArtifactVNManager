@@ -84,9 +84,9 @@
                                                 <GradientStop Offset="0.30" Color="White" />
                                             </LinearGradientBrush>
                                         </Grid.OpacityMask>
-                                        <Image Source="/Assets/home-library.jpg" Stretch="UniformToFill" />
                                         <views:LocalArtwork FilePath="{Binding HomeArtworkPath}"
-                                                            DecodeWidth="1200" Stretch="UniformToFill" />
+                                                            DecodeWidth="1200" PreviewDecodeWidth="280"
+                                                            Stretch="UniformToFill" />
                                     </Grid>
                                 </Grid>
                                 <Border x:Name="VideoBackdrop" IsVisible="False" Background="Black">
@@ -239,6 +239,7 @@
                                                   HorizontalAlignment="Center"
                                                   VerticalAlignment="Center" />
                                         <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="280"
+                                                            CacheThumbnail="True"
                                                             Stretch="UniformToFill" />
                                     </Grid>
                                 </Border>

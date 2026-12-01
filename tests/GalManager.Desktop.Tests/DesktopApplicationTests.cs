@@ -1,0 +1,425 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
+using GalManager.Core.Library;
+using GalManager.ViewModels;
+using GalManager.Views;
+using Xunit;
+using static GalManager.Desktop.Tests.TestDesktop;
+
+namespace GalManager.Desktop.Tests;
+
+public sealed class DesktopApplicationTests(DesktopTestSession session) : IClassFixture<DesktopTestSession>
+{
+    [Fact]
+    public Task HomeShowsEmptyMediaAndManualImportCreatesTheFirstGame() => session.RunAsync(async desktop =>
+    {
+        var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+        var prompt = Assert.Single(home.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "请先添加游戏");
+        Assert.True(prompt.IsEffectivelyVisible);
+        Assert.Null(desktop.Model.SelectedGame);
+
+        var wizard = await OpenAddGameAsync(desktop);
+        var path = Control<TextBox>(wizard, "GamePath");
+        Assert.True(path.IsEffectivelyEnabled);
+        CheckNotLocal(wizard);
+        Assert.False(path.IsEffectivelyEnabled);
+        Click(Control<Button>(wizard, "NextButton"));
+
+        Control<TextBox>(wizard, "SearchTitle").Text = "第一款游戏";
+        var manual = Control<Button>(wizard, "ManualButton");
+        await desktop.WaitUntilAsync(() => manual.IsEnabled, "manual import action");
+        Click(manual);
+        await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "manual import");
+
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("第一款游戏", saved.Title);
+        Assert.Null(saved.ExecutablePath);
+        Assert.Equal("not_installed", saved.LocalStatus);
+        desktop.Model.SelectedPage = desktop.Model.Pages.Single(page => page.Id == "home");
+        Assert.Equal(saved.Id, desktop.Model.SelectedGame?.Game.Id);
+        await desktop.WaitUntilAsync(() => !prompt.IsEffectivelyVisible, "home media after adding a game");
+    });
+
+    [Fact]
+    public Task HomeArrowsWrapAndKeepTheCoverSelectionInSync() => session.RunAsync(async desktop =>
+    {
+        var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+        var covers = Assert.Single(home.GetVisualDescendants().OfType<ListBox>(),
+            list => AutomationProperties.GetName(list) == "游戏封面");
+        await desktop.WaitUntilAsync(() => covers.SelectedIndex == 0, "first featured game");
+        var initial = desktop.Model.SelectedGame;
+
+        Click(Control<Button>(home, "PreviousGameButton"));
+        await desktop.WaitUntilAsync(() => covers.SelectedIndex == 2, "previous wraps to the last game");
+        Assert.Equal(desktop.Model.LibraryGames[2].Game.Id, desktop.Model.SelectedGame?.Game.Id);
+
+        Click(Control<Button>(home, "NextGameButton"));
+        await desktop.WaitUntilAsync(() => covers.SelectedIndex == 0, "next wraps to the first game");
+        Assert.Same(initial, desktop.Model.SelectedGame);
+
+        covers.SelectedIndex = 1;
+        Assert.Equal(desktop.Model.LibraryGames[1].Game.Id, desktop.Model.SelectedGame?.Game.Id);
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("甲"));
+        desktop.Games.Add(new GameDraft("乙"));
+        desktop.Games.Add(new GameDraft("丙"));
+    });
+
+    [Fact]
+    public Task HomeSwitchUsesTheSelectedGamesCachedCover() => session.RunAsync(async desktop =>
+    {
+        var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+        var featured = Assert.Single(home.GetVisualDescendants().OfType<LocalArtwork>(), artwork => artwork.PreviewDecodeWidth > 0);
+        var target = Assert.Single(desktop.Model.LibraryGames, card => card != desktop.Model.SelectedGame);
+        await desktop.WaitUntilAsync(() => featured.Source is Bitmap && home.GetVisualDescendants().OfType<LocalArtwork>()
+                .Any(artwork => artwork.CacheThumbnail && artwork.FilePath == target.CoverPath && artwork.Source is Bitmap),
+            "current artwork and the other game's cached thumbnail");
+        var previous = featured.Source;
+        desktop.Model.SelectedGame = target;
+        Assert.Equal(target.CoverPath, featured.FilePath);
+        Assert.NotNull(featured.Source);
+        Assert.NotSame(previous, featured.Source);
+    }, seed: desktop =>
+    {
+        var bytes = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII=");
+        foreach (string title in new[] { "甲", "乙" })
+        {
+            string path = desktop.CreateFile(title + ".png");
+            File.WriteAllBytes(path, bytes);
+            desktop.Games.Add(new GameDraft(title, CoverPath: path));
+        }
+    });
+
+    [Fact]
+    public Task PlayStatusUpdatesTheCardAndKeepsOtherContainersWhenFiltered() => session.RunAsync(async desktop =>
+    {
+        var model = desktop.Model;
+        model.OpenLibraryCommand.Execute(null);
+        model.ShowLibraryPlayStatus = true;
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+        var changed = Assert.Single(model.LibraryGames, card => card.Title == "更改状态");
+        var other = Assert.Single(model.LibraryGames, card => card.Title == "保留卡片");
+        var displayed = model.DisplayedGames;
+        model.SelectedLibraryGame = other;
+
+        ListBoxItem? Container(GameCard card) => grid.GetVisualDescendants().OfType<ListBoxItem>()
+            .SingleOrDefault(item => item.DataContext == card);
+
+        await desktop.WaitUntilAsync(() => Container(changed) is not null && Container(other) is not null, "library cards");
+        var changedContainer = Assert.IsType<ListBoxItem>(Container(changed));
+        var otherContainer = Assert.IsType<ListBoxItem>(Container(other));
+        await model.SetGamePlayStatusAsync(changed.Game.Id, "playing");
+        await desktop.WaitUntilAsync(() => changedContainer.GetVisualDescendants().OfType<TextBlock>()
+            .Any(text => text.Text == "在玩"), "updated play status label");
+
+        Assert.Same(displayed, model.DisplayedGames);
+        Assert.Same(changedContainer, Container(changed));
+        Assert.Same(otherContainer, Container(other));
+        Assert.Equal("playing", desktop.Games.ReadForEdit(changed.Game.Id).Status);
+
+        model.SetLibraryDetailsFilter("playing", null, null);
+        await desktop.WaitUntilAsync(() => Container(changed) is not null && grid.Items.Count == 1, "status filter");
+        changedContainer = Assert.IsType<ListBoxItem>(Container(changed));
+        await model.SetGamePlayStatusAsync(other.Game.Id, "playing");
+        await desktop.WaitUntilAsync(() => Container(other) is not null, "newly matching card");
+        Assert.Same(changedContainer, Container(changed));
+        await model.SetGamePlayStatusAsync(other.Game.Id, "completed");
+        Assert.Single(model.DisplayedGames);
+        Assert.Same(changedContainer, Container(changed));
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("保留卡片"));
+        desktop.Games.Add(new GameDraft("更改状态"));
+    });
+
+    [Fact]
+    public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => session.RunAsync(async desktop =>
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        var searchButton = Control<Button>(desktop.Window, "LibrarySearchButton");
+        var input = Control<TextBox>(desktop.Window, "LibrarySearchBox");
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+
+        Click(searchButton);
+        await desktop.WaitUntilAsync(() => input.IsFocused && !searchButton.IsVisible, "expanded search");
+        desktop.Window.KeyTextInput("daybreak");
+        await desktop.WaitUntilAsync(() => grid.Items.Count == 1, "filtered library");
+        Assert.Equal("朝露", Assert.IsType<GameCard>(grid.Items[0]).Title);
+
+        input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        await desktop.WaitUntilAsync(() => searchButton.IsVisible && !input.IsVisible && grid.Items.Count == 2, "collapsed search");
+        Assert.True(string.IsNullOrEmpty(desktop.Model.SearchText));
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("朝露", TranslatedTitle: "Daybreak"));
+        desktop.Games.Add(new GameDraft("纸飞机"));
+    });
+
+    [Fact]
+    public Task LibraryDistinguishesMissingLaunchersAndSortsByRating() => session.RunAsync(desktop =>
+    {
+        var model = desktop.Model;
+        model.OpenLibraryCommand.Execute(null);
+        model.SetLibrarySortCommand.Execute(LibrarySortOrder.Rating);
+        Assert.Equal(new[] { "未安装", "正常", "已移动" }, model.DisplayedGames.Select(game => game.Title));
+
+        model.SetLibraryFilterCommand.Execute(LibraryInstallationFilter.MissingPath);
+        var missing = Assert.Single(model.DisplayedGames);
+        Assert.Equal("已移动", missing.Title);
+        Assert.True(missing.HasMissingPath);
+        Assert.False(missing.CanLaunch);
+
+        model.SetLibraryFilterCommand.Execute(LibraryInstallationFilter.Installed);
+        Assert.Equal("正常", Assert.Single(model.DisplayedGames).Title);
+        model.SetLibraryFilterCommand.Execute(LibraryInstallationFilter.All);
+        model.ShowNonLocalGames = false;
+        Assert.Equal(new[] { "正常", "已移动" }, model.DisplayedGames.Select(game => game.Title));
+        return Task.CompletedTask;
+    }, seed: desktop =>
+    {
+        string current = desktop.CreateFile(Path.Combine("installed", "current.exe"));
+        string missing = desktop.CreateFile(Path.Combine("moved", "missing.exe"));
+        desktop.Games.Add(new GameDraft("正常", Rating: 8, InstallDirectory: Path.GetDirectoryName(current), ExecutablePath: current));
+        desktop.Games.Add(new GameDraft("已移动", Rating: 6, InstallDirectory: Path.GetDirectoryName(missing), ExecutablePath: missing));
+        desktop.Games.Add(new GameDraft("未安装", Rating: 9));
+        File.Delete(missing);
+    });
+
+    [Fact]
+    public Task InvalidLocalPathStaysOnStepOneAndValidPathUsesTheFileName() => session.RunAsync(async desktop =>
+    {
+        var wizard = await OpenAddGameAsync(desktop);
+        var input = Control<TextBox>(wizard, "GamePath");
+        var next = Control<Button>(wizard, "NextButton");
+        input.Text = Path.Combine(Path.GetDirectoryName(desktop.Config.ScrapersPath)!, "missing.exe");
+
+        Click(next);
+        Assert.True(Control<TextBlock>(wizard, "PathError").IsVisible);
+        Assert.True(Control<StackPanel>(wizard, "PathStep").IsVisible);
+
+        input.Text = desktop.CreateFile(Path.Combine("fixture", "启动文件名.exe"));
+        Click(next);
+        Assert.Equal("启动文件名", Control<TextBox>(wizard, "SearchTitle").Text);
+        await desktop.WaitUntilAsync(() => !next.IsVisible && Control<Button>(wizard, "SearchButton").IsEnabled,
+            "automatic filename search");
+    }, reply: (request, _) =>
+    {
+        Assert.Equal("/kana/vn", request.RequestUri?.AbsolutePath);
+        return Task.FromResult(Json("""{"results":[],"more":false}"""));
+    });
+
+    [Fact]
+    public Task SwitchingMetadataSourcesClearsTheOldChoiceAndImportsACachedCover() => session.RunAsync(async desktop =>
+    {
+        await File.WriteAllTextAsync(desktop.Config.ScrapersPath, """
+            {"sources":[{"id":"catalog","name":"测试目录","searchUrl":"https://catalog.example/?q={query}"}]}
+            """, desktop.Cancellation);
+        var wizard = await OpenAddGameAsync(desktop);
+        CheckNotLocal(wizard);
+        Click(Control<Button>(wizard, "NextButton"));
+        var sources = Control<ComboBox>(wizard, "SearchSource");
+        var search = Control<Button>(wizard, "SearchButton");
+        var results = Control<ListBox>(wizard, "SearchResults");
+        var add = Control<Button>(wizard, "AddButton");
+        Assert.Equal(new[] { "vndb", "bangumi", "catalog" }, sources.Items.OfType<IMetadataScraper>().Select(source => source.Id));
+
+        Control<TextBox>(wizard, "SearchTitle").Text = "海";
+        sources.SelectedIndex = 1;
+        await desktop.WaitUntilAsync(() => search.IsEnabled, "Bangumi search action");
+        Click(search);
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1, "Bangumi result");
+        results.SelectedIndex = 0;
+        await desktop.WaitUntilAsync(() => add.IsEnabled, "Bangumi selection");
+
+        sources.SelectedIndex = 2;
+        Assert.Empty(results.Items);
+        Assert.False(add.IsEnabled);
+        Click(search);
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1, "custom search result");
+        results.SelectedIndex = 0;
+        var preview = Control<Image>(wizard, "CoverPreview");
+        await desktop.WaitUntilAsync(() => preview.Source is Bitmap && add.IsEnabled, "custom cover and selection");
+
+        Click(add);
+        await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "custom source import");
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("海边站台", saved.Title);
+        Assert.Equal("catalog", saved.ExternalSource);
+        Assert.Equal("42", saved.ExternalId);
+        Assert.True(File.Exists(saved.CoverPath));
+        await desktop.WaitUntilAsync(() => desktop.Window.GetVisualDescendants().OfType<LocalArtwork>()
+            .Any(artwork => artwork.IsEffectivelyVisible && artwork.FilePath == saved.CoverPath && artwork.Source is Bitmap),
+            "cached cover rendered in the library");
+    }, reply: (request, _) =>
+    {
+        var address = request.RequestUri!;
+        var response = (address.IdnHost, address.AbsolutePath) switch
+        {
+            ("api.bgm.tv", "/v0/search/subjects") => Json("""{"total":1,"data":[{"id":13,"type":4,"name":"Bangumi 条目"}]}"""),
+            ("catalog.example", "/") => Json("""[{"id":42,"title":"海边站台","coverThumbnail":"/cover.png"}]"""),
+            ("catalog.example", "/cover.png") => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
+            },
+            _ => throw new InvalidOperationException($"Unexpected HTTP request: {address}")
+        };
+        return Task.FromResult(response);
+    });
+
+    [Fact]
+    public Task BatchScanShowsDuplicatesAndImportsOnlyTheSelectedGame() => session.RunAsync(async desktop =>
+    {
+        string existing = desktop.CreateFile(Path.Combine("scan", "Existing", "Existing.exe"));
+        string candidate = desktop.CreateFile(Path.Combine("scan", "Novel", "Novel.exe"));
+        desktop.CreateFile(Path.Combine("scan", "Novel", "data.xp3"));
+        desktop.CreateFile(Path.Combine("scan", "Novel", "汉化升级.exe"));
+        desktop.Games.Add(new GameDraft("已入库", InstallDirectory: Path.GetDirectoryName(existing), ExecutablePath: existing));
+        await desktop.Model.RefreshLibraryAsync();
+
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        var more = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
+        var scan = Assert.Single(more.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量扫描游戏…"));
+        scan.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var dialog = await desktop.DialogAsync<LibraryScanWindow>();
+        Control<TextBox>(dialog, "FolderPath").Text = Path.GetDirectoryName(Path.GetDirectoryName(candidate));
+        var scanButton = Control<Button>(dialog, "ScanButton");
+        await desktop.WaitUntilAsync(() => scanButton.IsEnabled, "scan action");
+        Click(scanButton);
+        var results = Control<ListBox>(dialog, "Results");
+        await desktop.WaitUntilAsync(() => results.Items.Count == 4, "two folders and their launchers");
+        Assert.Equal(2, results.Items.OfType<GameScanFolder>().Count());
+
+        var rows = results.Items.OfType<GameScanRow>().ToArray();
+        var duplicate = Assert.Single(rows, row => row.Candidate.ExecutablePath == existing);
+        var novel = Assert.Single(rows, row => row.Candidate.ExecutablePath == candidate);
+        Assert.False(duplicate.CanImport);
+        Assert.False(duplicate.IsSelected);
+        Assert.True(novel.IsSelected);
+        Click(Control<Button>(dialog, "NextButton"));
+        await desktop.WaitUntilAsync(() => dialog.OwnedWindows.OfType<BatchMetadataWindow>().Any(window => window.IsVisible),
+            "batch metadata window");
+        var matching = Assert.Single(dialog.OwnedWindows.OfType<BatchMetadataWindow>());
+        var pending = Assert.Single(Control<ListBox>(matching, "PendingGames").Items.OfType<BatchMatchRow>());
+        Assert.Equal(candidate, pending.ExecutablePath);
+        Click(Control<Button>(matching, "ImportButton"));
+        await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Count == 2, "batch import");
+        Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
+    });
+
+    [Fact]
+    public Task RightClickSearchUsesTheRecordedTitleAndOpensMatchDetails() => session.RunAsync(async desktop =>
+    {
+        var menu = await OpenGameMenuAsync(desktop, "库内显示名");
+        var search = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "搜索游戏信息"));
+        Assert.True(search.IsEnabled);
+        search.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        var dialog = await desktop.DialogAsync<AddGameWindow>();
+        Assert.Equal("搜索游戏信息", dialog.Title);
+        Assert.Equal("库内显示名", Control<TextBox>(dialog, "SearchTitle").Text);
+        Assert.False(Control<StackPanel>(dialog, "PathStep").IsVisible);
+        Assert.False(Control<Button>(dialog, "AddButton").IsVisible);
+
+        var results = Control<ListBox>(dialog, "SearchResults");
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1, "search from recorded title");
+        results.SelectedIndex = 0;
+        Assert.Equal("条目简介", Control<TextBlock>(dialog, "GameDescription").Text);
+
+        Click(Control<Button>(dialog, "CancelButton"));
+        await desktop.WaitUntilAsync(() => !dialog.IsVisible, "search window closed");
+        Assert.Equal(2, desktop.Databases.ReadLibraryGames(desktop.Cancellation).Count);
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("其他游戏"));
+        desktop.Games.Add(new GameDraft("库内显示名", OriginalTitle: "原始游戏名"));
+    }, reply: async (request, cancellationToken) =>
+    {
+        if (request.RequestUri?.AbsolutePath == "/kana/release")
+            return Json("""{"results":[]}""");
+
+        Assert.Equal("/kana/vn", request.RequestUri?.AbsolutePath);
+        using var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+        var filters = query.RootElement.GetProperty("filters");
+        if (filters[0].GetString() == "search")
+            Assert.Equal("库内显示名", filters[2].GetString());
+        return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介"}]}""");
+    });
+
+    [Fact]
+    public Task SavingATokenEnablesReadOnlyVndbSyncFromTheGameMenu() => session.RunAsync(async desktop =>
+        {
+            Click(desktop.Action("设置"));
+            TextBox? input = null;
+            await desktop.WaitUntilAsync(() => (input = desktop.Window.GetVisualDescendants().OfType<TextBox>()
+                .SingleOrDefault(box => AutomationProperties.GetName(box) == "VNDB API Token")) is not null, "settings form");
+            Assert.NotNull(input);
+            Assert.NotEqual('\0', input.PasswordChar);
+            input.Text = "example-token";
+            Click(Assert.Single(desktop.Window.GetVisualDescendants().OfType<Button>(),
+                button => button.IsEffectivelyVisible && Equals(button.Content, "保存")));
+            await desktop.WaitUntilAsync(() => desktop.Model.VndbTokenNotice == "VNDB Token 已保存。", "save token");
+
+            var menu = await OpenGameMenuAsync(desktop, "待同步");
+            var sync = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "下载 VNDB 游玩状态"));
+            Assert.True(sync.IsVisible && sync.IsEnabled);
+            sync.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await desktop.WaitUntilAsync(() => desktop.Model.LibraryNotice == "已下载 VNDB 游玩状态和个人评分。", "VNDB synchronization");
+
+            var game = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+            Assert.Equal("completed", game.Status);
+            Assert.Equal(7.4, game.Rating);
+        }, seed: desktop => desktop.Games.Add(new GameDraft("待同步", Rating: 8.2),
+            new VndbGame("v17", "待同步", null, null, null, null, null, null)),
+        reply: (request, _) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(new Uri("https://api.vndb.org/kana/ulist"), request.RequestUri);
+            Assert.Equal("token", request.Headers.Authorization?.Scheme);
+            Assert.Equal("example-token", request.Headers.Authorization?.Parameter);
+            return Task.FromResult(Json("""{"results":[{"id":"v17","vote":74,"labels":[{"id":2}]}]}"""));
+        });
+
+    private static async Task<ContextMenu> OpenGameMenuAsync(TestDesktop desktop, string title)
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        ContextMenu? menu = null;
+        using var subscription = MenuBase.OpenedEvent.AddClassHandler<ContextMenu>((current, _) => menu = current);
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+        ListBoxItem? card = null;
+        await desktop.WaitUntilAsync(() => (card = grid.GetVisualDescendants().OfType<ListBoxItem>()
+                .SingleOrDefault(item => item.DataContext is GameCard game && game.Title == title && item.Bounds.Height > 0)) is not null,
+            "library card");
+        Assert.NotNull(card);
+        var position = card.TranslatePoint(new Rect(card.Bounds.Size).Center, desktop.Window);
+        Assert.NotNull(position);
+        desktop.Window.MouseDown(position.Value, MouseButton.Right);
+        desktop.Window.MouseUp(position.Value, MouseButton.Right);
+        await desktop.WaitUntilAsync(() => menu?.IsOpen == true, "game context menu");
+        return Assert.IsType<ContextMenu>(menu);
+    }
+
+    private static async Task<AddGameWindow> OpenAddGameAsync(TestDesktop desktop)
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        Click(desktop.Action("添加游戏"));
+        return await desktop.DialogAsync<AddGameWindow>();
+    }
+
+    private static void CheckNotLocal(AddGameWindow wizard) => Control<CheckBox>(wizard, "NotLocal").IsChecked = true;
+}
