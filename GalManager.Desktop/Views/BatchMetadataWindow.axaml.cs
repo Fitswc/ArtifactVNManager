@@ -125,7 +125,7 @@ public partial class BatchMetadataWindow : Window
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _searchRequest = request;
         Failure.IsVisible = false;
-        using var activity = _library.BeginBackgroundActivity("批量搜索游戏信息", pending.Length, request);
+        using var activity = _library.BeginBackgroundActivity("Batch searching game info", pending.Length, request);
         BeginProgress(pending.Length);
         UpdateActions();
         try
@@ -239,7 +239,7 @@ public partial class BatchMetadataWindow : Window
             int remainingCoverBytes = CoverCacheBudget;
             bool hasUncachedCovers = false;
             var imports = new List<ScannedGameImport>(_rows.Length);
-            using (var activity = _library.BeginBackgroundActivity("准备批量入库", _rows.Length, request))
+            using (var activity = _library.BeginBackgroundActivity("Preparing batch import", _rows.Length, request))
             {
                 foreach (var row in _rows)
                 {

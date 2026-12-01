@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using System;
 #if DEBUG
 using System.Diagnostics;
@@ -23,14 +23,14 @@ sealed class Program
         Trace.Listeners.Add(console);
         try
         {
-            Trace.TraceInformation("启动 GalManager（Debug）");
+            Trace.TraceInformation("Starting GalManager (Debug)");
             int exitCode = BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
-            Trace.TraceInformation($"GalManager 已退出，退出码 {exitCode}");
+            Trace.TraceInformation($"GalManager exited with code {exitCode}");
             return exitCode;
         }
         catch (Exception error)
         {
-            Trace.TraceError($"GalManager 因未处理的异常退出。{Environment.NewLine}{error}");
+            Trace.TraceError($"GalManager exited because of an unhandled exception.{Environment.NewLine}{error}");
             throw;
         }
         finally

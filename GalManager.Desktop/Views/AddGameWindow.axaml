@@ -73,11 +73,12 @@
                                AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
                     <Border Grid.Row="1" Margin="4,0" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             CornerRadius="{DynamicResource ControlCornerRadius}" Padding="10,8">
-                        <Grid ColumnDefinitions="1.45*,*,86,36" ColumnSpacing="8">
-                            <TextBlock Text="标题" Classes="tableHeader" />
-                            <TextBlock Grid.Column="1" Text="开发商" Classes="tableHeader" />
-                            <TextBlock Grid.Column="2" Text="发行日期" Classes="tableHeader" />
-                            <TextBlock Grid.Column="3" Text="评分" Classes="tableHeader" TextAlignment="Right" />
+                        <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8">
+                            <TextBlock Text="封面" Classes="tableHeader" TextAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="标题" Classes="tableHeader" />
+                            <TextBlock Grid.Column="2" Text="开发商" Classes="tableHeader" />
+                            <TextBlock Grid.Column="3" Text="发行日期" Classes="tableHeader" />
+                            <TextBlock Grid.Column="4" Text="评分" Classes="tableHeader" TextAlignment="Right" />
                         </Grid>
                     </Border>
                     <ListBox Grid.Row="2" x:Name="SearchResults" SelectionChanged="SelectResult"
@@ -95,17 +96,25 @@
                             <DataTemplate x:DataType="vm:ScraperSearchRow">
                                 <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="0,0,0,1"
-                                        Padding="10,9" MinHeight="38">
-                                    <Grid ColumnDefinitions="1.45*,*,86,36" ColumnSpacing="8">
-                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                        Padding="10,4" MinHeight="60">
+                                    <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8">
+                                        <Border Classes="tableCover metadataCover">
+                                            <Panel>
+                                                <PathIcon />
+                                                <views:RemoteArtworkThumbnail Loader="{Binding CoverThumbnailLoader}"
+                                                                              DecodeWidth="96" Stretch="UniformToFill" />
+                                            </Panel>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                   TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" ToolTip.Tip="{Binding Title}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Developer}"
+                                        <TextBlock Grid.Column="2" Text="{Binding Developer}"
                                                    VerticalAlignment="Center"
                                                    ToolTip.Tip="{Binding Developer}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="2" Text="{Binding ReleaseDate}"
+                                        <TextBlock Grid.Column="3" Text="{Binding ReleaseDate}"
                                                    VerticalAlignment="Center"
                                                    Classes="secondary" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="3" Text="{Binding Rating}" VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="4" Text="{Binding Rating}" VerticalAlignment="Center"
                                                    TextAlignment="Right" />
                                     </Grid>
                                 </Border>
@@ -200,8 +209,8 @@
                                                                     Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                                                                     ClipToBounds="True">
                                                                 <Panel>
-                                                                    <views:VndbGalleryThumbnail x:Name="Preview"
-                                                                            Tile="{Binding}"
+                                                                    <views:RemoteArtworkThumbnail x:Name="Preview"
+                                                                            Loader="{Binding ThumbnailLoader}"
                                                                             Stretch="Uniform" />
                                                                     <TextBlock Text="暂不可用" Classes="secondary"
                                                                                FontSize="12"
@@ -227,6 +236,8 @@
         </Grid>
 
         <StackPanel Grid.Row="2" Spacing="10">
+            <TextBlock x:Name="DuplicateNotice" Classes="secondary" TextWrapping="Wrap" IsVisible="False"
+                       AutomationProperties.LiveSetting="Polite" />
             <TextBlock x:Name="SaveError" Classes="error" TextWrapping="Wrap" IsVisible="False"
                        AutomationProperties.LiveSetting="Polite" />
             <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />

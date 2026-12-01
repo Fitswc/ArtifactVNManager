@@ -40,7 +40,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
             string? executable = Text(10);
             games.Add(new LibraryGame(reader.GetString(0), reader.GetString(1), Text(2), Text(3),
                 Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
-                ArtworkPath(Text(7)), ArtworkPath(Text(8)), directory, executable, Text(11),
+                ResolveArtworkPath(Text(7)), ResolveArtworkPath(Text(8)), directory, executable, Text(11),
                 LocalGameExecutable.CurrentStatus(directory, executable), reader.GetInt64(13),
                 tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15), Text(12),
                 Text(16), Text(17), Text(18)));
@@ -50,7 +50,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         string? Text(int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
     }
 
-    private string? ArtworkPath(string? path)
+    public string? ResolveArtworkPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return null;
@@ -127,7 +127,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
             throw new InvalidOperationException($"SQLite could not configure the journal mode for {Path.GetFileName(path)}.");
 
 #if DEBUG
-        Trace.TraceWarning($"{Path.GetFileName(path)} 无法启用 WAL，已降级为 DELETE 日志模式。");
+        Trace.TraceWarning($"{Path.GetFileName(path)} could not enable WAL; falling back to the DELETE journal mode.");
 #endif
     }
 

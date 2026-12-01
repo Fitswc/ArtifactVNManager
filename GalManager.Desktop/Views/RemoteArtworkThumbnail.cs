@@ -7,26 +7,28 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media.Imaging;
-using GalManager.ViewModels;
 
 namespace GalManager.Views;
 
-public sealed class VndbGalleryThumbnail : Image
+public sealed class RemoteArtworkThumbnail : Image
 {
-    public static readonly StyledProperty<VndbArtworkTile?> TileProperty = AvaloniaProperty.Register<VndbGalleryThumbnail, VndbArtworkTile?>(nameof(Tile));
+    public static readonly StyledProperty<Func<CancellationTokenSource, Task<byte[]>>?> LoaderProperty =
+        AvaloniaProperty.Register<RemoteArtworkThumbnail, Func<CancellationTokenSource, Task<byte[]>>?>(nameof(Loader));
 
-    public static readonly DirectProperty<VndbGalleryThumbnail, bool> HasFailedProperty =
-        AvaloniaProperty.RegisterDirect<VndbGalleryThumbnail, bool>(nameof(HasFailed), control => control.HasFailed);
+    public static readonly DirectProperty<RemoteArtworkThumbnail, bool> HasFailedProperty =
+        AvaloniaProperty.RegisterDirect<RemoteArtworkThumbnail, bool>(nameof(HasFailed), control => control.HasFailed);
 
     private CancellationTokenSource? _request;
     private bool _inViewport;
     private bool _hasFailed;
 
-    public VndbArtworkTile? Tile
+    public Func<CancellationTokenSource, Task<byte[]>>? Loader
     {
-        get => GetValue(TileProperty);
-        set => SetValue(TileProperty, value);
+        get => GetValue(LoaderProperty);
+        set => SetValue(LoaderProperty, value);
     }
+
+    public int DecodeWidth { get; set; }
 
     public bool HasFailed
     {
@@ -51,7 +53,7 @@ public sealed class VndbGalleryThumbnail : Image
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property != TileProperty)
+        if (change.Property != LoaderProperty)
             return;
 
         ResetPreview();
@@ -74,18 +76,19 @@ public sealed class VndbGalleryThumbnail : Image
 
     private async Task LoadAsync()
     {
-        if (Tile is not { } tile || Source is not null || _request is not null || HasFailed)
+        if (Loader is not { } load || Source is not null || _request is not null || HasFailed)
             return;
 
         using var request = new CancellationTokenSource();
         _request = request;
         try
         {
-            var bytes = await tile.DownloadAsync(request);
+            var bytes = await load(request);
+            int width = DecodeWidth;
             var image = await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
-                return new Bitmap(stream);
+                return width > 0 ? Bitmap.DecodeToWidth(stream, width) : new Bitmap(stream);
             }, request.Token);
             if (_request == request)
                 Source = image;

@@ -7,39 +7,39 @@
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="DetailSurface" Color="#D9202020" />
+                    <SolidColorBrush x:Key="DetailSurface" Color="#E6000000" />
                     <SolidColorBrush x:Key="DetailText" Color="#F6F8FC" />
                     <SolidColorBrush x:Key="DetailSecondaryText" Color="#C9D2DE" />
                     <SolidColorBrush x:Key="DetailChipBackground" Color="#394555" />
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
                     <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
-                        <GradientStop Color="#D9202020" Offset="0" />
-                        <GradientStop Color="#A6202020" Offset="0.62" />
-                        <GradientStop Color="#1A202020" Offset="1" />
+                        <GradientStop Color="#E6000000" Offset="0" />
+                        <GradientStop Color="#A6000000" Offset="0.62" />
+                        <GradientStop Color="#1A000000" Offset="1" />
                     </LinearGradientBrush>
                     <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
-                        <GradientStop Color="#33202020" Offset="0" />
-                        <GradientStop Color="#99202020" Offset="0.42" />
-                        <GradientStop Color="#CC202020" Offset="0.76" />
-                        <GradientStop Color="#D9202020" Offset="1" />
+                        <GradientStop Color="#33000000" Offset="0" />
+                        <GradientStop Color="#99000000" Offset="0.42" />
+                        <GradientStop Color="#CC000000" Offset="0.76" />
+                        <GradientStop Color="#E6000000" Offset="1" />
                     </LinearGradientBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="DetailSurface" Color="#D9F3F3F3" />
+                    <SolidColorBrush x:Key="DetailSurface" Color="#E6FFFFFF" />
                     <SolidColorBrush x:Key="DetailText" Color="#141921" />
                     <SolidColorBrush x:Key="DetailSecondaryText" Color="#4A5566" />
                     <SolidColorBrush x:Key="DetailChipBackground" Color="#E4EAF3" />
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#E9EEF6" />
                     <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
-                        <GradientStop Color="#D9F3F3F3" Offset="0" />
-                        <GradientStop Color="#A6F3F3F3" Offset="0.62" />
-                        <GradientStop Color="#1AF3F3F3" Offset="1" />
+                        <GradientStop Color="#E6FFFFFF" Offset="0" />
+                        <GradientStop Color="#A6FFFFFF" Offset="0.62" />
+                        <GradientStop Color="#1AFFFFFF" Offset="1" />
                     </LinearGradientBrush>
                     <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
-                        <GradientStop Color="#33F3F3F3" Offset="0" />
-                        <GradientStop Color="#99F3F3F3" Offset="0.42" />
-                        <GradientStop Color="#CCF3F3F3" Offset="0.76" />
-                        <GradientStop Color="#D9F3F3F3" Offset="1" />
+                        <GradientStop Color="#33FFFFFF" Offset="0" />
+                        <GradientStop Color="#99FFFFFF" Offset="0.42" />
+                        <GradientStop Color="#CCFFFFFF" Offset="0.76" />
+                        <GradientStop Color="#E6FFFFFF" Offset="1" />
                     </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
@@ -102,7 +102,7 @@
                   MinHeight="{Binding #DetailScroll.Bounds.Height}" ClipToBounds="True">
                 <Canvas Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
                     <Panel Width="{Binding #DetailHero.Bounds.Width}" Height="{Binding #DetailScroll.Bounds.Height}">
-                        <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600"
+                        <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
                                             RenderOptions.BitmapInterpolationMode="HighQuality" />
                         <Image x:Name="DetailBackdrop" Stretch="UniformToFill"
                                RenderOptions.BitmapInterpolationMode="HighQuality" />

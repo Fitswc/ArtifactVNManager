@@ -118,31 +118,29 @@ public sealed class VndbClient(HttpClient httpClient)
         return new(images, sources.Any(source => source.IsIncomplete));
     }
 
-    internal async Task<byte[]?> GetBackdropAsync(string gameId, CancellationToken cancellationToken)
+    internal async Task<VndbArtworkGallery> GetSafeGalleryAsync(string gameId, CancellationToken cancellationToken)
     {
         if (!IsVisualNovelId(gameId))
             throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         request.CancelAfter(RequestTimeout);
-        var query = new VndbQuery(new JsonArray("id", "=", gameId), "screenshots{url,dims,sexual,violence}", "id", 1);
-        using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, request.Token)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
-        var result = await response.Content.ReadFromJsonAsync(Json.VndbArtworkPage, request.Token).ConfigureAwait(false);
-        var address = (result?.Results?.FirstOrDefault()?.Screenshots ?? [])
-            .Where(image => image is { Dims: [var width, > 0 and var height], Sexual: <= 0.5, Violence: <= 0.5 }
-                && width / (double)height >= 1.3)
-            .OrderByDescending(image => image.Dims![0])
-            .Select(image => ParseImageUri(image.Url))
-            .FirstOrDefault(uri => uri is not null);
-
-        return address is null ? null : await DownloadOriginalAsync(address, request.Token).ConfigureAwait(false);
+        const string artwork = "thumbnail,url,sexual,violence,votecount";
+        var novel = ReadGalleryAsync(VisualNovels, new JsonArray("id", "=", gameId),
+            $"image{{{artwork}}},screenshots{{{artwork}}}", 1, gameId, request.Token, safeOnly: true);
+        var releases = ReadGalleryAsync(Releases,
+            new JsonArray("and", new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null)),
+            $"images{{{artwork},type,vn}}", 100, gameId, request.Token, safeOnly: true);
+        var sources = await Task.WhenAll(novel, releases).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(sources.SelectMany(source => source.Images)
+                .GroupBy(image => image.Original ?? image.Thumbnail)
+                .Select(images => images.FirstOrDefault(image => image.IsCover) ?? images.First()).ToArray(),
+            sources.Any(source => source.IsIncomplete));
     }
 
     private async Task<VndbArtworkGallery> ReadGalleryAsync(Uri endpoint, JsonArray filters, string fields, int pageSize,
-        string gameId, CancellationToken cancellationToken)
+        string gameId, CancellationToken cancellationToken, bool safeOnly = false)
     {
         var images = new List<VndbArtwork>();
         try
@@ -153,18 +151,27 @@ public sealed class VndbClient(HttpClient httpClient)
                 using var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, cancellationToken)
                     .ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
+                if (safeOnly)
+                    await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, cancellationToken).ConfigureAwait(false);
                 var result = await response.Content.ReadFromJsonAsync(Json.VndbArtworkPage, cancellationToken).ConfigureAwait(false);
                 if (result?.Results is not { Length: > 0 } entries)
                     return new(images, result?.Results is null || result.More);
 
                 foreach (var entry in entries)
                 {
-                    foreach (var image in entry.Screenshots ?? entry.Images ?? [])
+                    var imagesInEntry = entry.Screenshots ?? entry.Images ?? [];
+                    if (safeOnly && entry.Image is { } cover)
+                        imagesInEntry = [cover, .. imagesInEntry];
+                    foreach (var image in imagesInEntry)
                     {
-                        if ((image.Vn is null || image.Vn == gameId)
-                            && ParseImageUri(image.Thumbnail) is { } thumbnail)
-                            images.Add(new(thumbnail, endpoint == VisualNovels ? null : image.Type ?? "release",
-                                ParseImageUri(image.Url)));
+                        if (image.Vn is not null && image.Vn != gameId || safeOnly && image is not { Sexual: 0, Violence: 0, Votecount: > 0 })
+                            continue;
+
+                        var original = ParseImageUri(image.Url);
+                        var thumbnail = ParseImageUri(image.Thumbnail) ?? (safeOnly ? original : null);
+                        if (thumbnail is not null)
+                            images.Add(new(thumbnail, endpoint == VisualNovels ? null : image.Type ?? "release", original,
+                                IsCover: safeOnly && (ReferenceEquals(entry.Image, image) || image.Type == "pkgfront")));
                     }
                 }
                 if (!result.More || endpoint == VisualNovels)
@@ -226,7 +233,7 @@ public sealed class VndbClient(HttpClient httpClient)
 
 public sealed record VndbSearchResult(IReadOnlyList<VndbGame> Games, bool More);
 
-public sealed record VndbArtwork(Uri Thumbnail, string? ReleaseType = null, Uri? Original = null);
+public sealed record VndbArtwork(Uri Thumbnail, string? ReleaseType = null, Uri? Original = null, bool IsCover = false);
 
 public sealed record VndbArtworkGallery(IReadOnlyList<VndbArtwork> Images, bool IsIncomplete);
 
@@ -242,16 +249,16 @@ internal sealed record VndbPage(VndbEntry[]? Results, bool More);
 
 internal sealed record VndbArtworkPage(VndbArtworkEntry[]? Results, bool More);
 
-internal sealed record VndbArtworkEntry(VndbArtworkImage[]? Screenshots, VndbArtworkImage[]? Images);
+internal sealed record VndbArtworkEntry(VndbArtworkImage[]? Screenshots, VndbArtworkImage[]? Images, VndbArtworkImage? Image);
 
 internal sealed record VndbArtworkImage(
     string? Thumbnail,
     string? Type,
     string? Vn,
     string? Url,
-    int[]? Dims,
     double? Sexual,
-    double? Violence);
+    double? Violence,
+    int? Votecount);
 
 internal sealed record VndbEntry(
     string? Id,

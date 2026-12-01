@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -54,6 +55,8 @@ public partial class AddGameWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            if (_library is not null)
+                _library.PropertyChanged -= OnLibraryPropertyChanged;
             CancelSearch();
             ClearCover();
             ClearGallery();
@@ -79,7 +82,14 @@ public partial class AddGameWindow : Window
             ShowStep(search: true);
         }
         SetSearchPrompt();
+        library.PropertyChanged += OnLibraryPropertyChanged;
         UpdateActions();
+    }
+
+    private void OnLibraryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.LibraryGames))
+            UpdateActions();
     }
 
     private async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
@@ -511,7 +521,7 @@ public partial class AddGameWindow : Window
 
     [Conditional("DEBUG")]
     private static void LogCoverFailure(ScraperSearchRow row, string message) =>
-        Trace.TraceError($"[封面预览] {row.Source} {message}");
+        Trace.TraceError($"[cover preview] {row.Source} {message}");
 
     private void ClearCover()
     {
@@ -530,18 +540,25 @@ public partial class AddGameWindow : Window
     {
         bool ready = !_saving && _searchRequest is null;
         bool hasTitle = CurrentTitle.Length > 0;
+        var selected = _resultsQuery == CurrentTitle ? SearchResults.SelectedItem as ScraperSearchRow : null;
+        var metadata = selected?.Game;
+        var existing = metadata is null ? null : _library?.LibraryGames.FirstOrDefault(card => card.Game.Id != _targetGameId
+            && (card.Game.ExternalSource == metadata.SourceId && card.Game.ExternalId == metadata.Id
+                || metadata.SourceId == "vndb" && card.Game.VndbId == metadata.Id));
+        DuplicateNotice.IsVisible = existing is not null;
+        DuplicateNotice.Text = existing is null ? null : $"「{existing.Title}」已在游戏库中。";
         SearchTitle.IsEnabled = ready;
         SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
-        AddButton.IsEnabled = ready && _resultsQuery == CurrentTitle && SearchResults.SelectedItem is ScraperSearchRow;
+        AddButton.IsEnabled = ready && selected is not null && existing is null;
         SearchResults.IsEnabled = ready;
         BackButton.IsEnabled = CancelButton.IsEnabled = !_saving;
     }
 
     private async void AddSelected(object? sender, RoutedEventArgs e)
     {
-        if (_resultsQuery == CurrentTitle && SearchResults.SelectedItem is ScraperSearchRow row)
+        if (AddButton.IsEnabled && SearchResults.SelectedItem is ScraperSearchRow row)
             await SaveAsync(row.Title, row);
     }
 

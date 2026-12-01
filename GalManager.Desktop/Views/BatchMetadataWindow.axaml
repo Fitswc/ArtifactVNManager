@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:GalManager.ViewModels"
         xmlns:library="using:GalManager.Core.Library"
+        xmlns:views="using:GalManager.Views"
         x:Class="GalManager.Views.BatchMetadataWindow"
         Title="批量匹配游戏信息" Classes="mica"
         Width="1100" Height="620" MinWidth="820" MinHeight="460"
@@ -99,29 +100,38 @@
                                AutomationProperties.LiveSetting="Polite" />
                     <Border Grid.Row="3" Padding="10,8" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             CornerRadius="{DynamicResource ControlCornerRadius}">
-                        <Grid ColumnDefinitions="1.45*,*,86,36" ColumnSpacing="8">
-                            <TextBlock Text="标题" Classes="tableHeader" />
-                            <TextBlock Grid.Column="1" Text="开发商" Classes="tableHeader" />
-                            <TextBlock Grid.Column="2" Text="发行日期" Classes="tableHeader" />
-                            <TextBlock Grid.Column="3" Text="评分" Classes="tableHeader" TextAlignment="Right" />
+                        <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8">
+                            <TextBlock Text="封面" Classes="tableHeader" TextAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="标题" Classes="tableHeader" />
+                            <TextBlock Grid.Column="2" Text="开发商" Classes="tableHeader" />
+                            <TextBlock Grid.Column="3" Text="发行日期" Classes="tableHeader" />
+                            <TextBlock Grid.Column="4" Text="评分" Classes="tableHeader" TextAlignment="Right" />
                         </Grid>
                     </Border>
                     <ListBox Grid.Row="4" x:Name="SearchResults" Classes="matchTable"
                              AutomationProperties.Name="当前游戏的搜索结果" SelectionChanged="SelectResult">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:ScraperSearchRow">
-                                <Border Padding="10,8" MinHeight="38" BorderThickness="0,0,0,1"
+                                <Border Padding="10,4" MinHeight="60" BorderThickness="0,0,0,1"
                                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                                    <Grid ColumnDefinitions="1.45*,*,86,36" ColumnSpacing="8"
+                                    <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8"
                                           ToolTip.Tip="{Binding Source}">
-                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                        <Border Classes="tableCover metadataCover">
+                                            <Panel>
+                                                <PathIcon />
+                                                <views:RemoteArtworkThumbnail Loader="{Binding CoverThumbnailLoader}"
+                                                                              DecodeWidth="96" Stretch="UniformToFill" />
+                                            </Panel>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                   TextTrimming="CharacterEllipsis"
                                                    ToolTip.Tip="{Binding Title}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Developer}"
+                                        <TextBlock Grid.Column="2" Text="{Binding Developer}"
                                                    TextTrimming="CharacterEllipsis"
                                                    ToolTip.Tip="{Binding Developer}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Text="{Binding ReleaseDate}" Classes="secondary"
+                                        <TextBlock Grid.Column="3" Text="{Binding ReleaseDate}" Classes="secondary"
                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="3" Text="{Binding Rating}" TextAlignment="Right"
+                                        <TextBlock Grid.Column="4" Text="{Binding Rating}" TextAlignment="Right"
                                                    VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>

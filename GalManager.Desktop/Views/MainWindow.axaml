@@ -114,15 +114,26 @@
             </ControlTheme>
             <DataTemplate x:Key="LibraryListTemplate" x:DataType="vm:GameCard">
                 <Border Classes="libraryListRow" CornerRadius="4" BorderThickness="2">
-                    <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
-                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"
+                    <Grid ColumnDefinitions="34,1.7*,*,68,70,56" ColumnSpacing="10">
+                        <Border Classes="tableCover">
+                            <Panel>
+                                <PathIcon />
+                                <views:LocalArtwork FilePath="{Binding PosterPath}" DecodeWidth="64"
+                                                    LoadInViewport="True" CacheThumbnail="True" Stretch="UniformToFill" />
+                            </Panel>
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Title}"
                                    VerticalAlignment="Center" FontWeight="Medium" />
-                        <TextBlock Grid.Column="1" Text="{Binding Developer}" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="2" Text="{Binding Developer}" TextTrimming="CharacterEllipsis"
                                    ToolTip.Tip="{Binding Developer}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="2" Text="{Binding PlayStatus}" Classes="secondary" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="3" Text="{Binding PlayStatus}" Classes="secondary"
+                                   VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="3" Text="{Binding Installation}" Classes="secondary" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="4" Text="{Binding Rating}" VerticalAlignment="Center" TextAlignment="Right" />
+                        <TextBlock Grid.Column="4" Text="{Binding Installation}" Classes="secondary"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="5" Text="{Binding Rating}" VerticalAlignment="Center"
+                                   TextAlignment="Right" />
                     </Grid>
                 </Border>
             </DataTemplate>
@@ -133,7 +144,7 @@
                         <Panel>
                             <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="25" Height="25"
                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="300"
+                            <views:LocalArtwork FilePath="{Binding PosterPath}" DecodeWidth="300"
                                                 LoadInViewport="True" CacheThumbnail="True" Stretch="UniformToFill" />
                             <Border Classes="coverOutline" BorderThickness="2" CornerRadius="{DynamicResource OverlayCornerRadius}"
                                     IsHitTestVisible="False" />
@@ -324,7 +335,11 @@
                                                 <DataTemplate x:DataType="vm:BackgroundNotification">
                                                     <Border Classes="notificationCard" Classes.warning="{Binding IsWarning}">
                                                         <StackPanel Spacing="4">
-                                                            <TextBlock Text="{Binding Level}" Classes="notificationLevel" FontWeight="SemiBold" />
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                <TextBlock Text="{Binding Level}" Classes="notificationLevel" FontWeight="SemiBold" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding Time}" Classes="secondary"
+                                                                           FontSize="12" VerticalAlignment="Center" />
+                                                            </Grid>
                                                             <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
                                                                        AutomationProperties.LiveSetting="Polite" />
                                                         </StackPanel>
@@ -562,17 +577,18 @@
                         <Border x:Name="LibraryListHeader" IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4"
                                 Classes.batchMode="{Binding IsLibraryBatchMode}"
                                 Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
-                            <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
-                                <TextBlock Text="游戏" Classes="secondary" />
-                                <TextBlock Grid.Column="1" Text="开发商" Classes="secondary" />
-                                <TextBlock Grid.Column="2" Text="游玩状态" Classes="secondary" />
-                                <TextBlock Grid.Column="3" Text="安装状态" Classes="secondary" />
-                                <TextBlock Grid.Column="4" Text="评分" Classes="secondary" TextAlignment="Right" />
+                            <Grid ColumnDefinitions="34,1.7*,*,68,70,56" ColumnSpacing="10">
+                                <TextBlock Text="封面" Classes="secondary" TextAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="游戏" Classes="secondary" />
+                                <TextBlock Grid.Column="2" Text="开发商" Classes="secondary" />
+                                <TextBlock Grid.Column="3" Text="游玩状态" Classes="secondary" />
+                                <TextBlock Grid.Column="4" Text="安装状态" Classes="secondary" />
+                                <TextBlock Grid.Column="5" Text="评分" Classes="secondary" TextAlignment="Right" />
                             </Grid>
                         </Border>
                     </Panel>
                     <ListBox Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
-                             DoubleTapped="OpenGameDetailsFromPointer" KeyDown="OpenGameDetailsFromKeyboard"
+                             Tapped="OpenGameDetailsFromPointer" KeyDown="OpenGameDetailsFromKeyboard"
                              IsVisible="{Binding HasDisplayedGames}"
                              ItemContainerTheme="{StaticResource LibraryCoverItem}"
                              Classes.listView="{Binding IsLibraryListView}"

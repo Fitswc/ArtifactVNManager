@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using GalManager.Core.Library;
 using GalManager.Infrastructure.Metadata;
 using Microsoft.Data.Sqlite;
@@ -14,7 +15,96 @@ namespace GalManager.Infrastructure.Data;
 
 public sealed class GameRepository(AppDataPaths paths)
 {
+    private static string CoverFile(string id) => $"games/{id}/cover.img";
+
+    public void MigrateLegacyCovers(CancellationToken cancellationToken)
+    {
+        var replacements = new List<(string Path, string? Backup)>();
+        WriteLibraryFiles((connection, transaction, created) =>
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = LocalDatabases.ReadSql("read-legacy-covers.sql");
+            var ids = new List<string>();
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                    ids.Add(reader.GetString(0));
+
+            command.CommandText = LocalDatabases.ReadSql("migrate-legacy-cover.sql");
+            var idParameter = command.Parameters.Add("$id", SqliteType.Text);
+            var pathParameter = command.Parameters.Add("$cover", SqliteType.Text);
+            foreach (string id in ids)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!Guid.TryParseExact(id, "N", out _))
+                    continue;
+
+                string oldPath = Path.Combine(paths.RootDirectory, "cache", "covers", $"{id}.img");
+                if (!File.Exists(oldPath))
+                    continue;
+
+                string cover = CoverFile(id);
+                ReplaceFile(Path.Combine(paths.RootDirectory, cover), stream => CopyArtwork(oldPath, stream), created, replacements);
+                idParameter.Value = id;
+                pathParameter.Value = cover;
+                command.ExecuteNonQuery();
+            }
+            return true;
+        }, replacements);
+    }
+
+    public string VndbArtworkDirectory(string id, string vndbId)
+    {
+        if (vndbId.Length < 2 || vndbId[0] != 'v'
+            || vndbId.AsSpan(1).IndexOfAnyExceptInRange('0', '9') >= 0)
+            throw new ArgumentException("VNDB 编号无效。", nameof(vndbId));
+
+        return Path.Combine(GameDataDirectory(id), $"vndb-{vndbId}");
+    }
+
+    public bool TryCreateVndbArtworkDirectory(string id, string vndbId)
+    {
+        string directory = VndbArtworkDirectory(id, vndbId);
+        using var connection = Open(SqliteOpenMode.ReadWrite);
+        // Hold the same SQLite write lock used by removal until the directory exists.
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        command.Parameters.AddWithValue("$id", id);
+        if (command.ExecuteScalar() is null)
+            return false;
+
+        Directory.CreateDirectory(directory);
+        transaction.Commit();
+        return true;
+    }
+
+    private string GameDataDirectory(string id)
+    {
+        if (id.Length != 32 || !Guid.TryParseExact(id, "N", out _))
+            throw new ArgumentException("游戏编号无效。", nameof(id));
+
+        return Path.Combine(paths.RootDirectory, "games", id);
+    }
+
     public string? ReadDescription(string id)
+    {
+        using var document = ReadMetadata(id);
+        return MetadataText(document, "description");
+    }
+
+    public string[] ReadScrapedCoverUrls(string id)
+    {
+        using var document = ReadMetadata(id);
+        return [.. new[] { MetadataText(document, "coverOriginal"), MetadataText(document, "coverThumbnail") }.OfType<string>()];
+    }
+
+    private static string? MetadataText(JsonDocument? document, string name) =>
+        document?.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private JsonDocument? ReadMetadata(string id)
     {
         if (string.IsNullOrWhiteSpace(id) || id is "." or ".." || Path.GetFileName(id) != id || Path.IsPathRooted(id))
             throw new ArgumentException("游戏编号无效。", nameof(id));
@@ -23,10 +113,7 @@ public sealed class GameRepository(AppDataPaths paths)
         {
             string path = Path.Combine(paths.RootDirectory, "games", id, "metadata.json");
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            using var document = JsonDocument.Parse(file);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("description", out var description)
-                && description.ValueKind == JsonValueKind.String ? description.GetString() : null;
+            return JsonDocument.Parse(file);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -53,14 +140,22 @@ public sealed class GameRepository(AppDataPaths paths)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
-        return WriteLibraryFiles((connection, transaction, created) => Insert(connection, transaction, created, game, localStatus, metadata, cover));
+        return WriteLibraryFiles((connection, transaction, created) =>
+        {
+            if (metadata is not null)
+                EnsureMetadataAvailable(connection, transaction, metadata);
+            return Insert(connection, transaction, created, game, localStatus, metadata, cover);
+        });
     }
 
     public IReadOnlyList<string> AddScannedGames(IReadOnlyList<GameScanCandidate> candidates) =>
-        AddScannedGamesWithMetadata(candidates.Select(candidate => new ScannedGameImport(candidate)).ToArray());
+        AddScannedGamesWithMetadata([.. candidates.Select(candidate => new ScannedGameImport(candidate))]);
 
     public IReadOnlyList<string> AddScannedGamesWithMetadata(IReadOnlyList<ScannedGameImport> imports) =>
-        WriteLibraryFiles<IReadOnlyList<string>>((connection, transaction, created) =>
+        [.. ImportScannedGames(imports).Select(game => game.Id)];
+
+    public IReadOnlyList<(string Id, string Title, string? VndbId)> ImportScannedGames(IReadOnlyList<ScannedGameImport> imports) =>
+        WriteLibraryFiles<IReadOnlyList<(string Id, string Title, string? VndbId)>>((connection, transaction, created) =>
         {
             var known = new HashSet<string>(LocalGameScanner.PathComparer);
             using (var command = connection.CreateCommand())
@@ -90,9 +185,37 @@ public sealed class GameRepository(AppDataPaths paths)
                 newGames.Add((draft, Validate(draft, previous: null), import));
             }
 
-            return newGames.Select(game => Insert(connection, transaction, created, game.Game, game.LocalStatus,
-                game.Import.Metadata, game.Import.Cover)).ToArray();
+            var imported = new List<(string Id, string Title, string? VndbId)>(newGames.Count);
+            foreach (var (game, localStatus, import) in newGames)
+            {
+                var metadata = import.Metadata;
+                if (metadata is not null && FindGameWithMetadata(connection, transaction, metadata) is not null)
+                    continue;
+
+                string id = Insert(connection, transaction, created, game, localStatus, metadata, import.Cover);
+                imported.Add((id, game.Title, metadata is { SourceId: "vndb" } ? metadata.Id : null));
+            }
+            return imported;
         });
+
+    private static string? FindGameWithMetadata(SqliteConnection connection, SqliteTransaction transaction,
+        ScrapedGame metadata, string? excludeId = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("find-game-with-metadata.sql");
+        command.Parameters.AddWithValue("$source", metadata.SourceId);
+        command.Parameters.AddWithValue("$id", metadata.Id);
+        command.Parameters.AddWithValue("$exclude", (object?)excludeId ?? DBNull.Value);
+        return command.ExecuteScalar() as string;
+    }
+
+    private static void EnsureMetadataAvailable(SqliteConnection connection, SqliteTransaction transaction,
+        ScrapedGame metadata, string? excludeId = null)
+    {
+        if (FindGameWithMetadata(connection, transaction, metadata, excludeId) is { } title)
+            throw new InvalidOperationException($"「{title}」已在游戏库中。");
+    }
 
     private static void ValidateMetadataIdentity(ScrapedGame metadata)
     {
@@ -173,10 +296,15 @@ public sealed class GameRepository(AppDataPaths paths)
         var id = Guid.NewGuid().ToString("N");
         if (cover is { Length: > 0 } && game.CoverPath is null)
         {
-            string coverPath = $"cache/covers/{id}.img";
+            string coverPath = CoverFile(id);
             CreateFile(Path.Combine(paths.RootDirectory, coverPath), cover, created);
             game = game with { CoverPath = coverPath };
         }
+        else
+        {
+            game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created) };
+        }
+        game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created) };
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
@@ -191,29 +319,37 @@ public sealed class GameRepository(AppDataPaths paths)
 
     public void Update(string id, GameDraft original, GameDraft draft)
     {
-        using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var transaction = connection.BeginTransaction();
-        var previous = Find(connection, transaction, id);
-        if (previous.Game != original)
-            throw new InvalidOperationException("这条游戏记录已更改，请重新打开编辑窗口。");
-
-        var game = Normalize(draft, original);
-        var localStatus = Validate(game, previous);
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("update-library-game.sql");
-        Bind(command, id, game, localStatus);
-        command.ExecuteNonQuery();
-        transaction.Commit();
-    }
-
-    public void ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover)
-    {
-        ValidateMetadataIdentity(metadata);
         var replacements = new List<(string Path, string? Backup)>();
         WriteLibraryFiles((connection, transaction, created) =>
         {
             var previous = Find(connection, transaction, id);
+            if (previous.Game != original)
+                throw new InvalidOperationException("这条游戏记录已更改，请重新打开编辑窗口。");
+
+            var game = Normalize(draft, original);
+            var localStatus = Validate(game, previous);
+            if (game.CoverPath != original.CoverPath)
+                game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replacements) };
+            if (game.BannerPath != original.BannerPath)
+                game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created, replacements) };
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = LocalDatabases.ReadSql("update-library-game.sql");
+            Bind(command, id, game, localStatus);
+            command.ExecuteNonQuery();
+            return true;
+        }, replacements);
+    }
+
+    public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover)
+    {
+        ValidateMetadataIdentity(metadata);
+        var replacements = new List<(string Path, string? Backup)>();
+        return WriteLibraryFiles((connection, transaction, created) =>
+        {
+            var previous = Find(connection, transaction, id);
+            EnsureMetadataAvailable(connection, transaction, metadata, excludeId: id);
             var match = GameDraft.ForImport(previous.Game.Title, metadata, null, null);
             var game = Normalize(previous.Game with
             {
@@ -228,7 +364,7 @@ public sealed class GameRepository(AppDataPaths paths)
 
             if (cover is { Length: > 0 })
             {
-                string coverPath = $"cache/covers/{id}.img";
+                string coverPath = CoverFile(id);
                 ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created, replacements);
                 game = game with { CoverPath = coverPath };
             }
@@ -242,7 +378,7 @@ public sealed class GameRepository(AppDataPaths paths)
 
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
                 created, replacements);
-            return true;
+            return game.Title;
         }, replacements);
     }
 
@@ -311,7 +447,72 @@ public sealed class GameRepository(AppDataPaths paths)
             parameter.Value = id;
             ExecuteForGame(command);
         }
-        transaction.Commit();
+
+        var staged = new List<(string Original, string Temporary)>();
+        try
+        {
+            foreach (string id in ids)
+            {
+                string directory = GameDataDirectory(id);
+                string parent = Path.GetDirectoryName(directory)!;
+                if (!IsManagedDirectory(parent) || !IsManagedDirectory(directory))
+                    continue;
+
+                string temporary = Path.Combine(parent, $".remove-{Guid.NewGuid():N}");
+                Directory.Move(directory, temporary);
+                staged.Add((directory, temporary));
+            }
+            transaction.Commit();
+        }
+        catch (Exception error)
+        {
+            var restoreErrors = new List<Exception>();
+            foreach ((string original, string temporary) in staged.AsEnumerable().Reverse())
+            {
+                try
+                {
+                    Directory.Move(temporary, original);
+                }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                {
+                    restoreErrors.Add(failure);
+                }
+            }
+            if (restoreErrors.Count != 0)
+                throw new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
+            throw;
+        }
+
+        var cleanupErrors = new List<string>();
+        foreach ((_, string temporary) in staged)
+        {
+            try
+            {
+                Directory.Delete(temporary, recursive: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                cleanupErrors.Add($"{temporary}：{error.Message}");
+            }
+        }
+        if (cleanupErrors.Count != 0)
+            throw new IOException($"游戏已从库中移除，部分数据文件夹无法删除。{Environment.NewLine}{string.Join(Environment.NewLine, cleanupErrors)}");
+    }
+
+    private static bool IsManagedDirectory(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        if (!attributes.HasFlag(FileAttributes.Directory) || attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException($"无法安全删除游戏数据文件夹：{path}");
+        return true;
     }
 
     private static void ExecuteForGame(SqliteCommand command)
@@ -435,19 +636,50 @@ public sealed class GameRepository(AppDataPaths paths)
             throw new ArgumentException("请选择有效的游玩状态。");
     }
 
-    private static void CreateFile(string path, byte[] content, List<string> created)
+    private string? CopyGameArtwork(string? source, string relativePath, List<string> created,
+        List<(string Path, string? Backup)>? replacements = null)
+    {
+        if (source is null)
+            return null;
+
+        string fullSource = Path.GetFullPath(source, paths.RootDirectory);
+        string destination = Path.GetFullPath(relativePath, paths.RootDirectory);
+        if (string.Equals(fullSource, destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            return relativePath;
+
+        if (replacements is null)
+            CreateFile(destination, stream => CopyArtwork(fullSource, stream), created);
+        else
+            ReplaceFile(destination, stream => CopyArtwork(fullSource, stream), created, replacements);
+        return relativePath;
+    }
+
+    private static void CopyArtwork(string path, Stream destination)
+    {
+        using var source = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        source.CopyTo(destination);
+    }
+
+    private static void CreateFile(string path, byte[] content, List<string> created) =>
+        CreateFile(path, stream => stream.Write(content), created);
+
+    private static void CreateFile(string path, Action<Stream> write, List<string> created)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         created.Add(path);
-        stream.Write(content);
+        write(stream);
     }
 
     private static void ReplaceFile(string path, byte[] content, List<string> created,
+        List<(string Path, string? Backup)> replacements) =>
+        ReplaceFile(path, stream => stream.Write(content), created, replacements);
+
+    private static void ReplaceFile(string path, Action<Stream> write, List<string> created,
         List<(string Path, string? Backup)> replacements)
     {
         string staged = $"{path}.{Guid.NewGuid():N}.tmp";
-        CreateFile(staged, content, created);
+        CreateFile(staged, write, created);
         string? backup = File.Exists(path) ? staged + ".bak" : null;
         if (backup is null)
             File.Move(staged, path);

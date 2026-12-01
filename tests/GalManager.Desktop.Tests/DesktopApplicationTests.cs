@@ -23,6 +23,7 @@ using static GalManager.Desktop.Tests.TestDesktop;
 
 namespace GalManager.Desktop.Tests;
 
+[Collection("Avalonia desktop")]
 public sealed class DesktopApplicationTests
 {
     [Fact]
@@ -82,19 +83,19 @@ public sealed class DesktopApplicationTests
     });
 
     [Fact]
-    public Task HomeSwitchUsesTheSelectedGamesCachedCover() => RunAsync(async desktop =>
+    public Task HomeSwitchKeepsCoversInTheShelfWhenNoBackgroundIsAvailable() => RunAsync(async desktop =>
     {
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var featured = Assert.Single(home.GetVisualDescendants().OfType<LocalArtwork>(), artwork => artwork.PreviewDecodeWidth > 0);
         var target = Assert.Single(desktop.Model.LibraryGames, card => card != desktop.Model.SelectedGame);
-        await desktop.WaitUntilAsync(() => featured.Source is Bitmap && home.GetVisualDescendants().OfType<LocalArtwork>()
+        await desktop.WaitUntilAsync(() => home.GetVisualDescendants().OfType<LocalArtwork>()
                 .Any(artwork => artwork.CacheThumbnail && artwork.FilePath == target.CoverPath && artwork.Source is Bitmap),
-            "current artwork and the other game's cached thumbnail");
-        var previous = featured.Source;
+            "the other game's cover is visible in the shelf");
+        Assert.Null(featured.FilePath);
+        Assert.Null(featured.Source);
         desktop.Model.SelectedGame = target;
-        Assert.Equal(target.CoverPath, featured.FilePath);
-        Assert.NotNull(featured.Source);
-        Assert.NotSame(previous, featured.Source);
+        Assert.Null(featured.FilePath);
+        Assert.Null(featured.Source);
     }, seed: desktop =>
     {
         var bytes = Convert.FromBase64String(
@@ -210,6 +211,11 @@ public sealed class DesktopApplicationTests
             await desktop.WaitUntilAsync(() => backdrop is { Source: Bitmap, Bounds.Width: > 0 }
                 && Math.Abs(backdrop.Bounds.Width - hero.Bounds.Width) < 1
                 && Math.Abs(backdrop.Bounds.Height - scroll.Bounds.Height) < 1, "scraped details backdrop filling the viewport");
+            var game = Assert.Single(desktop.Model.LibraryGames);
+            var artwork = await desktop.Model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title);
+            Assert.Equal(2, artwork.Images.Length);
+            Assert.StartsWith("landscape-", Path.GetFileName(artwork.Home));
+            Assert.Equal(artwork.Home, (await desktop.Model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title)).Home);
             var titleOrigin = title.TranslatePoint(default, page)!.Value;
             Assert.True(titleOrigin.X >= 300, $"the title sits beside the poster column, was {titleOrigin.X}");
             Assert.InRange(titleOrigin.Y, 0, scroll.Bounds.Height * 0.25);
@@ -239,24 +245,30 @@ public sealed class DesktopApplicationTests
         {
             if (request.Method == HttpMethod.Post)
             {
+                if (request.RequestUri?.AbsolutePath == "/kana/release")
+                    return Json("""{"results":[],"more":false}""");
                 Assert.Equal("https://api.vndb.org/kana/vn", request.RequestUri?.AbsoluteUri);
                 using var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 Assert.Equal("v17", query.RootElement.GetProperty("filters")[2].GetString());
                 return Json("""
                             {"results":[{"screenshots":[
-                                {"url":"https://t.vndb.org/sf/explicit.png","dims":[2560,1440],"sexual":1.5,"violence":0},
-                                {"url":"https://t.vndb.org/sf/portrait.png","dims":[2000,3000],"sexual":0,"violence":0},
-                                {"url":"https://t.vndb.org/sf/landscape.png","dims":[1920,1080],"sexual":0,"violence":0}
+                                {"url":"https://t.vndb.org/sf/explicit.png","sexual":1.5,"violence":0,"votecount":2},
+                                {"url":"https://t.vndb.org/sf/unrated.png","sexual":0,"violence":0,"votecount":0},
+                                {"url":"https://t.vndb.org/sf/portrait.png","sexual":0,"violence":0,"votecount":2},
+                                {"url":"https://t.vndb.org/sf/landscape.png","sexual":0,"violence":0,"votecount":2}
                             ]}]}
                             """);
             }
 
             Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal("https://t.vndb.org/sf/landscape.png", request.RequestUri?.AbsoluteUri);
+            string? path = request.RequestUri?.AbsolutePath;
+            Assert.True(path is "/sf/portrait.png" or "/sf/landscape.png");
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(Convert.FromBase64String(
-                    "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg=="))
+                    path == "/sf/portrait.png"
+                        ? "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="
+                        : "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg=="))
             };
         });
 
@@ -365,6 +377,12 @@ public sealed class DesktopApplicationTests
         Assert.False(add.IsEnabled);
         Click(search);
         await desktop.WaitUntilAsync(() => results.Items.Count == 1, "custom search result");
+        await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+            .Any(thumbnail => thumbnail is { IsEffectivelyVisible: true, Source: Bitmap }), "cover in the search results");
+        var resultCover = Assert.Single(results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>());
+        var resultCoverFrame = Assert.IsType<Border>(resultCover.FindAncestorOfType<Border>());
+        Assert.Equal(0, Grid.GetColumn(resultCoverFrame));
+        Assert.Equal(new Size(40, 52), resultCoverFrame.Bounds.Size);
         results.SelectedIndex = 0;
         var preview = Control<Image>(wizard, "CoverPreview");
         await desktop.WaitUntilAsync(() => preview.Source is Bitmap && add.IsEnabled, "custom cover and selection");
@@ -379,6 +397,13 @@ public sealed class DesktopApplicationTests
         await desktop.WaitUntilAsync(() => desktop.Window.GetVisualDescendants().OfType<LocalArtwork>()
                 .Any(artwork => artwork.IsEffectivelyVisible && artwork.FilePath == saved.CoverPath && artwork.Source is Bitmap),
             "cached cover rendered in the library");
+        desktop.Model.ToggleLibraryListViewCommand.Execute(null);
+        var library = Control<ListBox>(desktop.Window, "LibraryGrid");
+        await desktop.WaitUntilAsync(() => library.GetVisualDescendants().OfType<LocalArtwork>()
+                .Any(artwork => artwork is { IsEffectivelyVisible: true, Source: Bitmap } && artwork.FilePath == saved.CoverPath),
+            "cached cover in the library list");
+        var listCover = Assert.Single(library.GetVisualDescendants().OfType<LocalArtwork>());
+        Assert.Equal(0, Grid.GetColumn(listCover.FindAncestorOfType<Border>()!));
     }, reply: (request, _) =>
     {
         var address = request.RequestUri!;
@@ -433,9 +458,32 @@ public sealed class DesktopApplicationTests
         Assert.False(matching.IsDialog);
         var pending = Assert.Single(Control<ListBox>(matching, "PendingGames").Items.OfType<BatchMatchRow>());
         Assert.Equal(candidate, pending.ExecutablePath);
+        var search = Control<Button>(matching, "SearchButton");
+        await desktop.WaitUntilAsync(() => search.IsEnabled, "batch metadata search action");
+        Click(search);
+        var matches = Control<ListBox>(matching, "SearchResults");
+        await desktop.WaitUntilAsync(() => matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+            .Any(thumbnail => thumbnail is { IsEffectivelyVisible: true, Source: Bitmap }), "cover in the batch search results");
+        var matchCover = Assert.Single(matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>());
+        var matchCoverFrame = Assert.IsType<Border>(matchCover.FindAncestorOfType<Border>());
+        Assert.Equal(0, Grid.GetColumn(matchCoverFrame));
+        Assert.Equal(new Size(40, 52), matchCoverFrame.Bounds.Size);
         Click(Control<Button>(matching, "ImportButton"));
         await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Count == 2, "batch import");
         Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
+    }, reply: (request, _) =>
+    {
+        var response = request.RequestUri?.AbsolutePath switch
+        {
+            "/kana/vn" => Json("""{"results":[{"id":"v17","title":"Novel","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}"""),
+            "/cv/17/17.jpg" => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
+            },
+            _ => throw new InvalidOperationException($"Unexpected HTTP request: {request.RequestUri}")
+        };
+        return Task.FromResult(response);
     });
 
     [Theory]
@@ -479,9 +527,9 @@ public sealed class DesktopApplicationTests
             await desktop.WaitUntilAsync(() => cover.Text == "封面暂不可用", "failed cover status");
 #if DEBUG
             string stage = downloadSucceeds ? "解码" : "下载";
-            Assert.Contains($"[封面预览] VNDB · v17 {stage}失败（t.vndb.org）", output.ToString());
+            Assert.Contains($"[cover preview] VNDB · v17 {stage}失败（t.vndb.org）", output.ToString());
 #else
-            Assert.DoesNotContain("[封面预览]", output.ToString());
+            Assert.DoesNotContain("[cover preview]", output.ToString());
 #endif
         }
         finally
@@ -521,6 +569,36 @@ public sealed class DesktopApplicationTests
             Assert.Equal("库内显示名", filters[2].GetString());
         return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}""");
     });
+
+    [Fact]
+    public Task GameEditorShowsAbsoluteArtworkPathsAndPreservesManagedStorage() => RunAsync(async desktop =>
+    {
+        var original = Assert.Single(desktop.Model.LibraryGames).Game;
+        var menu = await OpenGameMenuAsync(desktop, original.Title);
+        var edit = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "修改游戏信息"));
+        edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+
+        var editor = await desktop.DialogAsync<GameEditorWindow>();
+        var cover = Control<TextBox>(editor, "CoverPath");
+        var banner = Control<TextBox>(editor, "BannerPath");
+        Assert.True(Path.IsPathFullyQualified(cover.Text!));
+        Assert.True(Path.IsPathFullyQualified(banner.Text!));
+        Assert.Equal(original.CoverPath, cover.Text);
+        Assert.Equal(original.BannerPath, banner.Text);
+
+        string newBanner = desktop.CreateFile("replacement-banner.jpg");
+        File.WriteAllText(newBanner, "replacement");
+        banner.Text = newBanner;
+        Click(Control<Button>(editor, "SaveButton"));
+        await desktop.WaitUntilAsync(() => !editor.IsVisible, "saved artwork paths");
+
+        var saved = desktop.Games.ReadForEdit(original.Id);
+        Assert.Equal($"games/{original.Id}/cover.img", saved.CoverPath);
+        Assert.Equal($"games/{original.Id}/banner.img", saved.BannerPath);
+        Assert.Equal("replacement", File.ReadAllText(original.BannerPath!));
+    }, seed: desktop => desktop.Games.Add(new GameDraft("本地图片",
+        CoverPath: desktop.CreateFile("cover.jpg"), BannerPath: desktop.CreateFile("banner.jpg"))));
 
     [Fact]
     public Task BatchCheckboxesFollowSelectionInGridAndList() => RunAsync(async desktop =>

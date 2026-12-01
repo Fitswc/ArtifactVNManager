@@ -67,6 +67,7 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Equal("bangumi", game.ExternalSource);
         Assert.Equal("13", game.ExternalId);
         Assert.Null(game.VndbId);
+        Assert.Equal($"games/{id}/cover.img", repository.ReadForEdit(id).CoverPath);
         Assert.Equal(cover, File.ReadAllBytes(Assert.IsType<string>(game.CoverPath)));
         using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
         Assert.Equal("bangumi", json.RootElement.GetProperty("sourceId").GetString());
@@ -96,12 +97,12 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Equal(draft with
         {
             Title = "新标题", OriginalTitle = "原名", ReleaseDate = "2004-02", Rating = 8.5,
-            CoverPath = $"cache/covers/{id}.img"
+            CoverPath = $"games/{id}/cover.img"
         }, repository.ReadForEdit(id));
         using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
         Assert.Equal("新简介", json.RootElement.GetProperty("description").GetString());
         Assert.Equal("私人笔记", File.ReadAllText(note));
-        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "cache", "covers")));
+        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "games", id), "*.img"));
     }
 
     [Fact]
@@ -122,7 +123,7 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Equal(original.Title, game.Title);
         Assert.Equal(original.Id, game.ExternalId);
         Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(Assert.IsType<string>(game.CoverPath)));
-        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "cache", "covers")));
+        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "games", id), "*.img"));
     }
 
     [Fact]
@@ -250,12 +251,17 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void RemovalKeepsGameFilesNotesMetadataAndPlayHistory()
+    public void RemovalDeletesManagedGameDirectoryAndKeepsInstallationNotesAndPlayHistory()
     {
         var repository = Initialize();
         string executable = CreateExecutable();
         string id = repository.Add(new GameDraft("本地游戏", InstallDirectory: Paths.RootDirectory, ExecutablePath: executable));
         string note = CreateLegacyNote(id, "# 原有笔记");
+        string folder = Path.GetDirectoryName(MetadataPath(id))!;
+        string gallery = repository.VndbArtworkDirectory(id, "v17");
+        Assert.True(repository.TryCreateVndbArtworkDirectory(id, "v17"));
+        File.WriteAllText(Path.Combine(gallery, "artwork.img"), "cached artwork");
+        string other = repository.Add(new GameDraft("其他游戏"));
         using (var telemetry = Open(Paths.TelemetryDatabase))
         using (var session = telemetry.CreateCommand())
         {
@@ -266,11 +272,14 @@ public sealed class GameRepositoryTests : IDisposable
 
         repository.Remove(id);
 
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Equal(other, Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None)).Id);
         Assert.Throws<InvalidOperationException>(() => repository.ReadForEdit(id));
         Assert.True(File.Exists(executable));
         Assert.Equal("# 原有笔记", File.ReadAllText(note));
-        Assert.True(File.Exists(MetadataPath(id)));
+        Assert.False(Directory.Exists(folder));
+        Assert.True(File.Exists(MetadataPath(other)));
+        Assert.False(repository.TryCreateVndbArtworkDirectory(id, "v17"));
+        Assert.False(Directory.Exists(folder));
         Assert.Equal(60L, Scalar(Paths.TelemetryDatabase, "game-repository-read-duration.sql"));
     }
 
@@ -303,12 +312,32 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => repository.RemoveMany([first, "missing", second]));
         Assert.Equal("第一项", repository.ReadForEdit(first).Title);
         Assert.Equal("第二项", repository.ReadForEdit(second).Title);
+        Assert.True(File.Exists(MetadataPath(first)));
+        Assert.True(File.Exists(MetadataPath(second)));
 
         repository.RemoveMany([first, second]);
 
         Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(Paths.RootDirectory, "games")));
+    }
+
+    [Fact]
+    public void BatchRemovalRestoresStagedFoldersWhenAnotherGameDirectoryCannotBeMoved()
+    {
+        var repository = Initialize();
+        string first = repository.Add(new GameDraft("第一项"));
+        string second = repository.Add(new GameDraft("第二项"));
+        string secondDirectory = Path.GetDirectoryName(MetadataPath(second))!;
+        Directory.Move(secondDirectory, secondDirectory + ".saved");
+        File.WriteAllText(secondDirectory, "冲突文件");
+
+        Assert.Throws<IOException>(() => repository.RemoveMany([first, second]));
+
+        Assert.Equal("第一项", repository.ReadForEdit(first).Title);
+        Assert.Equal("第二项", repository.ReadForEdit(second).Title);
         Assert.True(File.Exists(MetadataPath(first)));
-        Assert.True(File.Exists(MetadataPath(second)));
+        Assert.Equal("冲突文件", File.ReadAllText(secondDirectory));
+        Assert.Empty(Directory.EnumerateDirectories(Path.Combine(Paths.RootDirectory, "games"), ".remove-*"));
     }
 
     [Fact]

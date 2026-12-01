@@ -99,7 +99,7 @@ public partial class MainWindow : Window
 
         int duplicates = result.Requested - result.Ids.Count;
         viewModel.LibraryNotice = duplicates == 0 ? $"已添加 {result.Ids.Count} 款游戏。"
-            : $"已添加 {result.Ids.Count} 款游戏，跳过 {duplicates} 个重复路径。";
+            : $"已添加 {result.Ids.Count} 款游戏，跳过 {duplicates} 个重复条目。";
         if (result is { HasUncachedCovers: true, Ids.Count: > 0 })
             viewModel.LibraryNotice += "部分封面暂未缓存。";
     });
@@ -292,9 +292,10 @@ public partial class MainWindow : Window
     private Task EditGameAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
     {
         string id = card.Game.Id;
-        var original = await viewModel.ReadGameForEditAsync(id);
+        var (original, form) = await viewModel.ReadGameForEditAsync(id);
         bool local = !string.IsNullOrWhiteSpace(original.InstallDirectory) || !string.IsNullOrWhiteSpace(original.ExecutablePath);
-        var dialog = new GameEditorWindow("修改游戏信息", original, local, game => viewModel.UpdateGameAsync(id, original, game));
+        var dialog = new GameEditorWindow("修改游戏信息", form, local,
+            game => viewModel.UpdateGameAsync(id, original, form, game));
         dialog.RequestedThemeVariant = ActualThemeVariant;
         await dialog.ShowOwnedAsync(this);
         if (dialog.Saved)
@@ -309,11 +310,17 @@ public partial class MainWindow : Window
         if (!await ConfirmRemovalAsync(subject))
             return;
 
-        await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
-        if (viewModel.IsLibraryBatchMode)
-            LibraryGrid.UnselectAll();
-        await viewModel.RefreshLibraryAsync();
-        UpdateLibraryBatchActions();
+        try
+        {
+            await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
+            if (viewModel.IsLibraryBatchMode)
+                LibraryGrid.UnselectAll();
+        }
+        finally
+        {
+            await viewModel.RefreshLibraryAsync();
+            UpdateLibraryBatchActions();
+        }
     });
 
     private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action)
@@ -354,7 +361,7 @@ public partial class MainWindow : Window
                 {
                     new TextBlock
                     {
-                        Text = $"从游戏库移除{subject}？本地文件和游玩记录会保留。",
+                        Text = $"从游戏库移除{subject}？这也会删除对应的应用数据文件夹。文件夹之外的游戏文件和游玩记录会保留。",
                         TextWrapping = TextWrapping.Wrap
                     },
                     new StackPanel

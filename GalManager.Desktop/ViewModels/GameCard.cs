@@ -13,13 +13,24 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     public LibraryGame Game { get; private set; } = game;
     public string Title => Game.Title;
     public string? CoverPath => Game.CoverPath;
+    public string? PosterPath => _portraitCover ?? CoverPath;
+
+    private string? _portraitCover;
+
+    internal void ApplyPortraitCover(string? path)
+    {
+        if (_portraitCover == path)
+            return;
+        _portraitCover = path;
+        OnPropertyChanged(nameof(PosterPath));
+    }
     public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
     public bool IsNonLocal => IsNonLocalGame(Game);
     public bool HasMissingPath => Game.LocalStatus == "missing_path";
 
     internal static bool IsNonLocalGame(LibraryGame game) =>
         string.IsNullOrWhiteSpace(game.InstallDirectory) && string.IsNullOrWhiteSpace(game.ExecutablePath);
-    public string? HeroPath => Game.BannerPath ?? Game.CoverPath;
+    public string? HeroPath => Game.BannerPath;
     public string Metadata => string.Join("  ·  ", new[] { Game.Developer, ReleaseYear }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
     public string? Rating => Game.Rating?.ToString("0.0", CultureInfo.CurrentCulture);

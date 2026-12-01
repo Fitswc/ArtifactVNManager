@@ -21,5 +21,5 @@ public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationT
         _ => "发行版图片"
     };
 
-    internal Task<byte[]> DownloadAsync(CancellationTokenSource cancellation) => download(Artwork.Thumbnail, cancellation);
+    public Func<CancellationTokenSource, Task<byte[]>> ThumbnailLoader { get; } = cancellation => download(artwork.Thumbnail, cancellation);
 }

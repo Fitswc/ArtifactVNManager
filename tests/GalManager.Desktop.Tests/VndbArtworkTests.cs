@@ -1,0 +1,360 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
+using GalManager.Core.Library;
+using GalManager.Infrastructure.Metadata;
+using GalManager.ViewModels;
+using GalManager.Views;
+using Xunit;
+using static GalManager.Desktop.Tests.TestDesktop;
+
+namespace GalManager.Desktop.Tests;
+
+[Collection("Avalonia desktop")]
+public sealed class VndbArtworkTests
+{
+    private const string LandscapePng = "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg==";
+    private const string PortraitPng = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII=";
+
+    [Fact]
+    public Task HomeReusesTheSameLandscapeAfterGameSwitchAndCacheReopen()
+    {
+        int requests = 0;
+        var finishDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return RunAsync(async desktop =>
+        {
+            var model = desktop.Model;
+            var game = Assert.Single(model.LibraryGames, card => card.Game.VndbId == "v17");
+            var other = Assert.Single(model.LibraryGames, card => card != game);
+            var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+            var hero = Assert.Single(home.GetVisualDescendants().OfType<LocalArtwork>(), image => image.PreviewDecodeWidth > 0);
+            model.SelectedGame = game;
+            var ring = Control<ProgressBar>(desktop.Window, "BackgroundActivityRing");
+            var status = Control<Button>(desktop.Window, "BackgroundStatusButton");
+            var flyout = Assert.IsType<Flyout>(status.Flyout);
+            var content = Assert.IsType<Control>(flyout.Content, exactMatch: false);
+            try
+            {
+                await desktop.WaitUntilAsync(() => Volatile.Read(ref requests) >= 3 && ring.IsIndeterminate,
+                    "the task ring is active during the image download");
+                Click(status);
+                await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<ProgressBar>()
+                        .Any(bar => bar.IsEffectivelyVisible && AutomationProperties.GetName(bar) == "下载 VNDB 图片 · VNDB 游戏"),
+                    "the VNDB download appears in the task flyout");
+            }
+            finally
+            {
+                flyout.Hide();
+                finishDownload.TrySetResult();
+            }
+            await desktop.WaitUntilAsync(() => hero.Source is Bitmap && hero.FilePath == model.HomeArtworkPath,
+                "the selected game's downloaded landscape is displayed on home");
+            Assert.False(ring.IsIndeterminate);
+
+            string path = Assert.IsType<string>(hero.FilePath);
+            string folder = desktop.Games.VndbArtworkDirectory(game.Game.Id, "v17");
+            Assert.Equal(folder, Path.GetDirectoryName(path));
+            Assert.StartsWith("landscape-", Path.GetFileName(path));
+            Assert.Equal(2, Directory.GetFiles(folder, "landscape-*.img").Length);
+
+            var cachedRead = model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title);
+            Assert.Empty(model.BackgroundActivities);
+            Assert.Equal(path, (await cachedRead).Home);
+
+            model.SelectedGame = other;
+            Assert.Null(model.HomeArtworkPath);
+            model.SelectedGame = game;
+            await desktop.WaitUntilAsync(() => hero.FilePath == path && hero.Source is Bitmap, "home restores the fixed background");
+
+            using var offline = new HttpClient(new OfflineHandler());
+            var reopened = new VndbArtworkStore(desktop.Games, new VndbScraper(new VndbClient(offline)));
+            var cached = await reopened.GetAsync(game.Game.Id, "v17", desktop.Cancellation);
+            Assert.Equal(path, cached.Home);
+            Assert.Equal(2, cached.Images.Length);
+            Assert.Equal(4, Volatile.Read(ref requests));
+        }, seed: desktop =>
+        {
+            AddVndbGame(desktop);
+            desktop.Games.Add(new GameDraft("本地记录"));
+        }, reply: async (request, token) =>
+        {
+            Interlocked.Increment(ref requests);
+            if (request.RequestUri?.AbsolutePath == "/sf/01/1.png")
+                await finishDownload.Task.WaitAsync(token);
+            return request.RequestUri?.AbsolutePath switch
+            {
+                "/kana/vn" => Json("""
+                                   {"results":[{"screenshots":[
+                                     {"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1},
+                                     {"url":"https://t.vndb.org/sf/01/2.png","sexual":0,"violence":0,"votecount":1}
+                                   ]}],"more":false}
+                                   """),
+                "/kana/release" => Json("""{"results":[],"more":false}"""),
+                "/sf/01/1.png" or "/sf/01/2.png" => Png(LandscapePng),
+                _ => throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.")
+            };
+        });
+    }
+
+    [Fact]
+    public Task LibraryCardPrefersSafePortraitCoverOverLandscapeCoverAndPortraitScreenshot() =>
+        RunAsync(async desktop =>
+        {
+            var model = desktop.Model;
+            model.OpenLibraryCommand.Execute(null);
+            model.ShowNonLocalGames = true;
+            var card = Assert.Single(model.DisplayedGames);
+            Assert.NotNull(card.CoverPath);
+            Assert.Equal(card.CoverPath, card.PosterPath);
+
+            var artwork = await model.ReadVndbArtworkAsync(card.Game.Id, "v17", card.Title);
+            string portrait = Assert.IsType<string>(artwork.PortraitCover);
+            Assert.Equal(Convert.FromBase64String(PortraitPng), File.ReadAllBytes(portrait));
+            Assert.Equal(portrait, card.PosterPath);
+            Assert.DoesNotContain(portrait, artwork.Images);
+
+            await model.RefreshLibraryAsync();
+            Assert.Equal(portrait, Assert.Single(model.DisplayedGames).PosterPath);
+            var library = Control<ListBox>(desktop.Window, "LibraryGrid");
+            await desktop.WaitUntilAsync(() => library.GetVisualDescendants().OfType<LocalArtwork>()
+                .Any(image => image.FilePath == portrait && image.Source is Bitmap), "library displays the VNDB portrait cover");
+        }, seed: desktop => desktop.Games.Add(new GameDraft("VNDB 游戏", CoverPath: desktop.CreateFile("cover.png")),
+            new VndbGame("v17", "VNDB 游戏", null, null, null, null, null, null)),
+            reply: (request, _) => Task.FromResult(request.RequestUri?.AbsolutePath switch
+            {
+                "/kana/vn" => Json("""
+                    {"results":[{"image":{"url":"https://t.vndb.org/cv/01/1.png","sexual":0,"violence":0,"votecount":1},
+                    "screenshots":[{"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1}]}],"more":false}
+                    """),
+                "/kana/release" => Json("""
+                    {"results":[{"images":[{"url":"https://t.vndb.org/cv/01/2.png","type":"pkgfront","sexual":0,"violence":0,"votecount":1}]}],"more":false}
+                    """),
+                "/cv/01/1.png" => Png(LandscapePng),
+                "/cv/01/2.png" or "/sf/01/1.png" => Png(PortraitPng),
+                _ => throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.")
+            }));
+
+    [Fact]
+    public Task DetailsUsesOnlyLandscapeArtworkWhenGalleryAlsoHasPortraitAndSquareImages()
+    {
+        int downloads = 0;
+        return RunAsync(async desktop =>
+        {
+            var model = desktop.Model;
+            var game = Assert.Single(model.LibraryGames);
+            model.OpenLibraryCommand.Execute(null);
+            await model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
+            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            GameDetailsView? page = null;
+            await desktop.WaitUntilAsync(() => (page = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
+                "details page is displayed");
+            var backdrop = Control<Image>(Assert.IsType<GameDetailsView>(page), "DetailBackdrop");
+            await desktop.WaitUntilAsync(() => backdrop.Source is Bitmap { PixelSize: var size } && size.Width > size.Height,
+                "details displays the landscape from the mixed-orientation gallery");
+
+            var artwork = await model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title);
+            Assert.Equal(3, artwork.Images.Length);
+            Assert.Equal(Convert.FromBase64String(LandscapePng), File.ReadAllBytes(Assert.IsType<string>(artwork.Home)));
+            foreach (string path in artwork.Images.Where(path => path != artwork.Home))
+                Assert.Null(LocalArtwork.Decode(path, 1600, landscapeOnly: true));
+            Assert.Equal(3, Volatile.Read(ref downloads));
+        }, seed: AddVndbGame, reply: (request, _) =>
+        {
+            if (request.RequestUri?.AbsolutePath is "/sf/01/1.png" or "/sf/01/2.png" or "/sf/01/3.png")
+            {
+                Interlocked.Increment(ref downloads);
+                return Task.FromResult(Png(request.RequestUri.AbsolutePath switch
+                {
+                    "/sf/01/1.png" => PortraitPng,
+                    "/sf/01/2.png" => LandscapePng,
+                    _ => "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOonLQWiBggFAAvXgbhxsXcCAAAAABJRU5ErkJggg=="
+                }));
+            }
+
+            return Task.FromResult(request.RequestUri?.AbsolutePath switch
+            {
+                "/kana/vn" => Json("""
+                                   {"results":[{"screenshots":[
+                                     {"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1},
+                                     {"url":"https://t.vndb.org/sf/01/2.png","sexual":0,"violence":0,"votecount":1},
+                                     {"url":"https://t.vndb.org/sf/01/3.png","sexual":0,"violence":0,"votecount":1}
+                                   ]}],"more":false}
+                                   """),
+                "/kana/release" => Json("""{"results":[],"more":false}"""),
+                _ => throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.")
+            });
+        });
+    }
+
+    [Fact]
+    public Task DetailsUsesAnOfflineCachedBackdropInsteadOfTheLegacyCover() => RunAsync(async desktop =>
+    {
+        var model = desktop.Model;
+        var game = Assert.Single(model.LibraryGames);
+        model.OpenLibraryCommand.Execute(null);
+        await model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
+        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        GameDetailsView? page = null;
+        await desktop.WaitUntilAsync(() => (page = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
+            "details page is displayed");
+        var backdrop = Control<Image>(Assert.IsType<GameDetailsView>(page), "DetailBackdrop");
+        var local = await model.ReadLocalVndbArtworkAsync(game.Game.Id, "v17", desktop.Cancellation);
+        Assert.Equal("landscape-backdrop.img", Path.GetFileName(Assert.Single(local.Images)));
+        await desktop.WaitUntilAsync(() => backdrop.Source is Bitmap { PixelSize: var size } && size.Width > size.Height,
+            "details displays the cached landscape and excludes the legacy cover");
+    }, seed: desktop =>
+    {
+        var cover = new Uri("https://t.vndb.org/cv/01/1.png");
+        string id = desktop.Games.Add(new GameDraft("VNDB 游戏"),
+            new VndbGame("v17", "VNDB 游戏", null, null, null, null, null, null, CoverOriginal: cover));
+        string folder = Directory.CreateDirectory(desktop.Games.VndbArtworkDirectory(id, "v17")).FullName;
+        string oldCoverKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cover.AbsoluteUri)));
+        File.WriteAllBytes(Path.Combine(folder, $"artwork-{oldCoverKey}.img"), Convert.FromBase64String(PortraitPng));
+        File.WriteAllBytes(Path.Combine(folder, "landscape-backdrop.img"), Convert.FromBase64String(LandscapePng));
+        File.WriteAllText(Path.Combine(folder, "complete"), "");
+    });
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("update")]
+    [InlineData("batch")]
+    public Task SavingVndbMetadataStartsAnArtworkDownloadBeforeOpeningTheCard(string operation)
+    {
+        var imageRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int imageRequests = 0;
+        return RunAsync(async desktop =>
+        {
+            var model = desktop.Model;
+            var draft = new GameDraft("VNDB 游戏");
+            var metadata = new ScrapedGame("vndb", "v17", "Original VNDB title", ChineseTitle: "作品中文名");
+            string id;
+            Task<LocalVndbArtwork> artworkRead;
+            try
+            {
+                switch (operation)
+                {
+                    case "update":
+                        id = await model.AddGameAsync(draft, null, null);
+                        await model.ApplyScrapedMetadataAsync(id, metadata, null);
+                        break;
+                    case "batch":
+                        string executable = desktop.CreateFile(Path.Combine("game", "start.exe"));
+                        string directory = Path.GetDirectoryName(executable)!;
+                        var candidate = new GameScanCandidate(draft.Title, directory, executable, null, false, false, false);
+                        id = Assert.Single(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata)]));
+                        Assert.Empty(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata with { Id = "v99" })]));
+                        break;
+                    default:
+                        id = await model.AddGameAsync(draft, metadata, null);
+                        break;
+                }
+
+                Assert.Null(model.SelectedGame);
+                Assert.Null(model.GameDetails);
+                var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+                Assert.Equal("v17", saved.VndbId);
+                Assert.Equal(operation == "add" ? draft.Title : metadata.ChineseTitle, saved.Title);
+                await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+                Assert.Equal($"下载 VNDB 图片 · {saved.Title}", Assert.Single(model.BackgroundActivities).Title);
+                artworkRead = model.ReadVndbArtworkAsync(id, "v17", saved.Title);
+            }
+            finally
+            {
+                finishDownload.TrySetResult();
+            }
+
+            var artwork = await artworkRead;
+            Assert.True(File.Exists(artwork.Home));
+            Assert.Equal(1, Volatile.Read(ref imageRequests));
+        }, reply: async (request, token) =>
+        {
+            switch (request.RequestUri?.AbsolutePath)
+            {
+                case "/kana/vn":
+                    return Json("""
+                                {"results":[{"screenshots":[
+                                  {"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1}
+                                ]}],"more":false}
+                                """);
+                case "/kana/release":
+                    return Json("""{"results":[],"more":false}""");
+                case "/sf/01/1.png":
+                    Interlocked.Increment(ref imageRequests);
+                    imageRequested.TrySetResult();
+                    await finishDownload.Task.WaitAsync(token);
+                    return Png(LandscapePng);
+                default:
+                    throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.");
+            }
+        });
+    }
+
+    [Fact]
+    public Task RemovingAGameWhileArtworkDownloadsDoesNotRecreateItsDataDirectory()
+    {
+        var imageRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return RunAsync(async desktop =>
+        {
+            var game = Assert.Single(desktop.Model.LibraryGames);
+            string id = game.Game.Id;
+            var download = desktop.Model.ReadVndbArtworkAsync(id, "v17", game.Title);
+            try
+            {
+                await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+                await desktop.Model.RemoveGamesAsync([id]);
+            }
+            finally
+            {
+                finishDownload.TrySetResult();
+            }
+
+            Assert.Empty((await download).Images);
+            Assert.False(Directory.Exists(Path.GetDirectoryName(desktop.Games.VndbArtworkDirectory(id, "v17"))));
+        }, seed: AddVndbGame, reply: async (request, token) =>
+        {
+            switch (request.RequestUri?.AbsolutePath)
+            {
+                case "/kana/vn":
+                    return Json("""
+                                {"results":[{"screenshots":[
+                                  {"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1}
+                                ]}],"more":false}
+                                """);
+                case "/kana/release":
+                    return Json("""{"results":[],"more":false}""");
+                case "/sf/01/1.png":
+                    imageRequested.TrySetResult();
+                    await finishDownload.Task.WaitAsync(token);
+                    return Png(LandscapePng);
+                default:
+                    throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.");
+            }
+        });
+    }
+
+    private static void AddVndbGame(TestDesktop desktop) => desktop.Games.Add(new GameDraft("VNDB 游戏"),
+        new VndbGame("v17", "VNDB 游戏", null, null, null, null, null, null));
+
+    private static HttpResponseMessage Png(string base64) => new(HttpStatusCode.OK)
+    {
+        Content = new ByteArrayContent(Convert.FromBase64String(base64))
+    };
+
+    private sealed class OfflineHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException($"The completed gallery should not request {request.RequestUri}.");
+    }
+}

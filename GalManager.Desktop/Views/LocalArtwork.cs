@@ -23,6 +23,7 @@ public sealed class LocalArtwork : Image
     public int PreviewDecodeWidth { get; set; }
     public bool LoadInViewport { get; set; }
     public bool CacheThumbnail { get; set; }
+    public bool LandscapeOnly { get; set; }
 
     private bool _inViewport;
     private int _request;
@@ -92,6 +93,13 @@ public sealed class LocalArtwork : Image
 
     private void Swap(Bitmap? next, IDisposable? owner = null)
     {
+        if (LandscapeOnly && next is not null && !IsLandscape(next))
+        {
+            owner?.Dispose();
+            next = null;
+            owner = null;
+        }
+
         var previous = _bitmapOwner;
         _bitmapOwner = owner;
         if (Source != next)
@@ -99,16 +107,23 @@ public sealed class LocalArtwork : Image
         previous?.Dispose();
     }
 
-    internal static Bitmap? Decode(string path, int width)
+    internal static Bitmap? Decode(string path, int width, bool landscapeOnly = false)
     {
         try
         {
             using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            return Bitmap.DecodeToWidth(stream, width);
+            var bitmap = Bitmap.DecodeToWidth(stream, width);
+            if (!landscapeOnly || IsLandscape(bitmap))
+                return bitmap;
+
+            bitmap.Dispose();
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
     }
+
+    private static bool IsLandscape(Bitmap bitmap) => bitmap.PixelSize.Width > bitmap.PixelSize.Height;
 }

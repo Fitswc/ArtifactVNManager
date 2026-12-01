@@ -19,8 +19,7 @@
                 <ControlTemplate>
                     <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
                                       ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                      BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
+                                      Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
                                       Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}"
                                       HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                       VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
@@ -76,6 +75,12 @@
             <Setter Property="FontSize" Value="40" />
             <Setter Property="MaxLines" Value="2" />
         </Style>
+        <Style Selector="StackPanel#FeatureSummary">
+            <Setter Property="Margin" Value="0,64,0,0" />
+        </Style>
+        <Style Selector=":is(UserControl).compact StackPanel#FeatureSummary">
+            <Setter Property="Margin" Value="0,16,0,0" />
+        </Style>
         <Style Selector="TextBlock#FeatureDescription">
             <Setter Property="MaxLines" Value="3" />
         </Style>
@@ -130,8 +135,8 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                                             <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.36" Color="Transparent" />
-                                            <GradientStop Offset="0.73" Color="White" />
+                                            <GradientStop Offset="0.24" Color="Transparent" />
+                                            <GradientStop Offset="0.62" Color="White" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
                                     <views:LocalArtwork FilePath="{Binding HomeArtworkPath}" DecodeWidth="1440"
@@ -163,20 +168,22 @@
                         <TextBlock Text="{Binding SelectedGame.PlayStatus, FallbackValue=''}"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </WrapPanel>
-                    <TextBlock x:Name="FeatureDescription" Text="{Binding FeaturedDescription}"
-                               IsVisible="{Binding FeaturedDescription, Converter={x:Static ObjectConverters.IsNotNull}}"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="15" LineHeight="22"
-                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                    <WrapPanel ItemSpacing="8" LineSpacing="6" Margin="0,4,0,0">
-                        <Button Theme="{StaticResource HomeButton}" Command="{Binding LaunchGameCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <PathIcon Data="{DynamicResource FluentIconPlayRegular}" Width="15" Height="15" />
-                                <TextBlock Text="开始游戏" />
-                            </StackPanel>
-                        </Button>
-                        <Button Theme="{StaticResource HomeButton}" Content="查看详情"
-                                Click="OpenFeaturedDetails" />
-                    </WrapPanel>
+                    <StackPanel x:Name="FeatureSummary" Spacing="10">
+                        <TextBlock x:Name="FeatureDescription" Text="{Binding FeaturedDescription}"
+                                   IsVisible="{Binding FeaturedDescription, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="15" LineHeight="22"
+                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                        <WrapPanel ItemSpacing="8" LineSpacing="6" Margin="0,4,0,0">
+                            <Button Theme="{StaticResource HomeButton}" Command="{Binding LaunchGameCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <PathIcon Data="{DynamicResource FluentIconPlayRegular}" Width="15" Height="15" />
+                                    <TextBlock Text="开始游戏" />
+                                </StackPanel>
+                            </Button>
+                            <Button Theme="{StaticResource HomeButton}" Content="查看详情"
+                                    Click="OpenFeaturedDetails" />
+                        </WrapPanel>
+                    </StackPanel>
                 </StackPanel>
 
                 <Button x:Name="VideoPlaybackButton" Grid.Column="1" Click="ToggleVideoPlayback"
@@ -237,8 +244,9 @@
                                     <Panel>
                                         <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="30" Height="30"
                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                                        <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="280" CacheThumbnail="True"
-                                                            Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                        <views:LocalArtwork FilePath="{Binding PosterPath}" DecodeWidth="280" CacheThumbnail="True"
+                                                            Stretch="UniformToFill"
+                                                            RenderOptions.BitmapInterpolationMode="HighQuality" />
                                     </Panel>
                                 </Border>
                                 <Border VerticalAlignment="Bottom" CornerRadius="0,0,7,7" Padding="9,17,9,7">

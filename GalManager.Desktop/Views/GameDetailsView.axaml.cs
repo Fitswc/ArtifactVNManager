@@ -18,7 +18,7 @@ public partial class GameDetailsView : UserControl
 {
     private GameDetailsViewModel? _model;
     private CancellationTokenSource? _backdropRequest;
-    private string? _requestedVndbId;
+    private (string GameId, string VndbId)? _backdropKey;
 
     public GameDetailsView()
     {
@@ -64,49 +64,54 @@ public partial class GameDetailsView : UserControl
     private void UpdateBackdrop()
     {
         var model = _model;
-        string? vndbId = model?.Card.Game is { BannerPath: null or "", VndbId: { } id } ? id : null;
-        if (_requestedVndbId == vndbId)
+        (string GameId, string VndbId)? key = model?.Card.Game is { Id: var gameId, VndbId: { } vndbId }
+            ? (gameId, vndbId) : null;
+        if (_backdropKey == key)
             return;
 
-        _requestedVndbId = vndbId;
+        _backdropKey = key;
         _backdropRequest?.Cancel();
         _backdropRequest = null;
         SetBackdrop(null);
-        if (model is not null && vndbId is not null)
-            _ = LoadBackdropAsync(model.Library, vndbId);
+        if (model is not null && key is { } backdrop)
+            _ = LoadBackdropAsync(model.Library, backdrop.GameId, backdrop.VndbId, model.Card.Title);
     }
 
-    private async Task LoadBackdropAsync(MainViewModel library, string vndbId)
+    private async Task LoadBackdropAsync(MainViewModel library, string gameId, string vndbId, string title)
     {
         using var request = new CancellationTokenSource();
         _backdropRequest = request;
         try
         {
-            byte[]? bytes = await library.ReadDetailsBackdropAsync(vndbId, request.Token);
-            if (bytes is null || request.IsCancellationRequested)
-                return;
-
-            var image = await Task.Run(() =>
+            var local = await library.ReadLocalVndbArtworkAsync(gameId, vndbId, request.Token);
+            var image = await DecodeRandomArtworkAsync(local.Images, request.Token);
+            bool loadedLocally = image is not null;
+            if (!loadedLocally)
             {
-                using var stream = new MemoryStream(bytes, writable: false);
-                return Bitmap.DecodeToWidth(stream, 1600);
-            }, request.Token);
+                var downloaded = await library.ReadVndbArtworkAsync(gameId, vndbId, title).WaitAsync(request.Token);
+                image = await DecodeRandomArtworkAsync(downloaded.Images, request.Token);
+            }
             if (request.IsCancellationRequested)
-                image.Dispose();
-            else
-                SetBackdrop(image);
+            {
+                image?.Dispose();
+                return;
+            }
+
+            SetBackdrop(image);
+            if (loadedLocally)
+                await library.ReadVndbArtworkAsync(gameId, vndbId, title);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
 #if DEBUG
-            Trace.TraceInformation($"VNDB 详情背景 {vndbId} 的请求已取消：切换游戏、离开详情页或应用退出。");
+            Trace.TraceInformation($"VNDB details backdrop {vndbId} request cancelled: game changed, page left, or app shutting down.");
 #endif
         }
-        catch (Exception error) when (error is IOException or HttpRequestException or JsonException
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or JsonException
                                           or ArgumentException or InvalidOperationException or NotSupportedException or OperationCanceledException)
         {
 #if DEBUG
-            Trace.TraceWarning($"无法加载 VNDB 详情背景 {vndbId}：{error.Message}");
+            Trace.TraceWarning($"Failed to load VNDB details backdrop {vndbId}: {error.Message}");
 #endif
         }
         finally
@@ -115,6 +120,19 @@ public partial class GameDetailsView : UserControl
                 _backdropRequest = null;
         }
     }
+
+    private static Task<Bitmap?> DecodeRandomArtworkAsync(string[] paths, CancellationToken token) => Task.Run(() =>
+    {
+        Random.Shared.Shuffle(paths);
+        foreach (string path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            if (LocalArtwork.Decode(path, 1600, landscapeOnly: true) is { } bitmap)
+                return bitmap;
+        }
+
+        return null;
+    }, token);
 
     private void SetBackdrop(Bitmap? image)
     {

@@ -189,6 +189,88 @@ public sealed class VndbClientTests
     }
 
     [Fact]
+    public async Task SafeGalleryIncludesRatedCoverScreenshotsAndEveryReleasePage()
+    {
+        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var query = json.RootElement;
+            int page = query.GetProperty("page").GetInt32();
+            string? fields = query.GetProperty("fields").GetString();
+            if (request.RequestUri?.AbsolutePath == "/kana/vn")
+            {
+                Assert.Equal(1, page);
+                Assert.Equal("v1", query.GetProperty("filters")[2].GetString());
+                Assert.Equal("image{thumbnail,url,sexual,violence,votecount},screenshots{thumbnail,url,sexual,violence,votecount}", fields);
+                return GalleryResponse("""
+                                       {"results":[{
+                                         "image":{"url":"https://t.vndb.org/cv/00/1.jpg","sexual":0,"violence":0,"votecount":2},
+                                         "screenshots":[
+                                           {"url":"https://t.vndb.org/sf/00/1.jpg","sexual":0,"violence":0,"votecount":4},
+                                           {"url":"https://t.vndb.org/sf/00/2.jpg","sexual":0.2,"violence":0,"votecount":4},
+                                           {"url":"https://t.vndb.org/sf/00/3.jpg","sexual":0,"violence":1,"votecount":4},
+                                           {"url":"https://t.vndb.org/sf/00/4.jpg","sexual":0,"violence":0,"votecount":0},
+                                           {"url":"https://t.vndb.org/sf/00/5.jpg","sexual":0,"votecount":4},
+                                           {"url":"https://example.com/image.jpg","sexual":0,"violence":0,"votecount":4}
+                                         ]}],"more":false}
+                                       """);
+            }
+
+            Assert.Equal("/kana/release", request.RequestUri?.AbsolutePath);
+            Assert.Equal("v1", query.GetProperty("filters")[1][2][2].GetString());
+            Assert.Equal("images{thumbnail,url,sexual,violence,votecount,type,vn}", fields);
+            return GalleryResponse(page switch
+            {
+                1 => """
+                     {"results":[{"images":[
+                       {"url":"https://t.vndb.org/cv/00/1.jpg","sexual":0,"violence":0,"votecount":2},
+                       {"url":"https://t.vndb.org/ri/00/1.jpg","sexual":0,"violence":0,"votecount":1,"vn":"v2"}
+                     ]}],"more":true}
+                     """,
+                2 => """
+                     {"results":[{"images":[
+                       {"thumbnail":"https://t.vndb.org/ri.t/00/2.jpg","sexual":0,"violence":0,"votecount":3,"type":"pkgback","vn":"v1"}
+                     ]}],"more":false}
+                     """,
+                _ => throw new InvalidOperationException($"Unexpected release page {page}.")
+            });
+        }));
+
+        var gallery = await new VndbScraper(new VndbClient(http)).GetSafeGalleryAsync("v1", TestContext.Current.CancellationToken);
+
+        Assert.False(gallery.IsIncomplete);
+        Assert.Equal(new[] { "/cv/00/1.jpg", "/sf/00/1.jpg", "/ri.t/00/2.jpg" },
+            gallery.Images.Select(image => (image.Original ?? image.Thumbnail).AbsolutePath));
+    }
+
+    [Fact]
+    public async Task SafeGalleryKeepsEarlierReleaseImagesWhenALaterPageFails()
+    {
+        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        {
+            if (request.RequestUri?.AbsolutePath == "/kana/vn")
+                return GalleryResponse("""{"results":[{"screenshots":[]}],"more":false}""");
+
+            Assert.Equal("/kana/release", request.RequestUri?.AbsolutePath);
+            using var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            return query.RootElement.GetProperty("page").GetInt32() switch
+            {
+                1 => GalleryResponse("""
+                                     {"results":[{"images":[{"url":"https://t.vndb.org/ri/00/1.jpg","sexual":0,"violence":0,"votecount":3}]}],"more":true}
+                                     """),
+                2 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                _ => throw new InvalidOperationException("Unexpected release page.")
+            };
+        }));
+
+        var gallery = await new VndbScraper(new VndbClient(http)).GetSafeGalleryAsync("v1", TestContext.Current.CancellationToken);
+
+        Assert.True(gallery.IsIncomplete);
+        Assert.Equal("/ri/00/1.jpg", Assert.Single(gallery.Images).Original?.AbsolutePath);
+    }
+
+    [Fact]
     public async Task RateLimitIsExposedWithoutRetrying()
     {
         int requests = 0;
