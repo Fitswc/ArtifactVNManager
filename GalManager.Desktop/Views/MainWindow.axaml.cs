@@ -76,13 +76,66 @@ public partial class MainWindow : Window
 
     private async void AddGame(object? sender, RoutedEventArgs e) => await RunLibraryActionAsync(async viewModel =>
     {
-        var dialog = new AddGameWindow(viewModel.SearchVndbAsync, viewModel.AddGameAsync, viewModel.DownloadVndbCoverAsync)
+        var dialog = new AddGameWindow(viewModel.SearchVndbAsync, viewModel.AddGameAsync, viewModel.DownloadVndbCoverAsync,
+            viewModel.GetVndbGalleryAsync, viewModel.DownloadVndbOriginalAsync)
         {
             RequestedThemeVariant = ActualThemeVariant
         };
         if (await dialog.ShowDialog<string?>(this) is { } id)
             await viewModel.RefreshLibraryAsync(id, revealAddedGame: true);
     });
+
+    private async void ScanLibrary(object? sender, RoutedEventArgs e) => await RunLibraryActionAsync(async viewModel =>
+    {
+        var dialog = new LibraryScanWindow(viewModel) { RequestedThemeVariant = ActualThemeVariant };
+        if (await dialog.ShowDialog<GameScanImportResult?>(this) is not { } result)
+            return;
+        if (result.Ids.Count != 0)
+            await viewModel.RefreshLibraryAsync(result.Ids[0], revealAddedGame: true);
+
+        int duplicates = result.Requested - result.Ids.Count;
+        viewModel.LibraryNotice = duplicates == 0 ? $"已添加 {result.Ids.Count} 款游戏。"
+            : $"已添加 {result.Ids.Count} 款游戏，跳过 {duplicates} 个重复路径。";
+    });
+
+    private async void RefreshLibrary(object? sender, RoutedEventArgs e) =>
+        await RunLibraryActionAsync(viewModel => viewModel.RefreshLibraryAsync());
+
+    private void PopulateLibraryFilters(object? sender, EventArgs e)
+    {
+        if (DataContext is not MainViewModel library)
+            return;
+
+        LibraryStatusFilter.Items.Clear();
+        AddChoice(LibraryStatusFilter, "全部状态", library.LibraryPlayStatus is null,
+            () => library.SetLibraryDetailsFilter(null, library.LibraryMinimumRating, library.LibraryTag));
+        foreach (var status in PlayState.Options)
+            AddChoice(LibraryStatusFilter, status.Label, library.LibraryPlayStatus == status.Id,
+                () => library.SetLibraryDetailsFilter(status.Id, library.LibraryMinimumRating, library.LibraryTag));
+
+        LibraryRatingFilter.Items.Clear();
+        AddChoice(LibraryRatingFilter, "全部评分", library.LibraryMinimumRating is null,
+            () => library.SetLibraryDetailsFilter(library.LibraryPlayStatus, null, library.LibraryTag));
+        foreach (double score in new[] { 7.0, 8.0, 9.0 })
+            AddChoice(LibraryRatingFilter, $"{score} 分及以上", library.LibraryMinimumRating == score,
+                () => library.SetLibraryDetailsFilter(library.LibraryPlayStatus, score, library.LibraryTag));
+
+        LibraryTagFilter.Items.Clear();
+        AddChoice(LibraryTagFilter, "全部标签", library.LibraryTag is null,
+            () => library.SetLibraryDetailsFilter(library.LibraryPlayStatus, library.LibraryMinimumRating, null));
+        var tags = library.LibraryGames.SelectMany(card => card.Game.Tags)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(tag => tag, StringComparer.CurrentCulture);
+        foreach (var tag in tags)
+            AddChoice(LibraryTagFilter, tag, string.Equals(library.LibraryTag, tag, StringComparison.OrdinalIgnoreCase),
+                () => library.SetLibraryDetailsFilter(library.LibraryPlayStatus, library.LibraryMinimumRating, tag));
+    }
+
+    private static void AddChoice(MenuItem parent, string label, bool selected, Action choose)
+    {
+        var choice = new MenuItem { Header = label, IsChecked = selected, ToggleType = MenuItemToggleType.Radio };
+        choice.Click += (_, _) => choose();
+        parent.Items.Add(choice);
+    }
 
     private void BeginLibraryBatch(object? sender, RoutedEventArgs e)
     {
@@ -156,6 +209,9 @@ public partial class MainWindow : Window
         var download = GameMenuItem("下载游戏信息", "FluentIconArrowDownloadRegular");
         download.IsEnabled = false;
 
+        var notes = GameMenuItem("编辑笔记", "FluentIconBookOpenRegular");
+        notes.Click += async (_, _) => await EditNoteAsync(card);
+
         var open = GameMenuItem("在文件管理器中打开", "FluentIconFolderOpenRegular");
         string? executableDirectory = card.Game.ExecutablePath is { } executable && Path.IsPathFullyQualified(executable)
             ? Path.GetDirectoryName(executable) : null;
@@ -175,7 +231,7 @@ public partial class MainWindow : Window
         var menu = new ContextMenu
         {
             Placement = e.TryGetPosition(container, out _) ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft,
-            Items = { status, edit, download, open, remove }
+            Items = { status, edit, download, notes, open, remove }
         };
         e.Handled = true;
         menu.Open(container);
@@ -211,6 +267,13 @@ public partial class MainWindow : Window
         await viewModel.RefreshLibraryAsync();
     });
 
+    private Task EditNoteAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
+    {
+        var note = await viewModel.ReadNoteAsync(card.Game.Id);
+        var dialog = new MarkdownNoteWindow(viewModel, card, note) { RequestedThemeVariant = ActualThemeVariant };
+        await dialog.ShowDialog(this);
+    });
+
     private Task RemoveGamesAsync(GameCard[] cards) => RunLibraryActionAsync(async viewModel =>
     {
         string subject = cards.Length == 1 ? $"「{cards[0].Title}」" : $"选中的 {cards.Length} 项游戏";
@@ -234,6 +297,7 @@ public partial class MainWindow : Window
 
         LibraryCommands.IsEnabled = LibraryBatchActions.IsEnabled = LibraryGrid.IsEnabled = false;
         viewModel.Error = null;
+        viewModel.LibraryNotice = null;
         try
         {
             await action(viewModel);
@@ -254,6 +318,7 @@ public partial class MainWindow : Window
         var confirm = new Button { Content = "从库中移除", Classes = { "danger" } };
         var dialog = new Window
         {
+            Classes = { "mica" },
             Title = "从库中移除游戏",
             Width = 440,
             SizeToContent = SizeToContent.Height,

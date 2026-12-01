@@ -1,9 +1,10 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:GalManager.ViewModels"
+        xmlns:views="using:GalManager.Views"
         x:Class="GalManager.Views.AddGameWindow"
         Title="添加游戏" Width="580" Height="286" MinWidth="480" MinHeight="286"
-        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        Classes="mica"
         CanResize="False" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Styles>
         <Style Selector="TextBlock.fieldLabel">
@@ -80,14 +81,17 @@
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:VndbSearchRow">
-                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                                <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="0,0,0,1"
                                         Padding="10,9" MinHeight="38">
                                     <Grid ColumnDefinitions="1.45*,*,86,36" ColumnSpacing="8">
                                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" ToolTip.Tip="{Binding Title}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Developer}" VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="1" Text="{Binding Developer}"
+                                                   VerticalAlignment="Center"
                                                    ToolTip.Tip="{Binding Developer}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="2" Text="{Binding ReleaseDate}" VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="2" Text="{Binding ReleaseDate}"
+                                                   VerticalAlignment="Center"
                                                    Classes="secondary" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Grid.Column="3" Text="{Binding Rating}" VerticalAlignment="Center"
                                                    TextAlignment="Right" />
@@ -103,47 +107,106 @@
                         <TextBlock x:Name="DetailsHint" Text="选择一条搜索结果查看详情。"
                                    Classes="secondary" TextWrapping="Wrap" TextAlignment="Center" Margin="16"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <ScrollViewer x:Name="DetailsScroll" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="DetailsScroll" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="16" Spacing="12">
-                                <Border x:Name="CoverFrame" IsVisible="False" Height="168"
-                                        CornerRadius="{DynamicResource ControlCornerRadius}"
-                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}" ClipToBounds="True">
-                                    <Panel>
-                                        <TextBlock x:Name="CoverStatus" Classes="secondary"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   AutomationProperties.LiveSetting="Polite" />
-                                        <Image x:Name="CoverPreview" Stretch="Uniform" Margin="4"
-                                               AutomationProperties.Name="游戏封面" />
-                                    </Panel>
-                                </Border>
-                                <ContentControl x:Name="Details" HorizontalContentAlignment="Stretch">
-                                    <ContentControl.ContentTemplate>
-                                        <DataTemplate x:DataType="vm:VndbSearchRow">
-                                            <StackPanel Spacing="12">
-                                                <StackPanel Spacing="4">
-                                                    <TextBlock Text="{Binding Source}" Classes="secondary" />
-                                                    <TextBlock Text="{Binding Title}" Classes="sectionTitle"
-                                                               TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding AlternateTitle}" Classes="secondary"
-                                                               IsVisible="{Binding HasAlternateTitle}" TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
+                                      SizeChanged="ArrangeDetailHeader">
+                                    <Border x:Name="CoverFrame" IsVisible="False" Width="148" Height="218"
+                                            Margin="0,0,16,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                            CornerRadius="{DynamicResource ControlCornerRadius}"
+                                            Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                            ClipToBounds="True">
+                                        <Button x:Name="CoverEnlargeButton" Classes="quiet" Click="PreviewCover" Padding="0"
+                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Cursor="Hand"
+                                                AutomationProperties.Name="放大游戏封面" ToolTip.Tip="点击放大">
+                                            <Panel>
+                                                <TextBlock x:Name="CoverStatus" Classes="secondary"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           AutomationProperties.LiveSetting="Polite" />
+                                                <Image x:Name="CoverPreview" Stretch="Uniform" HorizontalAlignment="Left"
+                                                       VerticalAlignment="Top" AutomationProperties.Name="游戏封面" />
+                                            </Panel>
+                                        </Button>
+                                    </Border>
+                                    <ContentControl Grid.Column="1" x:Name="Details"
+                                                    HorizontalContentAlignment="Stretch">
+                                        <ContentControl.ContentTemplate>
+                                            <DataTemplate x:DataType="vm:VndbSearchRow">
+                                                <StackPanel Spacing="12">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="{Binding Source}" Classes="secondary" />
+                                                        <TextBlock Text="{Binding Title}" Classes="sectionTitle"
+                                                                   TextWrapping="Wrap" />
+                                                        <TextBlock Text="{Binding AlternateTitle}" Classes="secondary"
+                                                                   IsVisible="{Binding HasAlternateTitle}"
+                                                                   TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto"
+                                                          RowSpacing="6" ColumnSpacing="14">
+                                                        <TextBlock Text="开发商" Classes="secondary" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Developer}"
+                                                                   TextWrapping="Wrap" />
+                                                        <TextBlock Grid.Row="1" Text="发行日期" Classes="secondary" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="1"
+                                                                   Text="{Binding ReleaseDate}" />
+                                                        <TextBlock Grid.Row="2" Text="VNDB 评分" Classes="secondary" />
+                                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Rating}" />
+                                                    </Grid>
                                                 </StackPanel>
-                                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto"
-                                                      RowSpacing="6" ColumnSpacing="14">
-                                                    <TextBlock Text="开发商" Classes="secondary" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Developer}" TextWrapping="Wrap" />
-                                                    <TextBlock Grid.Row="1" Text="发行日期" Classes="secondary" />
-                                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ReleaseDate}" />
-                                                    <TextBlock Grid.Row="2" Text="VNDB 评分" Classes="secondary" />
-                                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Rating}" />
-                                                </Grid>
-                                                <StackPanel Spacing="5">
-                                                    <TextBlock Text="简介" Classes="fieldLabel" />
-                                                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ContentControl.ContentTemplate>
-                                </ContentControl>
+                                            </DataTemplate>
+                                        </ContentControl.ContentTemplate>
+                                    </ContentControl>
+                                </Grid>
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="简介" Classes="fieldLabel" />
+                                    <TextBlock x:Name="GameDescription" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="图片" Classes="fieldLabel" />
+                                    <TextBlock x:Name="GalleryStatus" Classes="secondary" TextWrapping="Wrap"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                    <ScrollViewer x:Name="GalleryScroll" IsVisible="False"
+                                                  HorizontalScrollBarVisibility="Auto"
+                                                  VerticalScrollBarVisibility="Disabled" Focusable="True"
+                                                  AutomationProperties.Name="VNDB 图片栏">
+                                        <ItemsControl x:Name="GalleryImages">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" Spacing="10" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:VndbArtworkTile">
+                                                    <StackPanel Width="132" Spacing="4" Margin="0,0,0,4">
+                                                        <Button Classes="quiet" Click="PreviewGalleryImage" Padding="0"
+                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Cursor="Hand"
+                                                                AutomationProperties.Name="{Binding Label}" ToolTip.Tip="点击放大">
+                                                            <Border Height="82"
+                                                                    CornerRadius="{DynamicResource ControlCornerRadius}"
+                                                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                    ClipToBounds="True">
+                                                                <Panel>
+                                                                    <views:VndbGalleryThumbnail x:Name="Preview"
+                                                                            Tile="{Binding}"
+                                                                            Stretch="Uniform" />
+                                                                    <TextBlock Text="暂不可用" Classes="secondary"
+                                                                               FontSize="12"
+                                                                               HorizontalAlignment="Center"
+                                                                               VerticalAlignment="Center"
+                                                                               IsVisible="{Binding #Preview.HasFailed}" />
+                                                                </Panel>
+                                                            </Border>
+                                                        </Button>
+                                                        <TextBlock Text="{Binding Label}" Classes="secondary"
+                                                                   FontSize="12" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
                     </Panel>

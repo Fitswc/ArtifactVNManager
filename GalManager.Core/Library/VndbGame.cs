@@ -3,4 +3,5 @@ using System;
 namespace GalManager.Core.Library;
 
 public sealed record VndbGame(string Id, string Title, string? OriginalTitle, string? ChineseTitle,
-    string? Developer, string? ReleaseDate, double? Rating, string? Description, Uri? CoverThumbnail = null);
+    string? Developer, string? ReleaseDate, double? Rating, string? Description, Uri? CoverThumbnail = null,
+    Uri? CoverOriginal = null);

@@ -10,6 +10,9 @@ SELECT title,
        executable_path,
        launch_args,
        status,
-       local_status
+       local_status,
+       walkthrough_path,
+       monitored_process_name,
+       metadata_language
 FROM games
 WHERE id = $id;

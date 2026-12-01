@@ -22,25 +22,61 @@ public sealed class GameRepository(AppDataPaths paths)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
-        var id = Guid.NewGuid().ToString("N");
-        var notePath = $"notes/{id}_{SafeTitle(game.Title)}.md";
+        return WriteNewGames((connection, transaction, created) =>
+            Insert(connection, transaction, created, game, localStatus, metadata));
+    }
+
+    public IReadOnlyList<string> AddScannedGames(IReadOnlyList<GameScanCandidate> candidates) =>
+        WriteNewGames<IReadOnlyList<string>>((connection, transaction, created) =>
+        {
+            var known = new HashSet<string>(LocalGameScanner.PathComparer);
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = LocalDatabases.ReadSql("read-library-executables.sql");
+                using var rows = command.ExecuteReader();
+                while (rows.Read())
+                {
+                    if (LocalGameExecutable.NormalizeAbsolutePath(rows.GetString(0)) is { } executable)
+                        known.Add(executable);
+                }
+            }
+
+            var newGames = new List<(GameDraft Game, string LocalStatus)>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                string executable = LocalGameExecutable.NormalizeAbsolutePath(candidate.ExecutablePath)
+                    ?? throw new ArgumentException("启动文件路径无效。");
+                if (!known.Add(executable))
+                    continue;
+                var draft = Normalize(new GameDraft(candidate.Title, InstallDirectory: candidate.InstallDirectory,
+                    ExecutablePath: executable, MetadataLanguage: candidate.IsLikelyJapanese ? "ja" : null));
+                newGames.Add((draft, Validate(draft, previous: null)));
+            }
+
+            return newGames.Select(game => Insert(connection, transaction, created, game.Game, game.LocalStatus, metadata: null)).ToArray();
+        });
+
+    internal string ReadNotePath(string id)
+    {
+        using var connection = Open(SqliteOpenMode.ReadOnly);
+        using var command = connection.CreateCommand();
+        command.CommandText = LocalDatabases.ReadSql("read-library-note.sql");
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteScalar() as string
+            ?? throw new InvalidOperationException("找不到这条游戏记录。请刷新游戏库。");
+    }
+
+    private T WriteNewGames<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write)
+    {
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
-        Bind(command, id, game, localStatus);
-        command.Parameters.AddWithValue("$notes", notePath);
-        command.Parameters.AddWithValue("$vndb_id", (object?)metadata?.Id ?? DBNull.Value);
-        command.ExecuteNonQuery();
-
-        var created = new List<string>(2);
+        var created = new List<string>();
         try
         {
-            CreateFile(Path.Combine(paths.RootDirectory, notePath), "", created);
-            string metadataJson = metadata is null ? "{}" : JsonSerializer.Serialize(metadata, VndbJsonContext.Default.VndbGame);
-            CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), metadataJson + "\n", created);
+            var result = write(connection, transaction, created);
             transaction.Commit();
+            return result;
         }
         catch (Exception error)
         {
@@ -61,6 +97,24 @@ public sealed class GameRepository(AppDataPaths paths)
             throw;
         }
 
+    }
+
+    private string Insert(SqliteConnection connection, SqliteTransaction transaction, List<string> created,
+        GameDraft game, string localStatus, VndbGame? metadata)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var notePath = $"notes/{id}_{SafeTitle(game.Title)}.md";
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
+        Bind(command, id, game, localStatus);
+        command.Parameters.AddWithValue("$notes", notePath);
+        command.Parameters.AddWithValue("$vndb_id", (object?)metadata?.Id ?? DBNull.Value);
+        command.ExecuteNonQuery();
+
+        CreateFile(Path.Combine(paths.RootDirectory, notePath), "", created);
+        string metadataJson = metadata is null ? "{}" : JsonSerializer.Serialize(metadata, VndbJsonContext.Default.VndbGame);
+        CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), metadataJson + "\n", created);
         return id;
     }
 
@@ -148,7 +202,7 @@ public sealed class GameRepository(AppDataPaths paths)
 
         return (new GameDraft(row.GetString(0), ReadText(1), ReadText(2), ReadText(3), ReadText(4),
             row.IsDBNull(5) ? null : row.GetDouble(5), ReadText(6), ReadText(7), ReadText(8), ReadText(9), ReadText(10),
-            row.GetString(11)), row.GetString(12));
+            row.GetString(11), ReadText(13), ReadText(14), ReadText(15)), row.GetString(12));
 
         string? ReadText(int index) => row.IsDBNull(index) ? null : row.GetString(index);
     }
@@ -167,6 +221,9 @@ public sealed class GameRepository(AppDataPaths paths)
         Set("$directory", game.InstallDirectory);
         Set("$executable", game.ExecutablePath);
         Set("$arguments", game.LaunchArguments);
+        Set("$walkthrough", game.WalkthroughPath);
+        Set("$process_name", game.MonitoredProcessName);
+        Set("$metadata_language", game.MetadataLanguage);
         Set("$status", game.Status);
         Set("$local_status", localStatus);
         Set("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
@@ -186,6 +243,10 @@ public sealed class GameRepository(AppDataPaths paths)
         InstallDirectory = draft.InstallDirectory == previous?.InstallDirectory ? draft.InstallDirectory : Text(draft.InstallDirectory),
         ExecutablePath = draft.ExecutablePath == previous?.ExecutablePath ? draft.ExecutablePath : Text(draft.ExecutablePath),
         LaunchArguments = Text(draft.LaunchArguments),
+        WalkthroughPath = draft.WalkthroughPath == previous?.WalkthroughPath ? draft.WalkthroughPath : Text(draft.WalkthroughPath),
+        MonitoredProcessName = draft.MonitoredProcessName == previous?.MonitoredProcessName
+            ? draft.MonitoredProcessName : Text(draft.MonitoredProcessName),
+        MetadataLanguage = Text(draft.MetadataLanguage),
     };
 
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -201,6 +262,10 @@ public sealed class GameRepository(AppDataPaths paths)
             throw new ArgumentException("评分必须在 0 到 10 之间。");
         if (game.Status != previous?.Game.Status)
             ValidatePlayStatus(game.Status);
+        if (game.WalkthroughPath != previous?.Game.WalkthroughPath && game.WalkthroughPath is { } walkthrough
+            && (!Path.IsPathFullyQualified(walkthrough) || !File.Exists(walkthrough)
+                || Path.GetExtension(walkthrough).ToLowerInvariant() is not (".txt" or ".md" or ".pdf")))
+            throw new ArgumentException("请选择现有的 .txt、.md 或 .pdf 攻略文件。");
         if (previous is { } saved && game.InstallDirectory == saved.Game.InstallDirectory && game.ExecutablePath == saved.Game.ExecutablePath)
             return saved.LocalStatus;
         if (game.InstallDirectory is null && game.ExecutablePath is null)

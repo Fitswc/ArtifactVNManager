@@ -16,6 +16,7 @@ public sealed class Phase1InfrastructureTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("GalManager-");
     private AppDataPaths Paths => new(_directory.FullName);
+    private static CancellationToken TestCancellation => TestContext.Current.CancellationToken;
 
     [Fact]
     public void DatabasesUseWalAndKeepIndependentDataAfterRestart()
@@ -78,6 +79,8 @@ public sealed class Phase1InfrastructureTests : IDisposable
         databases.InitializeLibrary();
         string installDirectory = Path.Combine(paths.RootDirectory, "installed games", "station");
         string executable = Path.Combine(installDirectory, "station.exe");
+        Directory.CreateDirectory(installDirectory);
+        File.WriteAllText(executable, "");
         string banner = Path.GetFullPath("../shared media/station.webp", paths.RootDirectory);
         SeedLibrary(paths.LibraryDatabase, installDirectory, executable, banner);
 
@@ -138,23 +141,52 @@ public sealed class Phase1InfrastructureTests : IDisposable
     {
         var paths = Paths;
         var config = new JsonConfigStore(paths);
-        await config.InitializeAsync();
+        await config.InitializeAsync(TestCancellation);
         var file = Path.Combine(paths.ConfigDirectory, "settings.json");
-        await File.WriteAllTextAsync(file, """{"theme":"light","unknown":{"keep":true}}""");
-        var settings = await config.ReadSettingsAsync();
+        await File.WriteAllTextAsync(file, """{"theme":"light","unknown":{"keep":true}}""", TestCancellation);
+        var settings = await config.ReadSettingsAsync(TestCancellation);
         Assert.Null(settings.HomeMediaPath);
-        await config.WriteSettingsAsync(settings with { Theme = "dark" });
-        await config.InitializeAsync();
+        await config.WriteSettingsAsync(settings with { Theme = "dark" }, TestCancellation);
+        await config.InitializeAsync(TestCancellation);
 
-        Assert.Equal("dark", (await config.ReadSettingsAsync()).Theme);
-        using var contents = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+        Assert.Equal("dark", (await config.ReadSettingsAsync(TestCancellation)).Theme);
+        using var contents = JsonDocument.Parse(await File.ReadAllTextAsync(file, TestCancellation));
         Assert.True(contents.RootElement.GetProperty("unknown").GetProperty("keep").GetBoolean());
         foreach (var name in new[] { "plugins.json", "layout.json", "scrapers.json" })
         {
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(paths.ConfigDirectory, name)));
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(paths.ConfigDirectory, name), TestCancellation));
             Assert.Equal(JsonValueKind.Object, json.RootElement.ValueKind);
         }
         Assert.Empty(Directory.GetFiles(paths.ConfigDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task CancelledSettingsWritePreservesThePreviousFileAndLeavesNoTemporaryFile()
+    {
+        var config = new JsonConfigStore(Paths);
+        await config.InitializeAsync(TestCancellation);
+        string path = Path.Combine(Paths.ConfigDirectory, "settings.json");
+        string before = await File.ReadAllTextAsync(path, TestCancellation);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            config.WriteSettingsAsync(new AppSettings { Theme = "dark" }, new CancellationToken(canceled: true)));
+
+        Assert.Equal(before, await File.ReadAllTextAsync(path, TestCancellation));
+        Assert.Empty(Directory.GetFiles(Paths.ConfigDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task NullSettingsFileIsReportedAndRemainsAvailableForRecovery()
+    {
+        var config = new JsonConfigStore(Paths);
+        await config.InitializeAsync(TestCancellation);
+        string path = Path.Combine(Paths.ConfigDirectory, "settings.json");
+        await File.WriteAllTextAsync(path, "null", TestCancellation);
+
+        await config.InitializeAsync(TestCancellation);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => config.ReadSettingsAsync(TestCancellation));
+        Assert.Equal("null", await File.ReadAllTextAsync(path, TestCancellation));
     }
 
     [Fact]
@@ -162,22 +194,22 @@ public sealed class Phase1InfrastructureTests : IDisposable
     {
         var paths = Paths;
         var config = new JsonConfigStore(paths);
-        await config.InitializeAsync();
+        await config.InitializeAsync(TestCancellation);
         string mediaPath = Path.Combine(paths.RootDirectory, "本地媒体", "游戏预告.mp4");
-        var settings = await config.ReadSettingsAsync();
-        await config.WriteSettingsAsync(settings with { HomeMediaPath = mediaPath });
+        var settings = await config.ReadSettingsAsync(TestCancellation);
+        await config.WriteSettingsAsync(settings with { HomeMediaPath = mediaPath }, TestCancellation);
 
         var reopened = new JsonConfigStore(paths);
-        await reopened.InitializeAsync();
-        var saved = await reopened.ReadSettingsAsync();
+        await reopened.InitializeAsync(TestCancellation);
+        var saved = await reopened.ReadSettingsAsync(TestCancellation);
         Assert.Equal(mediaPath, saved.HomeMediaPath);
 
-        await reopened.WriteSettingsAsync(saved with { Theme = "dark" });
-        var updated = await reopened.ReadSettingsAsync();
+        await reopened.WriteSettingsAsync(saved with { Theme = "dark" }, TestCancellation);
+        var updated = await reopened.ReadSettingsAsync(TestCancellation);
         Assert.Equal(mediaPath, updated.HomeMediaPath);
 
-        await reopened.WriteSettingsAsync(updated with { HomeMediaPath = null });
-        var cleared = await new JsonConfigStore(paths).ReadSettingsAsync();
+        await reopened.WriteSettingsAsync(updated with { HomeMediaPath = null }, TestCancellation);
+        var cleared = await new JsonConfigStore(paths).ReadSettingsAsync(TestCancellation);
         Assert.Null(cleared.HomeMediaPath);
         Assert.Equal("dark", cleared.Theme);
     }
@@ -191,22 +223,23 @@ public sealed class Phase1InfrastructureTests : IDisposable
             var (host, probe) = await InitializeHost(provider);
             Assert.False(Assert.Single(host.Plugins).IsEnabled);
 
-            await Task.WhenAll(host.SetEnabledAsync("test", true), host.SetEnabledAsync("test", true));
+            await Task.WhenAll(host.SetEnabledAsync("test", true, TestCancellation), host.SetEnabledAsync("test", true, TestCancellation));
             firstScope = Assert.Single(probe.Activated);
             Assert.True(Assert.Single(host.Plugins).IsEnabled);
 
-            await host.SetEnabledAsync("test", false);
+            await host.SetEnabledAsync("test", false, TestCancellation);
             Assert.False(Assert.Single(host.Plugins).IsEnabled);
             Assert.Equal(firstScope, Assert.Single(probe.Disposed));
             Assert.True(probe.TokenWasCancelled);
 
-            await host.SetEnabledAsync("test", true);
+            await host.SetEnabledAsync("test", true, TestCancellation);
             Assert.Equal(2, probe.Activated.Count);
             Assert.NotEqual(firstScope, probe.Activated[1]);
         }
 
         await using var reopened = BuildHost();
         var (restored, restoredProbe) = await InitializeHost(reopened);
+        await restored.InitializeAsync(TestCancellation);
         Assert.True(Assert.Single(restored.Plugins).IsEnabled);
         Assert.Single(restoredProbe.Activated);
     }
@@ -227,7 +260,7 @@ public sealed class Phase1InfrastructureTests : IDisposable
             Directory.CreateDirectory(preferencesPath);
         }
 
-        var error = await Record.ExceptionAsync(() => host.SetEnabledAsync("test", true));
+        var error = await Record.ExceptionAsync(() => host.SetEnabledAsync("test", true, TestCancellation));
         Assert.NotNull(error);
         Assert.False(Assert.Single(host.Plugins).IsEnabled);
         Assert.Equal(Assert.Single(probe.Activated), Assert.Single(probe.Disposed));
@@ -236,28 +269,90 @@ public sealed class Phase1InfrastructureTests : IDisposable
         if (!failActivation)
         {
             Directory.Delete(preferencesPath);
-            await provider.GetRequiredService<JsonConfigStore>().InitializeAsync();
+            await provider.GetRequiredService<JsonConfigStore>().InitializeAsync(TestCancellation);
         }
-        using var preferences = JsonDocument.Parse(await File.ReadAllTextAsync(preferencesPath));
+        using var preferences = JsonDocument.Parse(await File.ReadAllTextAsync(preferencesPath, TestCancellation));
         Assert.False(preferences.RootElement.TryGetProperty("test", out _));
 
         probe.FailActivation = false;
-        await host.SetEnabledAsync("test", true);
+        await host.SetEnabledAsync("test", true, TestCancellation);
         Assert.True(Assert.Single(host.Plugins).IsEnabled);
     }
 
-    private ServiceProvider BuildHost() => new ServiceCollection()
-        .AddGalManagerInfrastructure(Paths)
-        .AddSingleton<PluginProbe>()
-        .AddGalManagerPlugin(new("test", "Test", "", new Version(1, 0), "Test"),
-            static provider => new TestPlugin(provider.GetRequiredService<PluginProbe>()))
-        .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    [Fact]
+    public async Task FailedActivationAndCleanupReportBothErrorsAndReleaseTheScope()
+    {
+        await using var provider = BuildHost();
+        var (host, probe) = await InitializeHost(provider);
+        probe.FailActivation = true;
+        probe.FailDeactivation = true;
+
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => host.SetEnabledAsync("test", true, TestCancellation));
+
+        Assert.Collection(failure.InnerExceptions,
+            error => Assert.Equal("Test activation failure", error.Message),
+            error => Assert.Equal("Test deactivation failure", error.Message));
+        Assert.False(Assert.Single(host.Plugins).IsEnabled);
+        Assert.Equal(Assert.Single(probe.Activated), Assert.Single(probe.Disposed));
+        Assert.True(probe.TokenWasCancelled);
+    }
+
+    [Fact]
+    public async Task HostShutdownReleasesAllPluginScopesEvenWhenOneDeactivationFails()
+    {
+        var healthy = new PluginProbe();
+        await using var provider = BuildHost(healthy);
+        var (host, failing) = await InitializeHost(provider);
+        await host.SetEnabledAsync("test", true, TestCancellation);
+        await host.SetEnabledAsync("second", true, TestCancellation);
+        int failingScope = Assert.Single(failing.Activated);
+        int healthyScope = Assert.Single(healthy.Activated);
+        failing.FailDeactivation = true;
+
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => provider.DisposeAsync().AsTask());
+
+        Assert.Equal("Test deactivation failure", Assert.Single(failure.InnerExceptions).Message);
+        Assert.All(host.Plugins, plugin => Assert.False(plugin.IsEnabled));
+        Assert.Equal(failingScope, Assert.Single(failing.Disposed));
+        Assert.Equal(healthyScope, Assert.Single(healthy.Disposed));
+        Assert.True(failing.TokenWasCancelled);
+        Assert.True(healthy.TokenWasCancelled);
+    }
+
+    [Fact]
+    public async Task EarlyEnableDoesNotActivateAPluginAndCanBeRetriedAfterInitialization()
+    {
+        await using var provider = BuildHost();
+        var host = provider.GetRequiredService<IPluginHost>();
+        var probe = provider.GetRequiredService<PluginProbe>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.SetEnabledAsync("test", true, TestCancellation));
+        Assert.Empty(probe.Activated);
+        Assert.False(Assert.Single(host.Plugins).IsEnabled);
+
+        await InitializeHost(provider);
+        await host.SetEnabledAsync("test", true, TestCancellation);
+        Assert.Single(probe.Activated);
+        Assert.True(Assert.Single(host.Plugins).IsEnabled);
+    }
+
+    private ServiceProvider BuildHost(PluginProbe? second = null)
+    {
+        var services = new ServiceCollection()
+            .AddGalManagerInfrastructure(Paths)
+            .AddSingleton<PluginProbe>()
+            .AddGalManagerPlugin(new("test", "Test", "", new Version(1, 0), "Test"),
+                static provider => new TestPlugin(provider.GetRequiredService<PluginProbe>()));
+        if (second is not null)
+            services.AddGalManagerPlugin(new("second", "Second", "", new Version(1, 0), "Second"), _ => new SecondTestPlugin(second));
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    }
 
     private static async Task<(IPluginHost, PluginProbe)> InitializeHost(ServiceProvider provider)
     {
-        await provider.GetRequiredService<JsonConfigStore>().InitializeAsync();
+        await provider.GetRequiredService<JsonConfigStore>().InitializeAsync(TestCancellation);
         var host = provider.GetRequiredService<IPluginHost>();
-        await host.InitializeAsync();
+        await host.InitializeAsync(TestCancellation);
         return (host, provider.GetRequiredService<PluginProbe>());
     }
 
@@ -298,9 +393,10 @@ public sealed class Phase1InfrastructureTests : IDisposable
         public System.Collections.Generic.List<int> Disposed { get; } = [];
         public bool TokenWasCancelled { get; set; }
         public bool FailActivation { get; set; }
+        public bool FailDeactivation { get; set; }
     }
 
-    private sealed class TestPlugin(PluginProbe probe) : IVnPlugin, IAsyncDisposable
+    private class TestPlugin(PluginProbe probe) : IVnPlugin, IAsyncDisposable
     {
         private CancellationToken _token;
         private int _scope;
@@ -318,6 +414,8 @@ public sealed class Phase1InfrastructureTests : IDisposable
         public Task OnDeactivatedAsync()
         {
             probe.TokenWasCancelled = _token.IsCancellationRequested;
+            if (probe.FailDeactivation)
+                throw new InvalidOperationException("Test deactivation failure");
             return Task.CompletedTask;
         }
 
@@ -327,4 +425,6 @@ public sealed class Phase1InfrastructureTests : IDisposable
             return ValueTask.CompletedTask;
         }
     }
+
+    private sealed class SecondTestPlugin(PluginProbe probe) : TestPlugin(probe);
 }

@@ -14,6 +14,9 @@ namespace GalManager.Views;
 public partial class GameEditorWindow : Window
 {
     private readonly Func<GameDraft, Task>? _save;
+    private readonly string? _metadataLanguage;
+    private readonly string? _originalDirectory;
+    private readonly string? _originalExecutable;
     private bool _saving;
 
     public GameEditorWindow()
@@ -25,6 +28,9 @@ public partial class GameEditorWindow : Window
     {
         Title = title;
         _save = save;
+        _metadataLanguage = initial.MetadataLanguage;
+        _originalDirectory = initial.InstallDirectory;
+        _originalExecutable = initial.ExecutablePath;
         GameTitle.Text = initial.Title;
         OriginalTitle.Text = initial.OriginalTitle;
         TranslatedTitle.Text = initial.TranslatedTitle;
@@ -38,6 +44,9 @@ public partial class GameEditorWindow : Window
         InstallDirectory.Text = initial.InstallDirectory;
         ExecutablePath.Text = initial.ExecutablePath;
         LaunchArguments.Text = initial.LaunchArguments;
+        WalkthroughPath.Text = initial.WalkthroughPath;
+        MonitoredProcess.Text = initial.MonitoredProcessName;
+        ExistingProcess.IsVisible = !string.IsNullOrWhiteSpace(initial.MonitoredProcessName);
 
         var playState = PlayState.Options.FirstOrDefault(state => state.Id == initial.Status);
         if (playState is null)
@@ -91,11 +100,14 @@ public partial class GameEditorWindow : Window
         bool local = LinkLocalGame.IsChecked == true;
         if (local && string.IsNullOrWhiteSpace(ExecutablePath.Text) && string.IsNullOrWhiteSpace(InstallDirectory.Text))
             throw new ArgumentException("请选择启动文件和游戏目录。");
+        if (local)
+            UpdateDefaultDirectory(ExecutablePath.Text);
 
         return new GameDraft(GameTitle.Text ?? "", OriginalTitle.Text, TranslatedTitle.Text, Developer.Text,
             ReleaseDate.Text, rating, CoverPath.Text, BannerPath.Text,
             local ? InstallDirectory.Text : null, local ? ExecutablePath.Text : null,
-            local ? LaunchArguments.Text : null, ((PlayState)PlayStatus.SelectedItem!).Id);
+            local ? LaunchArguments.Text : null, ((PlayState)PlayStatus.SelectedItem!).Id,
+            WalkthroughPath.Text, MonitoredProcess.Text, _metadataLanguage);
     }
 
     private async void ChooseCover(object? sender, RoutedEventArgs e) =>
@@ -135,8 +147,35 @@ public partial class GameEditorWindow : Window
     private void SetExecutable(string path)
     {
         ExecutablePath.Text = path;
-        if (string.IsNullOrWhiteSpace(InstallDirectory.Text))
-            InstallDirectory.Text = Path.GetDirectoryName(path);
+        UpdateDefaultDirectory(path);
+    }
+
+    private void UpdateDefaultDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path == _originalExecutable)
+            return;
+
+        var paths = LocalGameScanner.PathComparer;
+        bool useNewParent = string.IsNullOrWhiteSpace(InstallDirectory.Text)
+            || (paths.Equals(InstallDirectory.Text, _originalDirectory) && (!Directory.Exists(_originalDirectory)
+                || paths.Equals(_originalDirectory, Path.GetDirectoryName(_originalExecutable))));
+        if (useNewParent)
+            InstallDirectory.Text = Path.GetDirectoryName(path.Trim());
+    }
+
+    private async void ChooseWalkthrough(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    {
+        var type = new FilePickerFileType("攻略文件") { Patterns = ["*.txt", "*.md", "*.pdf"] };
+        if (await PickFileAsync("选择本地攻略文件", [type]) is { } path)
+            WalkthroughPath.Text = path;
+    });
+
+    private void ClearWalkthrough(object? sender, RoutedEventArgs e) => WalkthroughPath.Text = null;
+
+    private void ClearMonitor(object? sender, RoutedEventArgs e)
+    {
+        MonitoredProcess.Text = null;
+        ExistingProcess.IsVisible = false;
     }
 
     private async Task<string?> PickFileAsync(string title, FilePickerFileType[] fileTypes)

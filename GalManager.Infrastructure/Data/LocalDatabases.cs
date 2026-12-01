@@ -33,11 +33,13 @@ public sealed class LocalDatabases(AppDataPaths paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var tags = JsonDocument.Parse(reader.GetString(14));
+            string? directory = Text(9);
+            string? executable = Text(10);
             games.Add(new LibraryGame(reader.GetString(0), reader.GetString(1), Text(2), Text(3),
                 Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
-                ArtworkPath(Text(7)), ArtworkPath(Text(8)), Text(9), Text(10), Text(11),
-                reader.GetString(12), reader.GetInt64(13),
-                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15)));
+                ArtworkPath(Text(7)), ArtworkPath(Text(8)), directory, executable, Text(11),
+                LocalGameExecutable.CurrentStatus(directory, executable), reader.GetInt64(13),
+                tags.RootElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray(), reader.GetString(15), Text(12)));
         }
         return games;
 

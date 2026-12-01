@@ -1,4 +1,12 @@
 <Styles xmlns="https://github.com/avaloniaui">
+    <Style Selector="Window.mica">
+        <Setter Property="TransparencyLevelHint" Value="Mica, None" />
+        <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+    </Style>
+    <Style Selector="Window.mica[ActualTransparencyLevel=Mica]">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="TextBlock.pageTitle">
         <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />

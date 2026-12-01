@@ -14,6 +14,7 @@ public sealed class GameCard(LibraryGame game)
     public string? CoverPath => Game.CoverPath;
     public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
     public bool IsNonLocal => IsNonLocalGame(Game);
+    public bool HasMissingPath => Game.LocalStatus == "missing_path";
 
     internal static bool IsNonLocalGame(LibraryGame game) =>
         string.IsNullOrWhiteSpace(game.InstallDirectory) && string.IsNullOrWhiteSpace(game.ExecutablePath);
@@ -21,6 +22,7 @@ public sealed class GameCard(LibraryGame game)
     public string Metadata => string.Join("  ·  ", new[] { Game.Developer, ReleaseYear }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
     public string? Rating => Game.Rating?.ToString("0.0", CultureInfo.CurrentCulture);
+    public string? Developer => Game.Developer;
     public string? Playtime => Game.PlaytimeSeconds > 0
         ? $"{Game.PlaytimeSeconds / 3600}:{Game.PlaytimeSeconds / 60 % 60:00}" : null;
     public string[] Tags { get; } = game.Tags.Take(8).ToArray();

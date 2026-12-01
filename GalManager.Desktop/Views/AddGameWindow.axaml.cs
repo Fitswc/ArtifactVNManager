@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -23,8 +24,11 @@ public partial class AddGameWindow : Window
     private readonly Func<string, CancellationToken, Task<VndbSearchResult>>? _search;
     private readonly Func<GameDraft, VndbGame?, Task<string>>? _save;
     private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadCover;
+    private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadOriginal;
+    private readonly Func<VndbGame, CancellationToken, Task<VndbArtworkGallery>>? _getGallery;
     private CancellationTokenSource? _searchRequest;
     private CancellationTokenSource? _coverRequest;
+    private CancellationTokenSource? _galleryRequest;
     private string? _executablePath;
     private string? _resultsQuery;
     private bool _enteredSearch;
@@ -41,15 +45,20 @@ public partial class AddGameWindow : Window
             _closed = true;
             CancelSearch();
             ClearCover();
+            ClearGallery();
         };
     }
 
     internal AddGameWindow(Func<string, CancellationToken, Task<VndbSearchResult>> search,
-        Func<GameDraft, VndbGame?, Task<string>> save, Func<Uri, CancellationToken, Task<byte[]>> downloadCover) : this()
+        Func<GameDraft, VndbGame?, Task<string>> save, Func<Uri, CancellationToken, Task<byte[]>> downloadCover,
+        Func<VndbGame, CancellationToken, Task<VndbArtworkGallery>> getGallery,
+        Func<Uri, CancellationToken, Task<byte[]>> downloadOriginal) : this()
     {
         _search = search;
         _save = save;
         _downloadCover = downloadCover;
+        _getGallery = getGallery;
+        _downloadOriginal = downloadOriginal;
     }
 
     private async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
@@ -118,7 +127,7 @@ public partial class AddGameWindow : Window
 
         ShowStep(search: true);
         if (SearchResults.SelectedItem is VndbSearchRow row)
-            _ = ShowCoverAsync(row.Game.CoverThumbnail);
+            ShowArtwork(row.Game);
         SearchTitle.Focus();
         UpdateActions();
         if (_resultsQuery != CurrentTitle)
@@ -129,6 +138,7 @@ public partial class AddGameWindow : Window
     {
         CancelSearch();
         ClearCover();
+        ClearGallery();
         ShowStep(search: false);
         (NotLocal.IsChecked == true ? (Control)NotLocal : GamePath).Focus();
     }
@@ -144,8 +154,9 @@ public partial class AddGameWindow : Window
             WindowState = WindowState.Normal;
         CanResize = search;
 
-        double width = search ? 1000 : 580;
-        double height = search ? 640 : 286;
+        const double matchAspectRatio = 16.0 / 9.0;
+        double width = search ? 1300 : 580;
+        double height = search ? width / matchAspectRatio : 286;
         var screen = Screens.ScreenFromWindow(this);
         if (screen is not null)
         {
@@ -153,6 +164,11 @@ public partial class AddGameWindow : Window
             double scale = RenderScaling;
             width = Math.Min(width, area.Width / scale - 32);
             height = Math.Min(height, area.Height / scale - 44);
+            if (search)
+            {
+                width = Math.Min(width, height * matchAspectRatio);
+                height = width / matchAspectRatio;
+            }
             Position = new PixelPoint(
                 Math.Clamp(Position.X + (int)((Bounds.Width - width) * scale / 2), area.X, area.Right - (int)(width * scale)),
                 Math.Clamp(Position.Y + (int)((Bounds.Height - height) * scale / 2), area.Y, area.Bottom - (int)(height * scale)));
@@ -208,7 +224,7 @@ public partial class AddGameWindow : Window
             SearchStatus.Text = result.Games.Count == 0
                 ? "未找到匹配游戏。试试其他标题，或手动添加。"
                 : result.More ? $"显示前 {result.Games.Count} 条结果，可用更完整的标题缩小范围。"
-                : $"找到 {result.Games.Count} 条结果";
+                    : $"找到 {result.Games.Count} 条结果";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested || _closed)
         {
@@ -262,22 +278,137 @@ public partial class AddGameWindow : Window
     {
         var row = SearchResults.SelectedItem as VndbSearchRow;
         Details.Content = row;
+        GameDescription.Text = row?.Description;
         DetailsHint.IsVisible = row is null;
+        DetailsScroll.IsVisible = row is not null;
         DetailsScroll.Offset = default;
         SaveError.IsVisible = false;
         UpdateActions();
-        _ = ShowCoverAsync(row?.Game.CoverThumbnail);
+        ShowArtwork(row?.Game);
     }
 
-    private async Task ShowCoverAsync(Uri? thumbnail)
+    private void ArrangeDetailHeader(object? sender, SizeChangedEventArgs e)
     {
-        ClearCover();
-        if (_closed || !SearchStep.IsVisible || thumbnail is null || _downloadCover is null)
+        bool stack = e.NewSize.Width < 370;
+        Grid.SetColumn(Details, stack ? 0 : 1);
+        Grid.SetColumnSpan(Details, stack ? 2 : 1);
+        Grid.SetRow(Details, stack ? 1 : 0);
+        CoverFrame.Margin = stack ? new Thickness(0, 0, 0, 12) : new Thickness(0, 0, 16, 0);
+    }
+
+    private void ShowArtwork(VndbGame? game)
+    {
+        _ = ShowCoverAsync(game);
+        _ = ShowGalleryAsync(game);
+    }
+
+    private async Task ShowGalleryAsync(VndbGame? game)
+    {
+        ClearGallery();
+        if (_closed || !SearchStep.IsVisible || game is null || _getGallery is null || _downloadCover is null)
             return;
 
         using var request = new CancellationTokenSource();
-        _coverRequest = request;
+        _galleryRequest = request;
+        GalleryStatus.IsVisible = true;
+        GalleryStatus.Text = "正在加载图片…";
+        try
+        {
+            var result = await _getGallery(game, request.Token);
+            if (_galleryRequest != request)
+                return;
+
+            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, _downloadCover)).ToArray();
+            GalleryScroll.IsVisible = result.Images.Count > 0;
+            GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
+            GalleryStatus.Text = result.IsIncomplete
+                ? result.Images.Count == 0 ? "图片暂不可用。" : "部分图片暂不可用。"
+                : "VNDB 暂无截图或发行版图片。";
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
+                                          or JsonException or ArgumentException or InvalidOperationException)
+        {
+            if (_galleryRequest == request)
+                GalleryStatus.Text = "图片暂不可用。";
+        }
+        finally
+        {
+            if (_galleryRequest == request)
+                _galleryRequest = null;
+        }
+    }
+
+    private void ClearGallery()
+    {
+        var request = _galleryRequest;
+        _galleryRequest = null;
+        request?.Cancel();
+        GalleryImages.ItemsSource = null;
+        GalleryScroll.IsVisible = false;
+        GalleryScroll.Offset = default;
+        GalleryStatus.IsVisible = false;
+    }
+
+    private async void PreviewCover(object? sender, RoutedEventArgs e) =>
+        await OpenImagePreviewAsync(sender as Button, selected: null);
+
+    private async void PreviewGalleryImage(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: VndbArtworkTile tile } button)
+            await OpenImagePreviewAsync(button, tile);
+    }
+
+    private async Task OpenImagePreviewAsync(Button? button, VndbArtworkTile? selected)
+    {
+        if (_closed || _downloadCover is null || _downloadOriginal is null
+            || SearchResults.SelectedItem is not VndbSearchRow row)
+            return;
+
+        var images = new List<VndbPreviewImage>();
+        int index = -1;
+        if (row.Game.CoverThumbnail is not null || row.Game.CoverOriginal is not null)
+        {
+            images.Add(new("游戏封面", row.Game.CoverThumbnail, row.Game.CoverOriginal));
+            if (selected is null)
+                index = 0;
+        }
+
+        foreach (var tile in GalleryImages.Items.OfType<VndbArtworkTile>())
+        {
+            if (ReferenceEquals(tile, selected))
+                index = images.Count;
+            images.Add(new(tile.Label, tile.Artwork.Thumbnail, tile.Artwork.Original));
+        }
+        if (index < 0)
+            return;
+
+        var preview = new VndbImagePreviewWindow(images, index, _downloadCover, _downloadOriginal)
+        {
+            Width = Math.Clamp(Bounds.Width - 64, 320, 1100),
+            Height = Math.Clamp(Bounds.Height - 56, 250, 720),
+            RequestedThemeVariant = ActualThemeVariant
+        };
+        await preview.ShowDialog(this);
+        if (!_closed)
+            button?.Focus();
+    }
+
+    private async Task ShowCoverAsync(VndbGame? game)
+    {
+        ClearCover();
+        if (_closed || !SearchStep.IsVisible || game is null
+            || (game.CoverThumbnail is null && game.CoverOriginal is null) || _downloadCover is null)
+            return;
+
         CoverFrame.IsVisible = CoverStatus.IsVisible = true;
+        if (game.CoverThumbnail is not { } thumbnail)
+        {
+            CoverStatus.Text = "点击查看封面";
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        _coverRequest = request;
         CoverStatus.Text = "正在加载封面…";
         try
         {
@@ -299,7 +430,7 @@ public partial class AddGameWindow : Window
             }
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
-            or ArgumentException or InvalidOperationException or NotSupportedException)
+                                          or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             if (_coverRequest == request)
                 CoverStatus.Text = "封面暂不可用";

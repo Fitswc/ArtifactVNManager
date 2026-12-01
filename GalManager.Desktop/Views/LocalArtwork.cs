@@ -22,10 +22,11 @@ public sealed class LocalArtwork : Image
 
     public int DecodeWidth { get; set; } = 480;
     public bool LoadInViewport { get; set; }
+    public bool CacheThumbnail { get; set; }
 
     private bool _inViewport;
     private int _request;
-    private Bitmap? _bitmap;
+    private IDisposable? _bitmapOwner;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -70,22 +71,33 @@ public sealed class LocalArtwork : Image
             return;
 
         var width = DecodeWidth;
+        if (CacheThumbnail)
+        {
+            var lease = await LocalThumbnailCache.GetAsync(path, width);
+            if (request == _request)
+                Swap(lease?.Bitmap, lease);
+            else
+                lease?.Dispose();
+            return;
+        }
+
         var bitmap = await Task.Run(() => Decode(path, width));
         if (request == _request)
-            Swap(bitmap);
+            Swap(bitmap, bitmap);
         else
             bitmap?.Dispose();
     }
 
-    private void Swap(Bitmap? next)
+    private void Swap(Bitmap? next, IDisposable? owner = null)
     {
-        var previous = _bitmap;
-        _bitmap = next;
-        Source = next;
+        var previous = _bitmapOwner;
+        _bitmapOwner = owner;
+        if (Source != next)
+            Source = next;
         previous?.Dispose();
     }
 
-    private static Bitmap? Decode(string path, int width)
+    internal static Bitmap? Decode(string path, int width)
     {
         try
         {

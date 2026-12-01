@@ -12,4 +12,7 @@ public sealed record GameDraft(
     string? InstallDirectory = null,
     string? ExecutablePath = null,
     string? LaunchArguments = null,
-    string Status = "want_to_play");
+    string Status = "want_to_play",
+    string? WalkthroughPath = null,
+    string? MonitoredProcessName = null,
+    string? MetadataLanguage = null);

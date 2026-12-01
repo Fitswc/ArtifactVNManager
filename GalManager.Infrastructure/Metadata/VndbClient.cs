@@ -5,6 +5,8 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,12 +17,16 @@ namespace GalManager.Infrastructure.Metadata;
 public sealed class VndbClient(HttpClient httpClient)
 {
     private static readonly Uri VisualNovels = new("https://api.vndb.org/kana/vn");
+    private static readonly Uri Releases = new("https://api.vndb.org/kana/release");
     private const int MaxThumbnailBytes = 1024 * 1024;
+    private const int MaxOriginalBytes = 16 * 1024 * 1024;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = RequestTimeout
     };
+
     private static VndbJsonContext Json => VndbJsonContext.Default;
 
     public VndbClient() : this(SharedClient)
@@ -30,8 +36,8 @@ public sealed class VndbClient(HttpClient httpClient)
     public async Task<VndbSearchResult> SearchAsync(string title, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        var query = new VndbQuery(["search", "=", title.Trim()],
-            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image.thumbnail",
+        var query = new VndbQuery(new JsonArray("search", "=", title.Trim()),
+            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image{thumbnail,url}",
             "searchrank", 30);
         using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
             .ConfigureAwait(false);
@@ -49,21 +55,86 @@ public sealed class VndbClient(HttpClient httpClient)
         return new VndbSearchResult(games, page.More);
     }
 
-    public async Task<byte[]> DownloadCoverAsync(Uri thumbnail, CancellationToken cancellationToken)
+    public async Task<VndbArtworkGallery> GetGalleryAsync(string gameId, Uri? coverThumbnail, CancellationToken cancellationToken)
     {
-        if (!IsVndbThumbnail(thumbnail))
-            throw new ArgumentException("VNDB 封面地址无效。", nameof(thumbnail));
+        if (!IsVisualNovelId(gameId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        request.CancelAfter(RequestTimeout);
+        var screenshots = ReadGalleryAsync(VisualNovels, new JsonArray("id", "=", gameId),
+            "screenshots{thumbnail,url}", 1, gameId, request.Token);
+        var releaseFilter = new JsonArray("and",
+            new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null));
+        var releases = ReadGalleryAsync(Releases, releaseFilter, "images{thumbnail,url,type,vn}", 100, gameId, request.Token);
+        var sources = await Task.WhenAll(screenshots, releases).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var images = sources.SelectMany(source => source.Images)
+            .Where(image => image.Thumbnail != coverThumbnail).DistinctBy(image => image.Thumbnail).ToArray();
+        return new(images, sources.Any(source => source.IsIncomplete));
+    }
+
+    private async Task<VndbArtworkGallery> ReadGalleryAsync(Uri endpoint, JsonArray filters, string fields, int pageSize,
+        string gameId, CancellationToken cancellationToken)
+    {
+        var images = new List<VndbArtwork>();
+        try
+        {
+            for (int page = 1;; page++)
+            {
+                var query = new VndbQuery(filters, fields, "id", pageSize, page);
+                using var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, cancellationToken)
+                    .ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                var result = await response.Content.ReadFromJsonAsync(Json.VndbArtworkPage, cancellationToken).ConfigureAwait(false);
+                if (result?.Results is not { Length: > 0 } entries)
+                    return new(images, result?.Results is null || result.More);
+
+                foreach (var entry in entries)
+                {
+                    foreach (var image in entry.Screenshots ?? entry.Images ?? [])
+                    {
+                        if ((image.Vn is null || image.Vn == gameId)
+                            && ParseImageUri(image.Thumbnail) is { } thumbnail)
+                            images.Add(new(thumbnail, endpoint == VisualNovels ? null : image.Type ?? "release",
+                                ParseImageUri(image.Url)));
+                    }
+                }
+                if (!result.More || endpoint == VisualNovels)
+                    return new(images, false);
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or JsonException or IOException)
+        {
+            return new(images, true);
+        }
+    }
+
+    public Task<byte[]> DownloadCoverAsync(Uri thumbnail, CancellationToken cancellationToken) =>
+        DownloadImageAsync(thumbnail, MaxThumbnailBytes, cancellationToken);
+
+    public Task<byte[]> DownloadOriginalAsync(Uri original, CancellationToken cancellationToken) =>
+        DownloadImageAsync(original, MaxOriginalBytes, cancellationToken);
+
+    private async Task<byte[]> DownloadImageAsync(Uri address, int maxBytes, CancellationToken cancellationToken)
+    {
+        if (!IsVndbImage(address))
+            throw new ArgumentException("VNDB 图片地址无效。", nameof(address));
 
         using var download = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         download.CancelAfter(RequestTimeout);
-        using var response = await httpClient.GetAsync(thumbnail, HttpCompletionOption.ResponseHeadersRead, download.Token)
+        using var response = await httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, download.Token)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        await response.Content.LoadIntoBufferAsync(MaxThumbnailBytes, download.Token).ConfigureAwait(false);
+        await response.Content.LoadIntoBufferAsync(maxBytes, download.Token).ConfigureAwait(false);
         return await response.Content.ReadAsByteArrayAsync(download.Token).ConfigureAwait(false);
     }
 
-    private static bool IsVndbThumbnail(Uri uri) =>
+    private static Uri? ParseImageUri(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && IsVndbImage(uri) ? uri : null;
+
+    private static bool IsVndbImage(Uri uri) =>
         uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.IdnHost == "t.vndb.org"
         && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
@@ -83,23 +154,53 @@ public sealed class VndbClient(HttpClient httpClient)
 
         return new VndbGame(entry.Id!, entry.Title!, original, chinese,
             developer.Length == 0 ? null : developer, date, rating, entry.Description,
-            Uri.TryCreate(entry.Image?.Thumbnail, UriKind.Absolute, out var thumbnail) && IsVndbThumbnail(thumbnail)
-                ? thumbnail : null);
+            ParseImageUri(entry.Image?.Thumbnail), ParseImageUri(entry.Image?.Url));
     }
 }
 
 public sealed record VndbSearchResult(IReadOnlyList<VndbGame> Games, bool More);
 
-internal sealed record VndbQuery(string[] Filters, string Fields, string Sort, int Results);
+public sealed record VndbArtwork(Uri Thumbnail, string? ReleaseType = null, Uri? Original = null);
+
+public sealed record VndbArtworkGallery(IReadOnlyList<VndbArtwork> Images, bool IsIncomplete);
+
+internal sealed record VndbQuery(
+    JsonArray Filters,
+    string Fields,
+    string Sort,
+    int Results,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Page = null);
+
 internal sealed record VndbPage(VndbEntry[]? Results, bool More);
-internal sealed record VndbEntry(string? Id, string? Title, [property: JsonPropertyName("alttitle")] string? AltTitle,
-    VndbTitle[]? Titles, VndbDeveloper[]? Developers, string? Released, double? Rating, string? Description, VndbImage? Image);
-internal sealed record VndbImage(string? Thumbnail);
+
+internal sealed record VndbArtworkPage(VndbArtworkEntry[]? Results, bool More);
+
+internal sealed record VndbArtworkEntry(VndbArtworkImage[]? Screenshots, VndbArtworkImage[]? Images);
+
+internal sealed record VndbArtworkImage(string? Thumbnail, string? Type, string? Vn, string? Url);
+
+internal sealed record VndbEntry(
+    string? Id,
+    string? Title,
+    [property: JsonPropertyName("alttitle")]
+    string? AltTitle,
+    VndbTitle[]? Titles,
+    VndbDeveloper[]? Developers,
+    string? Released,
+    double? Rating,
+    string? Description,
+    VndbImage? Image);
+
+internal sealed record VndbImage(string? Thumbnail, string? Url);
+
 internal sealed record VndbTitle(string? Lang, string? Title, bool Main);
+
 internal sealed record VndbDeveloper(string? Name);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(VndbQuery))]
 [JsonSerializable(typeof(VndbPage))]
+[JsonSerializable(typeof(VndbArtworkPage))]
 [JsonSerializable(typeof(VndbGame))]
 internal partial class VndbJsonContext : JsonSerializerContext;

@@ -9,8 +9,7 @@
         Icon="/Assets/avalonia-logo.ico"
         Title="GalManager"
         Width="1400" Height="950" MinWidth="678" MinHeight="460"
-        Classes="shell" TransparencyLevelHint="Mica, None"
-        TransparencyBackgroundFallback="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        Classes="mica"
         RequestedThemeVariant="{Binding Theme}">
     <Window.Resources>
         <ResourceDictionary>
@@ -49,16 +48,16 @@
                 </Style>
             </ControlTheme>
             <ControlTheme x:Key="SidebarActivityRing" TargetType="ProgressBar">
-                <Setter Property="Width" Value="36" />
-                <Setter Property="Height" Value="36" />
+                <Setter Property="Width" Value="26" />
+                <Setter Property="Height" Value="26" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
                 <Setter Property="Template">
                     <ControlTemplate>
                         <Panel Background="Transparent">
-                            <Ellipse Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="2.5" />
-                            <Border x:Name="PART_Indicator" MinWidth="36">
+                            <Ellipse Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="2" />
+                            <Border x:Name="PART_Indicator" MinWidth="{TemplateBinding Width}">
                                 <Ellipse x:Name="ActivityArc" Stroke="{DynamicResource AccentFillColorDefaultBrush}"
-                                         StrokeThickness="2.5" StrokeDashArray="10,34" StrokeLineCap="Round"
+                                         StrokeThickness="2" StrokeDashArray="10,34" StrokeLineCap="Round"
                                          RenderTransformOrigin="50%,50%" IsVisible="{TemplateBinding IsIndeterminate}">
                                     <Ellipse.RenderTransform>
                                         <RotateTransform />
@@ -92,15 +91,55 @@
                     </ControlTemplate>
                 </Setter>
             </ControlTheme>
+            <DataTemplate x:Key="LibraryListTemplate" x:DataType="vm:GameCard">
+                <Border Classes="libraryListRow" Padding="10,0" CornerRadius="4" BorderThickness="2">
+                    <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"
+                                   VerticalAlignment="Center" FontWeight="Medium" />
+                        <TextBlock Grid.Column="1" Text="{Binding Developer}" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Developer}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding PlayStatus}" Classes="secondary" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="3" Text="{Binding Installation}" Classes="secondary" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="4" Text="{Binding Rating}" VerticalAlignment="Center" TextAlignment="Right" />
+                    </Grid>
+                </Border>
+            </DataTemplate>
+            <DataTemplate x:Key="LibraryCoverTemplate" x:DataType="vm:GameCard">
+                <StackPanel Spacing="6">
+                    <Border Height="208" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+                            Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+                        <Panel>
+                            <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="25" Height="25"
+                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="300"
+                                                LoadInViewport="True" CacheThumbnail="True" Stretch="UniformToFill" />
+                            <Border Classes="coverOutline" BorderThickness="2" CornerRadius="{DynamicResource OverlayCornerRadius}"
+                                    IsHitTestVisible="False" />
+                            <Panel IsVisible="{Binding IsNonLocal}" IsHitTestVisible="False">
+                                <Border IsVisible="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).DistinguishNonLocalGames}"
+                                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                        CornerRadius="5" Padding="6,3" Margin="7"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <TextBlock Text="非本地" FontSize="11" />
+                                </Border>
+                            </Panel>
+                            <Border IsVisible="{Binding HasMissingPath}" IsHitTestVisible="False"
+                                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                    CornerRadius="5" Padding="6,3" Margin="7" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+                                <TextBlock Text="路径失效" FontSize="11" />
+                            </Border>
+                        </Panel>
+                    </Border>
+                    <TextBlock Text="{Binding Title}" FontSize="14" Height="40" TextWrapping="Wrap"
+                               MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                    <TextBlock Text="{Binding PlayStatus}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               IsVisible="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).ShowLibraryPlayStatus}" />
+                </StackPanel>
+            </DataTemplate>
         </ResourceDictionary>
     </Window.Resources>
     <Window.Styles>
-        <Style Selector="Window.shell">
-            <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
-        </Style>
-        <Style Selector="Window.shell[ActualTransparencyLevel=Mica]">
-            <Setter Property="Background" Value="Transparent" />
-        </Style>
         <Style Selector="Border.railIndicator">
             <Setter Property="Width" Value="3" />
             <Setter Property="Height" Value="16" />
@@ -138,7 +177,7 @@
             </Setter>
         </Style>
         <Style Selector="Grid.librarySearchSlot.expanded">
-            <Setter Property="Width" Value="168" />
+            <Setter Property="Width" Value="200" />
         </Style>
         <Style Selector="Grid.librarySearchSlot > Button, Grid.librarySearchSlot > TextBox">
             <Setter Property="Transitions">
@@ -160,6 +199,12 @@
             <Setter Property="Width" Value="17" />
             <Setter Property="Height" Value="17" />
             <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ListBox#LibraryGrid">
+            <Setter Property="ItemTemplate" Value="{StaticResource LibraryCoverTemplate}" />
+        </Style>
+        <Style Selector="ListBox#LibraryGrid.listView">
+            <Setter Property="ItemTemplate" Value="{StaticResource LibraryListTemplate}" />
         </Style>
     </Window.Styles>
     <Grid ColumnDefinitions="77,*">
@@ -248,7 +293,7 @@
                                             <TextBlock Text="过滤" VerticalAlignment="Center" />
                                         </StackPanel>
                                         <Button.Flyout>
-                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                            <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="PopulateLibraryFilters">
                                                 <MenuItem Header="全部游戏" ToggleType="Radio" GroupName="LibraryFilter"
                                                           Command="{Binding SetLibraryFilterCommand}"
                                                           CommandParameter="{x:Static vm:LibraryInstallationFilter.All}"
@@ -265,6 +310,10 @@
                                                           Command="{Binding SetLibraryFilterCommand}"
                                                           CommandParameter="{x:Static vm:LibraryInstallationFilter.MissingPath}"
                                                           IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.MissingPath}}" />
+                                                <Separator />
+                                                <MenuItem x:Name="LibraryStatusFilter" Header="游玩状态" />
+                                                <MenuItem x:Name="LibraryRatingFilter" Header="评分" />
+                                                <MenuItem x:Name="LibraryTagFilter" Header="标签" />
                                             </MenuFlyout>
                                         </Button.Flyout>
                                     </Button>
@@ -290,6 +339,10 @@
                                                           Command="{Binding SetLibrarySortCommand}"
                                                           CommandParameter="{x:Static vm:LibrarySortOrder.Title}"
                                                           IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Title}}" />
+                                                <MenuItem Header="最近添加" ToggleType="Radio" GroupName="LibrarySort"
+                                                          Command="{Binding SetLibrarySortCommand}"
+                                                          CommandParameter="{x:Static vm:LibrarySortOrder.Added}"
+                                                          IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Added}}" />
                                                 <MenuItem Header="评分从高到低" ToggleType="Radio" GroupName="LibrarySort"
                                                           Command="{Binding SetLibrarySortCommand}"
                                                           CommandParameter="{x:Static vm:LibrarySortOrder.Rating}"
@@ -301,32 +354,42 @@
                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconMoreHorizontalRegular}" />
                                         <Button.Flyout>
                                             <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                <MenuItem Header="批量扫描游戏…" Click="ScanLibrary">
+                                                    <MenuItem.Icon>
+                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFolderOpenRegular}"
+                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                    </MenuItem.Icon>
+                                                </MenuItem>
+                                                <MenuItem Header="刷新游戏库" Click="RefreshLibrary" />
                                                 <MenuItem Header="批量管理" Click="BeginLibraryBatch">
                                                     <MenuItem.Icon>
                                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconTaskListSquareLtrRegular}"
-                                                              Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                                 <Separator />
+                                                <MenuItem Header="列表视图" ToggleType="CheckBox"
+                                                          IsChecked="{Binding IsLibraryListView, Mode=OneWay}"
+                                                          Command="{Binding ToggleLibraryListViewCommand}" />
                                                 <MenuItem Header="显示游玩状态" ToggleType="CheckBox"
                                                           IsChecked="{Binding ShowLibraryPlayStatus, Mode=TwoWay}">
                                                     <MenuItem.Icon>
                                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconEyeRegular}"
-                                                              Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                                 <MenuItem Header="虚化显示非本地游戏" ToggleType="CheckBox"
                                                           IsChecked="{Binding DistinguishNonLocalGames, Mode=TwoWay}">
                                                     <MenuItem.Icon>
                                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconCloudRegular}"
-                                                              Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                                 <MenuItem Header="显示非本地游戏" ToggleType="CheckBox"
                                                           IsChecked="{Binding ShowNonLocalGames, Mode=TwoWay}">
                                                     <MenuItem.Icon>
                                                         <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFilterRegular}"
-                                                              Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                             </MenuFlyout>
@@ -350,23 +413,37 @@
 
                 <views:HomeView Grid.Row="1" IsVisible="{Binding IsHome}" Margin="24,0,24,0" />
 
-                <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}" Margin="24,12,24,0">
-                    <Border IsVisible="{Binding !HasDisplayedGames}" VerticalAlignment="Top"
+                <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}" Margin="24,12,24,0" RowDefinitions="Auto,*">
+                    <Border Grid.Row="1" IsVisible="{Binding !HasDisplayedGames}" VerticalAlignment="Top"
                             MinHeight="196" Classes="surfaceCard" Padding="24">
                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                             <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="24" Height="24"
-                                      HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                      HorizontalAlignment="Center"
+                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock Text="{Binding EmptyTitle}" Classes="sectionTitle" TextWrapping="Wrap" TextAlignment="Center" />
                             <TextBlock Text="{Binding EmptyDescription}" Classes="secondary" TextWrapping="Wrap"
                                        TextAlignment="Center" />
                         </StackPanel>
                     </Border>
-                    <ListBox x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
+                    <Panel IsVisible="{Binding HasDisplayedGames}">
+                        <Border IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4" Padding="12,8"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
+                            <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
+                                <TextBlock Text="游戏" Classes="secondary" />
+                                <TextBlock Grid.Column="1" Text="开发商" Classes="secondary" />
+                                <TextBlock Grid.Column="2" Text="游玩状态" Classes="secondary" />
+                                <TextBlock Grid.Column="3" Text="安装状态" Classes="secondary" />
+                                <TextBlock Grid.Column="4" Text="评分" Classes="secondary" TextAlignment="Right" />
+                            </Grid>
+                        </Border>
+                    </Panel>
+                    <ListBox Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
                              IsVisible="{Binding HasDisplayedGames}" ItemContainerTheme="{StaticResource LibraryCoverItem}"
+                             Classes.listView="{Binding IsLibraryListView}"
                              SelectedItem="{Binding SelectedLibraryGame, Mode=TwoWay}"
                              SelectionChanged="UpdateLibraryBatchActions" ContextRequested="OpenGameContextMenu"
                              Background="Transparent" BorderThickness="0" Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="游戏库封面">
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="游戏库">
                         <ListBox.Styles>
                             <Style Selector="ListBoxItem:pointerover Border.coverOutline">
                                 <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
@@ -374,41 +451,19 @@
                             <Style Selector="ListBoxItem:focus-visible Border.coverOutline, ListBoxItem:selected Border.coverOutline">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                             </Style>
+                            <Style Selector="ListBoxItem:pointerover Border.libraryListRow">
+                                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            </Style>
+                            <Style Selector="ListBoxItem:focus-visible Border.libraryListRow, ListBoxItem:selected Border.libraryListRow">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            </Style>
                         </ListBox.Styles>
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <WrapPanel ItemWidth="150" ItemSpacing="30" LineSpacing="36" />
+                                <views:LibraryItemsPanel
+                                    IsListView="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).IsLibraryListView}" />
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="vm:GameCard">
-                                <StackPanel Spacing="6">
-                                    <Border Height="208" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
-                                            Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
-                                        <Panel>
-                                            <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="25" Height="25"
-                                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="300"
-                                                                LoadInViewport="True" Stretch="UniformToFill" />
-                                            <Border Classes="coverOutline" BorderThickness="2" CornerRadius="{DynamicResource OverlayCornerRadius}"
-                                                    IsHitTestVisible="False" />
-                                            <Panel IsVisible="{Binding IsNonLocal}" IsHitTestVisible="False">
-                                                <Border IsVisible="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).DistinguishNonLocalGames}"
-                                                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                                                        CornerRadius="5" Padding="6,3" Margin="7"
-                                                        HorizontalAlignment="Right" VerticalAlignment="Top">
-                                                    <TextBlock Text="非本地" FontSize="11" />
-                                                </Border>
-                                            </Panel>
-                                        </Panel>
-                                    </Border>
-                                    <TextBlock Text="{Binding Title}" FontSize="14" Height="40" TextWrapping="Wrap"
-                                               MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
-                                    <TextBlock Text="{Binding PlayStatus}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               IsVisible="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).ShowLibraryPlayStatus}" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
                     </ListBox>
                 </Grid>
 
@@ -441,10 +496,13 @@
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                                 <StackPanel Spacing="4" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{Binding Info.Description}" Classes="secondary" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding Info.Description}" Classes="secondary"
+                                                               TextWrapping="Wrap" />
                                                 </StackPanel>
-                                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                                              IsEnabled="{Binding !IsChanging}" OnContent="" OffContent=""
+                                                <ToggleSwitch Grid.Column="1"
+                                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                              IsEnabled="{Binding !IsChanging}" OnContent=""
+                                                              OffContent=""
                                                               AutomationProperties.Name="{Binding Info.Name}" />
                                             </Grid>
                                         </Border>
@@ -457,6 +515,8 @@
 
                 <StackPanel Grid.Row="2" Spacing="4" Margin="24,0,24,0">
                     <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
+                    <TextBlock Text="{Binding LibraryNotice}" Classes="secondary" IsVisible="{Binding IsLibrary}"
+                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     <TextBlock Text="{Binding Error}" Classes="error" TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>

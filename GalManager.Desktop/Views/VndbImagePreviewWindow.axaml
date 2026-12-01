@@ -1,0 +1,40 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="GalManager.Views.VndbImagePreviewWindow"
+        Title="图片预览" Width="1020" Height="620" MinWidth="320" MinHeight="250"
+        Classes="mica"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="16" RowDefinitions="Auto,*" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <TextBlock x:Name="ImageLabel" Classes="sectionTitle" />
+                <TextBlock x:Name="ImagePosition" Classes="secondary" VerticalAlignment="Center"
+                           AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+            <StackPanel x:Name="PreviewActions" Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <Button x:Name="PreviousButton" Classes="quiet" Click="Previous" AutomationProperties.Name="上一张"
+                        ToolTip.Tip="上一张（←）">
+                    <PathIcon Data="{DynamicResource FluentIconChevronLeftRegular}" Width="18" Height="18" />
+                </Button>
+                <Button x:Name="NextButton" Classes="quiet" Click="Next" AutomationProperties.Name="下一张"
+                        ToolTip.Tip="下一张（→）">
+                    <PathIcon Data="{DynamicResource FluentIconChevronRightRegular}" Width="18" Height="18" />
+                </Button>
+                <Button x:Name="CloseButton" Classes="quiet" Click="Dismiss" IsCancel="True"
+                        AutomationProperties.Name="关闭预览" ToolTip.Tip="关闭（Esc）">
+                    <PathIcon Data="{DynamicResource FluentIconDismissRegular}" Width="18" Height="18" />
+                </Button>
+            </StackPanel>
+        </Grid>
+        <Border Grid.Row="1" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+                Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+            <Panel>
+                <Image x:Name="FullImage" Stretch="Uniform" Margin="8"
+                       AutomationProperties.Name="{Binding #ImageLabel.Text}" />
+                <TextBlock x:Name="PreviewStatus" Classes="secondary" HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           AutomationProperties.LiveSetting="Polite" />
+            </Panel>
+        </Border>
+    </Grid>
+</Window>
