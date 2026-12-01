@@ -23,6 +23,9 @@ public sealed class VndbScraper(VndbClient client) : IMetadataScraper
     public Task<VndbArtworkGallery> GetGalleryAsync(ScrapedGame game, CancellationToken cancellationToken) =>
         client.GetGalleryAsync(game.Id, game.CoverThumbnail, cancellationToken);
 
+    public Task<byte[]?> GetBackdropAsync(string gameId, CancellationToken cancellationToken) =>
+        client.GetBackdropAsync(gameId, cancellationToken);
+
     public Task<byte[]> DownloadImageAsync(Uri address, bool original, CancellationToken cancellationToken) =>
         original ? client.DownloadOriginalAsync(address, cancellationToken)
             : client.DownloadCoverAsync(address, cancellationToken);

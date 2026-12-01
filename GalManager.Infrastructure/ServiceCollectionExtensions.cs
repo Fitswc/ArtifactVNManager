@@ -14,7 +14,6 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(paths);
         services.AddSingleton<LocalDatabases>();
         services.AddSingleton<GameRepository>();
-        services.AddSingleton<MarkdownNoteService>();
         services.AddSingleton(_ => new VndbClient());
         services.AddSingleton<VndbScraper>();
         services.AddSingleton(_ => new BangumiScraper());

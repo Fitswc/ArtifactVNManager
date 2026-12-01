@@ -103,7 +103,7 @@ public sealed class LocalArtwork : Image
     {
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             return Bitmap.DecodeToWidth(stream, width);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)

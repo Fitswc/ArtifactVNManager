@@ -150,49 +150,114 @@ public sealed class DesktopApplicationTests
     });
 
     [Fact]
-    public Task GameDetailsFillsTheLibraryPaneAndSavesNotes() => RunAsync(async desktop =>
+    public Task BatchSelectionResetsAfterRemovingEveryGame() => RunAsync(async desktop =>
     {
         desktop.Model.OpenLibraryCommand.Execute(null);
-        desktop.Model.SearchText = "朝露";
-        var library = Control<ListBox>(desktop.Window, "LibraryGrid");
-        library.SelectedIndex = 0;
-        library.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+        var count = Control<TextBlock>(desktop.Window, "LibraryBatchCount");
+        var edit = Control<Button>(desktop.Window, "LibraryBatchEdit");
+        var remove = Control<Button>(desktop.Window, "LibraryBatchRemove");
+        var batch = Control<StackPanel>(desktop.Window, "LibraryBatchActions");
+        var flyout = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
+        var manage = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量管理"));
 
-        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
-        GameDetailsView? details = null;
-        await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
-            "game details page");
-        var page = Assert.IsType<GameDetailsView>(details);
-        Assert.False(library.IsEffectivelyVisible);
-        Assert.Equal(1, Grid.GetColumn(host));
-        var title = Control<TextBlock>(page, "DetailTitle");
-        Assert.Equal("朝露", title.Text);
-        Assert.Contains(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
-            control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "主导航");
-        Click(Assert.Single(page.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "显示原名")));
-        Assert.Equal("Daybreak", title.Text);
+        manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        grid.SelectAll();
+        Assert.Equal("已选 3 项", count.Text);
+        Click(remove);
+        Window? dialog = null;
+        await desktop.WaitUntilAsync(() => (dialog = desktop.Window.OwnedWindows
+            .SingleOrDefault(window => window.Title == "从库中移除游戏")) is not null, "batch removal confirmation");
+        Click(Assert.Single(dialog!.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "从库中移除")));
+        await desktop.WaitUntilAsync(() => grid.Items.Count == 0, "library emptied after removal");
+        Assert.Equal("已选 0 项", count.Text);
+        Assert.False(remove.IsEnabled);
 
-        desktop.Window.Width = desktop.Window.MinWidth;
-        foreach (var theme in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+        Click(Assert.Single(batch.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "完成")));
+        manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.True(batch.IsEffectivelyVisible);
+        Assert.Equal("已选 0 项", count.Text);
+        Assert.False(edit.IsEnabled);
+        Assert.False(remove.IsEnabled);
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("甲"));
+        desktop.Games.Add(new GameDraft("乙"));
+        desktop.Games.Add(new GameDraft("丙"));
+    });
+
+    [Fact]
+    public Task GameDetailsFillsTheLibraryPaneAndShowsMetadata() => RunAsync(async desktop =>
         {
-            desktop.Model.Theme = theme;
-            await desktop.WaitUntilAsync(() => page.ActualThemeVariant == theme && host.Bounds.Width > 0
-                && Math.Abs(host.Bounds.Width - page.Bounds.Width) < 1, "full-width details at minimum window size");
-        }
-        var description = Control<SelectableTextBlock>(page, "DetailDescription");
-        var editor = Control<TextBox>(page, "DetailNoteEditor");
-        await desktop.WaitUntilAsync(() => description.Text == "测试游戏简介" && !editor.IsReadOnly, "stored description and note editor");
-        editor.Text = "# 游玩笔记";
-        Click(Control<Button>(page, "SaveDetailNote"));
-        await desktop.WaitUntilAsync(() => desktop.Model.GameDetails?.NoteMessage == "笔记已保存。", "note saved");
-        var game = Assert.Single(desktop.Model.LibraryGames);
-        Assert.Equal("# 游玩笔记", (await desktop.Model.ReadNoteAsync(game.Game.Id)).Text);
+            desktop.Model.OpenLibraryCommand.Execute(null);
+            desktop.Model.SearchText = "朝露";
+            var library = Control<ListBox>(desktop.Window, "LibraryGrid");
+            library.SelectedIndex = 0;
+            library.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
 
-        Click(Control<Button>(page, "BackToLibrary"));
-        Assert.True(library.IsEffectivelyVisible);
-        Assert.Equal("朝露", desktop.Model.SearchText);
-    }, seed: desktop => desktop.Games.Add(new GameDraft("朝露", OriginalTitle: "Daybreak"),
-        new VndbGame("v17", "朝露", "Daybreak", null, null, null, null, "测试游戏简介")));
+            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            GameDetailsView? details = null;
+            await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
+                "game details page");
+            var page = Assert.IsType<GameDetailsView>(details);
+            Assert.False(library.IsEffectivelyVisible);
+            Assert.Equal(1, Grid.GetColumn(host));
+            var title = Control<TextBlock>(page, "DetailTitle");
+            Assert.Equal("朝露", title.Text);
+            var hero = Control<Grid>(page, "DetailHero");
+            var scroll = Control<ScrollViewer>(page, "DetailScroll");
+            var backdrop = Control<Image>(page, "DetailBackdrop");
+            await desktop.WaitUntilAsync(() => backdrop is { Source: Bitmap, Bounds.Width: > 0 }
+                && Math.Abs(backdrop.Bounds.Width - hero.Bounds.Width) < 1
+                && Math.Abs(backdrop.Bounds.Height - scroll.Bounds.Height) < 1, "scraped details backdrop filling the viewport");
+            double titleTop = title.TranslatePoint(default, page)!.Value.Y;
+            Assert.InRange(titleTop, scroll.Bounds.Height * 0.30, scroll.Bounds.Height);
+            Assert.False(Assert.IsType<Canvas>(backdrop.Parent?.Parent).IsHitTestVisible);
+            Assert.Contains(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
+                control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "主导航");
+            Click(Assert.Single(page.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "显示原名")));
+            Assert.Equal("Daybreak", title.Text);
+
+            desktop.Window.Width = desktop.Window.MinWidth;
+            foreach (var theme in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+            {
+                desktop.Model.Theme = theme;
+                await desktop.WaitUntilAsync(() => page.ActualThemeVariant == theme && host.Bounds.Width > 0
+                    && Math.Abs(host.Bounds.Width - page.Bounds.Width) < 1, "full-width details at minimum window size");
+            }
+            var description = Control<SelectableTextBlock>(page, "DetailDescription");
+            await desktop.WaitUntilAsync(() => description.Text == "测试游戏简介", "stored description");
+            Assert.DoesNotContain(page.GetVisualDescendants().OfType<TextBox>(), box => AutomationProperties.GetName(box) == "游戏笔记");
+
+            Click(Control<Button>(page, "BackToLibrary"));
+            Assert.True(library.IsEffectivelyVisible);
+            Assert.Equal("朝露", desktop.Model.SearchText);
+        }, seed: desktop => desktop.Games.Add(new GameDraft("朝露", OriginalTitle: "Daybreak"),
+            new VndbGame("v17", "朝露", "Daybreak", null, null, null, null, "测试游戏简介")),
+        reply: async (request, token) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                Assert.Equal("https://api.vndb.org/kana/vn", request.RequestUri?.AbsoluteUri);
+                using var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+                Assert.Equal("v17", query.RootElement.GetProperty("filters")[2].GetString());
+                return Json("""
+                            {"results":[{"screenshots":[
+                                {"url":"https://t.vndb.org/sf/explicit.png","dims":[2560,1440],"sexual":1.5,"violence":0},
+                                {"url":"https://t.vndb.org/sf/portrait.png","dims":[2000,3000],"sexual":0,"violence":0},
+                                {"url":"https://t.vndb.org/sf/landscape.png","dims":[1920,1080],"sexual":0,"violence":0}
+                            ]}]}
+                            """);
+            }
+
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("https://t.vndb.org/sf/landscape.png", request.RequestUri?.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg=="))
+            };
+        });
 
     [Fact]
     public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => RunAsync(async desktop =>

@@ -8,7 +8,7 @@
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
         Title="GalManager"
-        Width="1400" Height="950" MinWidth="678" MinHeight="460"
+        Width="1600" Height="900" MinWidth="800" MinHeight="450"
         Classes="mica"
         RequestedThemeVariant="{Binding Theme}">
     <Window.Resources>
@@ -383,7 +383,7 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Column="1" IsVisible="{Binding !HasGameDetails}" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
+        <Border Grid.Column="1" IsVisible="{Binding ShowsStandardPage}" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
                 Background="{DynamicResource LayerFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
             <Grid RowDefinitions="Auto,*,Auto" Margin="0,0,0,16">
@@ -546,8 +546,6 @@
                     </StackPanel>
                 </StackPanel>
 
-                <views:HomeView Grid.Row="1" IsVisible="{Binding IsHome}" Margin="24,0,24,0" />
-
                 <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}" Margin="24,12,24,0" RowDefinitions="Auto,*">
                     <Border Grid.Row="1" IsVisible="{Binding !HasDisplayedGames}" VerticalAlignment="Top"
                             MinHeight="196" Classes="surfaceCard" Padding="24">
@@ -678,6 +676,12 @@
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
             </Grid>
+        </Border>
+        <Border Grid.Column="1" IsVisible="{Binding IsHomeShowcase}" Margin="0,8,8,8"
+                CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+                Background="{DynamicResource LayerFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+            <views:HomeView IsVisible="{Binding IsHomeShowcase}" />
         </Border>
         <ContentControl x:Name="GameDetailsHost" Grid.Column="1" IsVisible="{Binding HasGameDetails}"
                         Content="{Binding GameDetails}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">

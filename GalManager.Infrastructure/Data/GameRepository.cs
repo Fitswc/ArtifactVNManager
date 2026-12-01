@@ -100,16 +100,6 @@ public sealed class GameRepository(AppDataPaths paths)
         ArgumentException.ThrowIfNullOrWhiteSpace(metadata.Id);
     }
 
-    internal string ReadNotePath(string id)
-    {
-        using var connection = Open(SqliteOpenMode.ReadOnly);
-        using var command = connection.CreateCommand();
-        command.CommandText = LocalDatabases.ReadSql("read-library-note.sql");
-        command.Parameters.AddWithValue("$id", id);
-        return command.ExecuteScalar() as string
-            ?? throw new InvalidOperationException("找不到这条游戏记录。请刷新游戏库。");
-    }
-
     private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write,
         List<(string Path, string? Backup)>? replacements = null)
     {
@@ -181,7 +171,6 @@ public sealed class GameRepository(AppDataPaths paths)
         GameDraft game, string localStatus, ScrapedGame? metadata, byte[]? cover = null)
     {
         var id = Guid.NewGuid().ToString("N");
-        var notePath = $"notes/{id}_{SafeTitle(game.Title)}.md";
         if (cover is { Length: > 0 } && game.CoverPath is null)
         {
             string coverPath = $"cache/covers/{id}.img";
@@ -192,11 +181,9 @@ public sealed class GameRepository(AppDataPaths paths)
         command.Transaction = transaction;
         command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
         Bind(command, id, game, localStatus);
-        command.Parameters.AddWithValue("$notes", notePath);
         BindMetadataIdentity(command, metadata);
         command.ExecuteNonQuery();
 
-        CreateFile(Path.Combine(paths.RootDirectory, notePath), [], created);
         CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"),
             SerializeMetadata(metadata), created);
         return id;
@@ -446,13 +433,6 @@ public sealed class GameRepository(AppDataPaths paths)
     {
         if (status is not ("want_to_play" or "playing" or "completed" or "on_hold" or "dropped"))
             throw new ArgumentException("请选择有效的游玩状态。");
-    }
-
-    private static string SafeTitle(string title)
-    {
-        const string invalid = "<>:\"/\\|?*";
-        return string.Concat(title.EnumerateRunes().Take(48)
-            .Select(rune => rune.IsAscii && (rune.Value < 32 || invalid.Contains((char)rune.Value)) ? "_" : rune.ToString()));
     }
 
     private static void CreateFile(string path, byte[] content, List<string> created)

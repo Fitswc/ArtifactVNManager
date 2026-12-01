@@ -26,7 +26,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
-    private readonly MarkdownNoteService _notes;
     private readonly VndbScraper _vndbScraper;
     private readonly ScraperManager _scrapers;
     private readonly JsonConfigStore _config;
@@ -38,7 +37,6 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly SemaphoreSlim _settingsWrite = new(1);
     private readonly SemaphoreSlim _libraryViewUpdate = new(1);
     private readonly ObservableCollection<BackgroundNotification> _notifications = [];
-    private readonly Dictionary<string, GameDetailsViewModel> _detailDrafts = [];
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _libraryPlayStatus;
@@ -46,11 +44,10 @@ public sealed partial class MainViewModel : ViewModelBase
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, MarkdownNoteService notes, ScraperManager scrapers, VndbScraper vndbScraper)
+        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper)
     {
         _databases = databases;
         _gameRepository = gameRepository;
-        _notes = notes;
         _vndbScraper = vndbScraper;
         _scrapers = scrapers;
         _config = config;
@@ -81,7 +78,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSettings), nameof(IsLibrary), nameof(IsHome), nameof(IsOtherPage),
-        nameof(PageTitle), nameof(PageMessage), nameof(SelectedNavigation))]
+        nameof(PageTitle), nameof(PageMessage), nameof(SelectedNavigation), nameof(IsHomeShowcase), nameof(ShowsStandardPage))]
     public partial NavigationPage? SelectedPage { get; set; }
 
     [ObservableProperty] public partial string? SearchText { get; set; }
@@ -101,7 +98,7 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasGameDetails))]
+    [NotifyPropertyChangedFor(nameof(HasGameDetails), nameof(IsHomeShowcase), nameof(ShowsStandardPage))]
     public partial GameDetailsViewModel? GameDetails { get; private set; }
 
     public bool HasGameDetails => GameDetails is not null;
@@ -111,21 +108,13 @@ public sealed partial class MainViewModel : ViewModelBase
         if (GameDetails?.Card.Game.Id == card.Game.Id)
             return;
 
-        CloseGameDetails();
-        if (!_detailDrafts.Remove(card.Game.Id, out var details))
-            details = new GameDetailsViewModel(this, card, edit, search);
-
+        var details = new GameDetailsViewModel(this, card, edit, search);
         GameDetails = details;
         await details.RefreshAsync(card);
     }
 
     [RelayCommand]
-    private void CloseGameDetails()
-    {
-        if (GameDetails is { HasUnsavedNote: true } details)
-            _detailDrafts[details.Card.Game.Id] = details;
-        GameDetails = null;
-    }
+    private void CloseGameDetails() => GameDetails = null;
 
     partial void OnSelectedPageChanged(NavigationPage? value) => CloseGameDetails();
 
@@ -158,6 +147,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
     [ObservableProperty] public partial string? LibraryNotice { get; set; }
+    [ObservableProperty] public partial string? FeaturedDescription { get; private set; }
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
 
     [ObservableProperty]
@@ -192,6 +182,8 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool IsSettings => SelectedPage == _settingsPage;
     public bool IsLibrary => SelectedPage == _library;
     public bool IsHome => SelectedPage == _home;
+    public bool IsHomeShowcase => IsHome && !HasGameDetails;
+    public bool ShowsStandardPage => !IsHome && !HasGameDetails;
     public bool IsOtherPage => !IsHome && !IsLibrary && !IsSettings;
     public bool HasGames => LibraryGames.Count > 0;
     public bool HasDisplayedGames => DisplayedGames.Count > 0;
@@ -202,6 +194,30 @@ public sealed partial class MainViewModel : ViewModelBase
     public string? FeaturedRating => SelectedGame?.Rating;
     public bool HasFeaturedPlaytime => FeaturedPlaytime is not null;
     public bool HasFeaturedRating => FeaturedRating is not null;
+
+    partial void OnSelectedGameChanged(GameCard? value)
+    {
+        FeaturedDescription = null;
+        if (value is not null)
+            _ = LoadFeaturedDescriptionAsync(value);
+    }
+
+    private async Task LoadFeaturedDescriptionAsync(GameCard card)
+    {
+        try
+        {
+            string? description = await Task.Run(() => _gameRepository.ReadDescription(card.Game.Id), _shutdown);
+            if (SelectedGame == card && !_shutdown.IsCancellationRequested && !string.IsNullOrWhiteSpace(description))
+                FeaturedDescription = description;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Trace.TraceWarning($"无法读取主页游戏简介：{error.Message}");
+        }
+    }
     public string? HomeVideoPath => IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null;
     public bool HasHomeVideo => HomeVideoPath is not null;
     public string? HomeArtworkPath => HasHomeVideo ? SelectedGame?.HeroPath : HomeMediaPath ?? SelectedGame?.HeroPath;
@@ -386,14 +402,7 @@ public sealed partial class MainViewModel : ViewModelBase
     internal Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games) =>
         RunLibraryIoAsync("写入批量扫描结果", () => _gameRepository.AddScannedGamesWithMetadata(games));
 
-    internal Task<MarkdownNote> ReadNoteAsync(string id) => RunLibraryIoAsync("读取游戏笔记", () => _notes.Read(id));
-
     internal Task<string?> ReadDescriptionAsync(string id) => RunLibraryIoAsync("读取游戏简介", () => _gameRepository.ReadDescription(id));
-
-    internal Task<MarkdownNote> SaveNoteAsync(string id, MarkdownNote original, string text) =>
-        RunLibraryIoAsync("保存游戏笔记", () => _notes.Save(id, original, text));
-
-    internal Task OpenNoteAsync(string id) => RunLibraryIoAsync("打开游戏笔记", () => _notes.OpenInEditor(id));
 
     internal Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover) =>
         RunLibraryIoAsync("添加游戏", () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
@@ -471,6 +480,12 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationTokenSource cancellation) =>
         RunBackgroundAsync($"读取 VNDB 图库 · {game.Title}", token => _vndbScraper.GetGalleryAsync(game, token), cancellation);
+
+    internal async Task<byte[]?> ReadDetailsBackdropAsync(string vndbId, CancellationToken cancellationToken)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
+        return await _vndbScraper.GetBackdropAsync(vndbId, request.Token);
+    }
 
     internal async Task<string?> SyncVndbPlayStateAsync(LibraryGame game)
     {

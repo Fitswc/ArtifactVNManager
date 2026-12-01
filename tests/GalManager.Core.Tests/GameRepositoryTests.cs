@@ -27,9 +27,7 @@ public sealed class GameRepositoryTests : IDisposable
         var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
         Assert.Equal(id, game.Id);
         Assert.Equal("not_installed", game.LocalStatus);
-        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes"), "*.md"));
-        Assert.Equal($"{id}_海边_来信.md", Path.GetFileName(note));
-        Assert.Empty(File.ReadAllText(note));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         using var metadata = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
         Assert.Equal(JsonValueKind.Object, metadata.RootElement.ValueKind);
     }
@@ -83,8 +81,7 @@ public sealed class GameRepositoryTests : IDisposable
         var draft = new GameDraft("旧标题", Developer: "旧开发商", InstallDirectory: Paths.RootDirectory,
             ExecutablePath: executable, LaunchArguments: "--windowed", Status: "playing", MonitoredProcessName: "game");
         string id = repository.AddScrapedGame(draft, new ScrapedGame("bangumi", "13", draft.Title), [1]);
-        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
-        File.WriteAllText(note, "私人笔记");
+        string note = CreateLegacyNote(id, "私人笔记");
 
         byte[] cover = [3, 2, 1];
         repository.ApplyScrapedMetadata(id, new ScrapedGame("vndb", "v17", "新标题", OriginalTitle: "原名",
@@ -135,8 +132,7 @@ public sealed class GameRepositoryTests : IDisposable
         string id = repository.Add(new GameDraft("游戏", Rating: 8.5, Status: "playing"),
             new VndbGame("v17", "游戏", null, null, null, null, 9, "原始简介"));
         string before = File.ReadAllText(MetadataPath(id));
-        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
-        File.WriteAllText(note, "私人笔记");
+        string note = CreateLegacyNote(id, "私人笔记");
 
         Assert.Throws<InvalidOperationException>(() => repository.ApplyVndbPlayState(id, "v18", new VndbPlayState("dropped", 3)));
         Assert.Equal("playing", repository.ReadForEdit(id).Status);
@@ -157,8 +153,7 @@ public sealed class GameRepositoryTests : IDisposable
         var repository = Initialize();
         string executable = CreateExecutable();
         string id = repository.Add(new GameDraft("最初的标题", InstallDirectory: Paths.RootDirectory, ExecutablePath: executable));
-        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
-        File.WriteAllText(note, "# 个人笔记");
+        string note = CreateLegacyNote(id, "# 个人笔记");
         File.WriteAllText(MetadataPath(id), "{\"description\":\"现有简介\"}");
         using (var library = Open(Paths.LibraryDatabase))
         using (var seed = library.CreateCommand())
@@ -193,8 +188,7 @@ public sealed class GameRepositoryTests : IDisposable
         string executable = CreateExecutable();
         string id = repository.Add(new GameDraft("本地游戏", Developer: "Studio", InstallDirectory: Paths.RootDirectory,
             ExecutablePath: executable, MonitoredProcessName: "legacy.exe"));
-        var notes = new MarkdownNoteService(Paths, repository);
-        notes.Save(id, notes.Read(id), "# 个人笔记");
+        string note = CreateLegacyNote(id, "# 个人笔记");
         File.WriteAllText(MetadataPath(id), """{"description":"已保存的简介"}""");
         using (var telemetry = Open(Paths.TelemetryDatabase))
         using (var session = telemetry.CreateCommand())
@@ -228,31 +222,7 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Null(repository.ReadForEdit(id).MonitoredProcessName);
         Assert.Equal(60L, Scalar(Paths.TelemetryDatabase, "game-repository-read-duration.sql"));
         Assert.Equal("""{"description":"已保存的简介"}""", File.ReadAllText(MetadataPath(id)));
-        Assert.Equal("# 个人笔记", notes.Read(id).Text);
-    }
-
-    [Fact]
-    public void NotesReloadExternalEditsAndRejectOverwritingAStaleDraft()
-    {
-        var repository = Initialize();
-        string id = repository.Add(new GameDraft("非本地游戏"));
-        var notes = new MarkdownNoteService(Paths, repository);
-        var original = notes.Read(id);
-        var saved = notes.Save(id, original, "# 应用内编辑\n");
-        string file = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
-        Assert.Equal(saved.Text, File.ReadAllText(file));
-
-        File.WriteAllText(file, "# 外部编辑\n");
-        Assert.Throws<MarkdownNoteChangedException>(() => notes.Save(id, saved, "# 旧草稿\n"));
-        Assert.Equal("# 外部编辑\n", notes.Read(id).Text);
-        Assert.Equal(file, Assert.Single(Directory.GetFiles(Path.GetDirectoryName(file)!)));
-
-        File.Delete(file);
-        var deleted = notes.Read(id);
-        Assert.False(deleted.Exists);
-        Assert.Throws<MarkdownNoteChangedException>(() => notes.Save(id, saved, "# 旧草稿\n"));
-        notes.Save(id, deleted, "# 恢复笔记");
-        Assert.Equal("# 恢复笔记", File.ReadAllText(file));
+        Assert.Equal("# 个人笔记", File.ReadAllText(note));
     }
 
     [Fact]
@@ -269,12 +239,12 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.Throws<ArgumentException>(() => repository.AddScannedGames([.. stalePreview, missing]));
         Assert.Equal(id, Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None)).Id);
-        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
 
         var imported = Assert.Single(repository.AddScannedGames([.. stalePreview, .. stalePreview]));
         Assert.Equal(candidatePath, repository.ReadForEdit(imported).ExecutablePath);
         Assert.Empty(repository.AddScannedGames(stalePreview));
-        Assert.Equal(2, Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")).Length);
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         var reopened = LocalGameScanner.Scan(Paths.RootDirectory, [installed, candidatePath], CancellationToken.None);
         Assert.Equal(2, reopened.Candidates.Count(candidate => candidate.IsAlreadyInLibrary));
     }
@@ -285,7 +255,7 @@ public sealed class GameRepositoryTests : IDisposable
         var repository = Initialize();
         string executable = CreateExecutable();
         string id = repository.Add(new GameDraft("本地游戏", InstallDirectory: Paths.RootDirectory, ExecutablePath: executable));
-        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        string note = CreateLegacyNote(id, "# 原有笔记");
         using (var telemetry = Open(Paths.TelemetryDatabase))
         using (var session = telemetry.CreateCommand())
         {
@@ -298,9 +268,8 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
         Assert.Throws<InvalidOperationException>(() => repository.ReadForEdit(id));
-        Assert.Throws<InvalidOperationException>(() => new MarkdownNoteService(Paths, repository).Read(id));
         Assert.True(File.Exists(executable));
-        Assert.True(File.Exists(note));
+        Assert.Equal("# 原有笔记", File.ReadAllText(note));
         Assert.True(File.Exists(MetadataPath(id)));
         Assert.Equal(60L, Scalar(Paths.TelemetryDatabase, "game-repository-read-duration.sql"));
     }
@@ -355,7 +324,7 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void FailedInitialFileWriteRollsBackRecordAndNote()
+    public void FailedInitialFileWriteRollsBackRecord()
     {
         var repository = Initialize();
         string games = Path.Combine(Paths.RootDirectory, "games");
@@ -364,7 +333,7 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.ThrowsAny<IOException>(() => repository.Add(new GameDraft("无法保存")));
 
         Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
-        Assert.Empty(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         Assert.Equal("用户已有文件", File.ReadAllText(games));
     }
 
@@ -399,7 +368,7 @@ public sealed class GameRepositoryTests : IDisposable
     [Theory]
     [InlineData(" ", "2024-02")]
     [InlineData("新游戏", "2024-02-30")]
-    public void InvalidTitleOrReleaseDateDoesNotCreateAnEntryOrNote(string title, string releaseDate)
+    public void InvalidTitleOrReleaseDateDoesNotCreateAnEntry(string title, string releaseDate)
     {
         var repository = Initialize();
 
@@ -452,7 +421,7 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task ConcurrentImportsOfTheSameScanCandidateCreateOneEntryAndOneNote()
+    public async Task ConcurrentImportsOfTheSameScanCandidateCreateOneEntry()
     {
         Initialize();
         string executable = CreateExecutable();
@@ -466,7 +435,7 @@ public sealed class GameRepositoryTests : IDisposable
         var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
         Assert.Equal(id, game.Id);
         Assert.Equal("ja", new GameRepository(Paths).ReadForEdit(id).MetadataLanguage);
-        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         Assert.True(File.Exists(MetadataPath(id)));
 
         async Task<string[]> ImportAsync()
@@ -474,30 +443,6 @@ public sealed class GameRepositoryTests : IDisposable
             await start.Task.ConfigureAwait(false);
             return new GameRepository(Paths).AddScannedGames([candidate]).ToArray();
         }
-    }
-
-    [Fact]
-    public void NotesRejectPathsOutsideTheirFolderAndPreserveExistingFiles()
-    {
-        var repository = Initialize();
-        string id = repository.Add(new GameDraft("已入库"));
-        var notes = new MarkdownNoteService(Paths, repository);
-        var original = notes.Read(id);
-        string outside = Path.Combine(Paths.RootDirectory, "personal.md");
-        File.WriteAllText(outside, "# 私人文件");
-        using (var connection = Open(Paths.LibraryDatabase))
-        using (var update = connection.CreateCommand())
-        {
-            update.CommandText = ReadSql("game-repository-update-note-path.sql");
-            update.Parameters.AddWithValue("$id", id);
-            update.Parameters.AddWithValue("$notes", "../" + Path.GetFileName(Paths.RootDirectory) + "/personal.md");
-            update.ExecuteNonQuery();
-        }
-
-        Assert.Throws<InvalidDataException>(() => notes.Read(id));
-        Assert.Throws<InvalidDataException>(() => notes.Save(id, original, "覆盖内容"));
-        Assert.Throws<InvalidDataException>(() => notes.OpenInEditor(id));
-        Assert.Equal("# 私人文件", File.ReadAllText(outside));
     }
 
     private GameRepository Initialize()
@@ -513,6 +458,21 @@ public sealed class GameRepositoryTests : IDisposable
         string executable = Path.Combine(Paths.RootDirectory, "game.exe");
         File.WriteAllText(executable, "fixture");
         return executable;
+    }
+
+    private string CreateLegacyNote(string id, string content)
+    {
+        string relativePath = $"notes/{id}_legacy.md";
+        string folder = Directory.CreateDirectory(Path.Combine(Paths.RootDirectory, "notes")).FullName;
+        string note = Path.Combine(folder, Path.GetFileName(relativePath));
+        File.WriteAllText(note, content);
+        using var connection = Open(Paths.LibraryDatabase);
+        using var update = connection.CreateCommand();
+        update.CommandText = ReadSql("game-repository-update-note-path.sql");
+        update.Parameters.AddWithValue("$id", id);
+        update.Parameters.AddWithValue("$notes", relativePath);
+        update.ExecuteNonQuery();
+        return note;
     }
 
     private string MetadataPath(string id) => Path.Combine(Paths.RootDirectory, "games", id, "metadata.json");

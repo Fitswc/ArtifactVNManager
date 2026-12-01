@@ -151,6 +151,7 @@ public partial class MainWindow : Window
         LibraryGrid.UnselectAll();
         LibraryGrid.SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle;
         viewModel.IsLibraryBatchMode = true;
+        UpdateLibraryBatchActions();
         LibraryGrid.Focus();
     }
 
@@ -164,9 +165,12 @@ public partial class MainWindow : Window
 
     private void UpdateLibraryBatchActions(object? sender, SelectionChangedEventArgs e)
     {
-        if (e.Source != LibraryGrid)
-            return;
+        if (e.Source == LibraryGrid)
+            UpdateLibraryBatchActions();
+    }
 
+    private void UpdateLibraryBatchActions()
+    {
         int count = LibraryGrid.SelectedItems?.Count ?? 0;
         LibraryBatchCount.Text = $"已选 {count} 项";
         LibraryBatchEdit.IsEnabled = count == 1;
@@ -204,6 +208,9 @@ public partial class MainWindow : Window
     private Task OpenGameDetailsAsync(GameCard card) => DataContext is MainViewModel { IsReady: true, IsLibraryBatchMode: false } library
         ? library.OpenGameDetailsAsync(card, EditGameAsync, target => OpenGameDialogAsync(target))
         : Task.CompletedTask;
+
+    internal Task OpenFeaturedDetailsAsync(GameCard card) =>
+        RunLibraryActionAsync(library => library.OpenGameDetailsAsync(card, EditGameAsync, OpenGameDialogAsync));
 
     private void OpenGameContextMenu(object? sender, ContextRequestedEventArgs e)
     {
@@ -243,9 +250,6 @@ public partial class MainWindow : Window
         syncVndb.IsVisible = card.Game.VndbId is not null;
         syncVndb.Click += async (_, _) => await RunLibraryActionAsync(async viewModel => viewModel.LibraryNotice = await viewModel.SyncVndbPlayStateAsync(card.Game));
 
-        var notes = GameMenuItem("编辑笔记", "FluentIconBookOpenRegular");
-        notes.Click += async (_, _) => await EditNoteAsync(card);
-
         var open = GameMenuItem("在文件管理器中打开", "FluentIconFolderOpenRegular");
         string? executableDirectory = card.Game.ExecutablePath is { } executable && Path.IsPathFullyQualified(executable)
             ? Path.GetDirectoryName(executable) : null;
@@ -265,7 +269,7 @@ public partial class MainWindow : Window
         var menu = new ContextMenu
         {
             Placement = e.TryGetPosition(container, out _) ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft,
-            Items = { details, status, edit, search, syncVndb, notes, open, remove }
+            Items = { details, status, edit, search, syncVndb, open, remove }
         };
         e.Handled = true;
         menu.Open(container);
@@ -299,13 +303,6 @@ public partial class MainWindow : Window
 
     private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(viewModel => viewModel.SetGamePlayStatusAsync(card.Game.Id, status));
 
-    private Task EditNoteAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
-    {
-        var note = await viewModel.ReadNoteAsync(card.Game.Id);
-        var dialog = new MarkdownNoteWindow(viewModel, card, note) { RequestedThemeVariant = ActualThemeVariant };
-        dialog.Show(this);
-    });
-
     private Task RemoveGamesAsync(GameCard[] cards) => RunLibraryActionAsync(async viewModel =>
     {
         string subject = cards.Length == 1 ? $"「{cards[0].Title}」" : $"选中的 {cards.Length} 项游戏";
@@ -313,7 +310,10 @@ public partial class MainWindow : Window
             return;
 
         await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
+        if (viewModel.IsLibraryBatchMode)
+            LibraryGrid.UnselectAll();
         await viewModel.RefreshLibraryAsync();
+        UpdateLibraryBatchActions();
     });
 
     private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action)
@@ -354,7 +354,7 @@ public partial class MainWindow : Window
                 {
                     new TextBlock
                     {
-                        Text = $"从游戏库移除{subject}？本地游戏、笔记和游玩记录会保留。",
+                        Text = $"从游戏库移除{subject}？本地文件和游玩记录会保留。",
                         TextWrapping = TextWrapping.Wrap
                     },
                     new StackPanel

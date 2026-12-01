@@ -118,6 +118,29 @@ public sealed class VndbClient(HttpClient httpClient)
         return new(images, sources.Any(source => source.IsIncomplete));
     }
 
+    internal async Task<byte[]?> GetBackdropAsync(string gameId, CancellationToken cancellationToken)
+    {
+        if (!IsVisualNovelId(gameId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        request.CancelAfter(RequestTimeout);
+        var query = new VndbQuery(new JsonArray("id", "=", gameId), "screenshots{url,dims,sexual,violence}", "id", 1);
+        using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, request.Token)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
+        var result = await response.Content.ReadFromJsonAsync(Json.VndbArtworkPage, request.Token).ConfigureAwait(false);
+        var address = (result?.Results?.FirstOrDefault()?.Screenshots ?? [])
+            .Where(image => image is { Dims: [var width, > 0 and var height], Sexual: <= 0.5, Violence: <= 0.5 }
+                && width / (double)height >= 1.3)
+            .OrderByDescending(image => image.Dims![0])
+            .Select(image => ParseImageUri(image.Url))
+            .FirstOrDefault(uri => uri is not null);
+
+        return address is null ? null : await DownloadOriginalAsync(address, request.Token).ConfigureAwait(false);
+    }
+
     private async Task<VndbArtworkGallery> ReadGalleryAsync(Uri endpoint, JsonArray filters, string fields, int pageSize,
         string gameId, CancellationToken cancellationToken)
     {
@@ -221,7 +244,14 @@ internal sealed record VndbArtworkPage(VndbArtworkEntry[]? Results, bool More);
 
 internal sealed record VndbArtworkEntry(VndbArtworkImage[]? Screenshots, VndbArtworkImage[]? Images);
 
-internal sealed record VndbArtworkImage(string? Thumbnail, string? Type, string? Vn, string? Url);
+internal sealed record VndbArtworkImage(
+    string? Thumbnail,
+    string? Type,
+    string? Vn,
+    string? Url,
+    int[]? Dims,
+    double? Sexual,
+    double? Violence);
 
 internal sealed record VndbEntry(
     string? Id,

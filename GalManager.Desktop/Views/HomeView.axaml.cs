@@ -14,8 +14,6 @@ namespace GalManager.Views;
 
 public partial class HomeView : UserControl
 {
-    private const double CoverPreviewSpace = 88;
-
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
     private WriteableBitmap? _frame;
@@ -85,6 +83,18 @@ public partial class HomeView : UserControl
 
     private void StopVideo(object? sender, RoutedEventArgs args) => StopPlayback();
 
+    private void ChangeFeaturedGame(object? sender, SelectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, FeaturedCovers))
+            StopPlayback();
+    }
+
+    private async void OpenFeaturedDetails(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel { SelectedGame: { } card } && TopLevel.GetTopLevel(this) is MainWindow window)
+            await window.OpenFeaturedDetailsAsync(card);
+    }
+
     private void EndPlayback(HomeVideoPlayback playback, string? error)
     {
         if (!ReferenceEquals(_playback, playback))
@@ -104,6 +114,7 @@ public partial class HomeView : UserControl
         VideoBackdrop.IsVisible = true;
         VideoSurface.InvalidateVisual();
         Poster.IsVisible = false;
+        Classes.Set("videoPlaying", true);
     }
 
     private void StopPlayback()
@@ -118,6 +129,7 @@ public partial class HomeView : UserControl
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;
         Poster.IsVisible = true;
+        Classes.Set("videoPlaying", false);
         _frame?.Dispose();
         _frame = null;
         _paused = false;
@@ -134,8 +146,10 @@ public partial class HomeView : UserControl
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
-        Classes.Set("compact", e.NewSize.Width < 680 || e.NewSize.Height < 480);
-        FeatureMedia.MaxHeight = Math.Max(0, e.NewSize.Height - CoverPreviewSpace);
+        bool compact = e.NewSize.Width < 850 || e.NewSize.Height < 590;
+        Classes.Set("compact", compact);
+        FeatureMedia.MinHeight = compact ? Math.Clamp(e.NewSize.Height * 0.60, 265, 380)
+            : Math.Clamp(e.NewSize.Height * 0.49, 360, 520);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
