@@ -98,6 +98,9 @@ public partial class GameDetailsView : UserControl
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+#if DEBUG
+            Trace.TraceInformation($"VNDB 详情背景 {vndbId} 的请求已取消：切换游戏、离开详情页或应用退出。");
+#endif
         }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException
                                           or ArgumentException or InvalidOperationException or NotSupportedException or OperationCanceledException)

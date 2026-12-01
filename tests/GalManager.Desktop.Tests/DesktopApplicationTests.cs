@@ -210,8 +210,9 @@ public sealed class DesktopApplicationTests
             await desktop.WaitUntilAsync(() => backdrop is { Source: Bitmap, Bounds.Width: > 0 }
                 && Math.Abs(backdrop.Bounds.Width - hero.Bounds.Width) < 1
                 && Math.Abs(backdrop.Bounds.Height - scroll.Bounds.Height) < 1, "scraped details backdrop filling the viewport");
-            double titleTop = title.TranslatePoint(default, page)!.Value.Y;
-            Assert.InRange(titleTop, scroll.Bounds.Height * 0.30, scroll.Bounds.Height);
+            var titleOrigin = title.TranslatePoint(default, page)!.Value;
+            Assert.True(titleOrigin.X >= 300, $"the title sits beside the poster column, was {titleOrigin.X}");
+            Assert.InRange(titleOrigin.Y, 0, scroll.Bounds.Height * 0.25);
             Assert.False(Assert.IsType<Canvas>(backdrop.Parent?.Parent).IsHitTestVisible);
             Assert.Contains(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
                 control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "主导航");

@@ -4,160 +4,194 @@
              xmlns:views="using:GalManager.Views"
              x:Class="GalManager.Views.GameDetailsView" x:DataType="vm:GameDetailsViewModel">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="DetailSurface" Color="#141921" />
-        <SolidColorBrush x:Key="DetailText" Color="#F6F8FC" />
-        <SolidColorBrush x:Key="DetailSecondaryText" Color="#E1E7F0" />
-        <ControlTheme x:Key="DetailAction" TargetType="Button">
-            <Setter Property="MinHeight" Value="42" />
-            <Setter Property="Padding" Value="15,8" />
-            <Setter Property="CornerRadius" Value="21" />
-            <Setter Property="BorderThickness" Value="2" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Background" Value="#394555" />
-            <Setter Property="Foreground" Value="{StaticResource DetailText}" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
-                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      Background="{TemplateBinding Background}" Foreground="{TemplateBinding Foreground}"
-                                      BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                      CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
-                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#4B5C73" />
-            </Style>
-            <Style Selector="^:pressed">
-                <Setter Property="Background" Value="#293444" />
-            </Style>
-            <Style Selector="^.launch">
-                <Setter Property="Background" Value="#DCEBFF" />
-                <Setter Property="Foreground" Value="#17263B" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-            </Style>
-            <Style Selector="^.launch:pointerover">
-                <Setter Property="Background" Value="White" />
-            </Style>
-            <Style Selector="^.launch:pressed">
-                <Setter Property="Background" Value="#B8CDE9" />
-            </Style>
-            <Style Selector="^:focus-visible">
-                <Setter Property="BorderBrush" Value="#7BB6F8" />
-            </Style>
-            <Style Selector="^:disabled">
-                <Setter Property="Opacity" Value="0.52" />
-            </Style>
-        </ControlTheme>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="DetailSurface" Color="#D9202020" />
+                    <SolidColorBrush x:Key="DetailText" Color="#F6F8FC" />
+                    <SolidColorBrush x:Key="DetailSecondaryText" Color="#C9D2DE" />
+                    <SolidColorBrush x:Key="DetailChipBackground" Color="#394555" />
+                    <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
+                    <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Color="#D9202020" Offset="0" />
+                        <GradientStop Color="#A6202020" Offset="0.62" />
+                        <GradientStop Color="#1A202020" Offset="1" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#33202020" Offset="0" />
+                        <GradientStop Color="#99202020" Offset="0.42" />
+                        <GradientStop Color="#CC202020" Offset="0.76" />
+                        <GradientStop Color="#D9202020" Offset="1" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="DetailSurface" Color="#D9F3F3F3" />
+                    <SolidColorBrush x:Key="DetailText" Color="#141921" />
+                    <SolidColorBrush x:Key="DetailSecondaryText" Color="#4A5566" />
+                    <SolidColorBrush x:Key="DetailChipBackground" Color="#E4EAF3" />
+                    <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#E9EEF6" />
+                    <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Color="#D9F3F3F3" Offset="0" />
+                        <GradientStop Color="#A6F3F3F3" Offset="0.62" />
+                        <GradientStop Color="#1AF3F3F3" Offset="1" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#33F3F3F3" Offset="0" />
+                        <GradientStop Color="#99F3F3F3" Offset="0.42" />
+                        <GradientStop Color="#CCF3F3F3" Offset="0.76" />
+                        <GradientStop Color="#D9F3F3F3" Offset="1" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <SolidColorBrush x:Key="DetailActionText" Color="#F6F8FC" />
+            <ControlTheme x:Key="DetailAction" TargetType="Button">
+                <Setter Property="MinHeight" Value="42" />
+                <Setter Property="Padding" Value="15,8" />
+                <Setter Property="CornerRadius" Value="21" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Background" Value="#394555" />
+                <Setter Property="Foreground" Value="{DynamicResource DetailActionText}" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Background="{TemplateBinding Background}" Foreground="{TemplateBinding Foreground}"
+                                          BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                          CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^:pointerover">
+                    <Setter Property="Background" Value="#4B5C73" />
+                </Style>
+                <Style Selector="^:pressed">
+                    <Setter Property="Background" Value="#293444" />
+                </Style>
+                <Style Selector="^.launch">
+                    <Setter Property="Background" Value="#DCEBFF" />
+                    <Setter Property="Foreground" Value="#17263B" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Style>
+                <Style Selector="^.launch:pointerover">
+                    <Setter Property="Background" Value="White" />
+                </Style>
+                <Style Selector="^.launch:pressed">
+                    <Setter Property="Background" Value="#B8CDE9" />
+                </Style>
+                <Style Selector="^:focus-visible">
+                    <Setter Property="BorderBrush" Value="#7BB6F8" />
+                </Style>
+                <Style Selector="^:disabled">
+                    <Setter Property="Opacity" Value="0.52" />
+                </Style>
+            </ControlTheme>
+        </ResourceDictionary>
     </UserControl.Resources>
 
-    <ScrollViewer x:Name="DetailScroll" HorizontalScrollBarVisibility="Disabled"
-                  Background="{StaticResource DetailSurface}">
-        <Grid x:Name="DetailHero" RowDefinitions="Auto,*,Auto"
-              MinHeight="{Binding #DetailScroll.Bounds.Height}" ClipToBounds="True">
-            <Canvas Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
-                <Panel Width="{Binding #DetailHero.Bounds.Width}" Height="{Binding #DetailScroll.Bounds.Height}">
-                    <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600"
-                                        RenderOptions.BitmapInterpolationMode="HighQuality" />
-                    <Image x:Name="DetailBackdrop" Stretch="UniformToFill"
-                           RenderOptions.BitmapInterpolationMode="HighQuality" />
-                    <Border>
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-                                <GradientStop Color="#AF141921" Offset="0" />
-                                <GradientStop Color="#83141921" Offset="0.65" />
-                                <GradientStop Color="#16141921" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
+    <Border Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+            Background="{DynamicResource DetailSurface}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+        <ScrollViewer x:Name="DetailScroll" HorizontalScrollBarVisibility="Disabled"
+                      Background="{DynamicResource DetailSurface}">
+            <Grid x:Name="DetailHero" RowDefinitions="Auto,*,Auto"
+                  MinHeight="{Binding #DetailScroll.Bounds.Height}" ClipToBounds="True">
+                <Canvas Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
+                    <Panel Width="{Binding #DetailHero.Bounds.Width}" Height="{Binding #DetailScroll.Bounds.Height}">
+                        <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600"
+                                            RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <Image x:Name="DetailBackdrop" Stretch="UniformToFill"
+                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <Border Background="{DynamicResource DetailHorizontalScrim}" />
+                        <Border Background="{DynamicResource DetailVerticalScrim}" />
+                    </Panel>
+                </Canvas>
+
+                <Button x:Name="BackToLibrary" Content="{Binding BackLabel, StringFormat='‹  {0}'}"
+                        Margin="28,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Theme="{StaticResource DetailAction}"
+                        Command="{Binding Library.CloseGameDetailsCommand}" AutomationProperties.Name="{Binding BackLabel}" />
+
+                <Grid Grid.Row="1" Margin="28,16,36,14" ColumnDefinitions="Auto,*" VerticalAlignment="Top">
+                    <Border Width="288" Height="432" CornerRadius="10" ClipToBounds="True"
+                            Background="{DynamicResource DetailPosterPlaceholder}"
+                            VerticalAlignment="Top" BoxShadow="0 16 36 0 #59000000">
+                        <views:LocalArtwork FilePath="{Binding Card.CoverPath}" Stretch="UniformToFill" DecodeWidth="620"
+                                            RenderOptions.BitmapInterpolationMode="HighQuality" />
                     </Border>
-                    <Border>
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-                                <GradientStop Color="#20141921" Offset="0" />
-                                <GradientStop Color="#80141921" Offset="0.39" />
-                                <GradientStop Color="#C4141921" Offset="0.72" />
-                                <GradientStop Color="#FF141921" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                    </Border>
-                </Panel>
-            </Canvas>
 
-            <Button x:Name="BackToLibrary" Content="{Binding BackLabel, StringFormat='‹  {0}'}"
-                    Margin="28,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                    Theme="{StaticResource DetailAction}"
-                    Command="{Binding Library.CloseGameDetailsCommand}" AutomationProperties.Name="{Binding BackLabel}" />
-
-            <Border Grid.Row="1" MinHeight="76" />
-
-            <StackPanel Grid.Row="2" Margin="36,0,36,36" Spacing="14" MaxWidth="840" HorizontalAlignment="Left">
-                <StackPanel Spacing="4">
-                    <TextBlock x:Name="DetailTitle" Text="{Binding DisplayTitle}" TextWrapping="Wrap"
-                               FontSize="44" FontWeight="Bold" Foreground="{StaticResource DetailText}"
-                               AutomationProperties.HeadingLevel="1" />
-                    <TextBlock Text="{Binding AlternateTitle}" IsVisible="{Binding HasAlternateTitle}"
-                               TextWrapping="Wrap" Foreground="{StaticResource DetailSecondaryText}" FontSize="16" />
-                </StackPanel>
-
-                <WrapPanel ItemSpacing="16" LineSpacing="6">
-                    <StackPanel IsVisible="{Binding Card.Rating, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                Orientation="Horizontal" Spacing="5">
-                        <PathIcon Width="14" Height="14" Foreground="#FFCC83" VerticalAlignment="Center"
-                                  Data="{DynamicResource FluentIconStarRegular}" />
-                        <TextBlock Text="{Binding Card.Rating}" Foreground="{StaticResource DetailText}" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding Card.Metadata}" TextWrapping="Wrap" Foreground="{StaticResource DetailSecondaryText}" />
-                    <TextBlock Text="{Binding Card.Installation}" Foreground="{StaticResource DetailSecondaryText}" />
-                    <TextBlock Text="{Binding Card.PlayStatus}" Foreground="{StaticResource DetailSecondaryText}" />
-                    <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"
-                               Foreground="{StaticResource DetailSecondaryText}"
-                               IsVisible="{Binding Card.Playtime, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                </WrapPanel>
-
-                <SelectableTextBlock x:Name="DetailDescription" Text="{Binding Description, TargetNullValue='正在读取简介…'}"
-                                     FontSize="15" LineHeight="23" TextWrapping="Wrap" Foreground="{StaticResource DetailText}" />
-
-                <ItemsControl ItemsSource="{Binding Card.Game.Tags}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel ItemSpacing="7" LineSpacing="7" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Border CornerRadius="11" Padding="9,3" Background="#394555">
-                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{StaticResource DetailSecondaryText}" />
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <WrapPanel ItemSpacing="8" LineSpacing="8">
-                    <Button Classes="launch" Theme="{StaticResource DetailAction}" Command="{Binding LaunchCommand}"
-                            IsEnabled="{Binding Card.CanLaunch}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <PathIcon Width="15" Height="15" VerticalAlignment="Center"
-                                      Data="{DynamicResource FluentIconPlayRegular}" />
-                            <TextBlock Text="启动游戏" />
+                    <StackPanel Grid.Column="1" Margin="34,2,0,0" Spacing="14" MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="DetailTitle" Text="{Binding DisplayTitle}" TextWrapping="Wrap"
+                                       FontSize="40" FontWeight="Bold" Foreground="{DynamicResource DetailText}"
+                                       AutomationProperties.HeadingLevel="1" />
+                            <TextBlock Text="{Binding AlternateTitle}" IsVisible="{Binding HasAlternateTitle}"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource DetailSecondaryText}" FontSize="15" />
                         </StackPanel>
-                    </Button>
-                    <Button Content="修改信息" Theme="{StaticResource DetailAction}" Command="{Binding EditCommand}" />
-                    <Button Content="搜索游戏信息" Theme="{StaticResource DetailAction}" Command="{Binding SearchCommand}" />
-                    <Button Content="打开来源网页" Theme="{StaticResource DetailAction}" Command="{Binding OpenSourceCommand}"
-                            IsVisible="{Binding HasSourcePage}" />
-                    <Button Content="下载 VNDB 游玩状态" Theme="{StaticResource DetailAction}" Command="{Binding SyncPlayStateCommand}"
-                            IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    <Button Content="{Binding TitleToggleLabel}" Theme="{StaticResource DetailAction}"
-                            Command="{Binding ToggleTitleCommand}" IsVisible="{Binding HasAlternateTitle}" />
-                </WrapPanel>
 
-                <TextBlock Text="{Binding ActionMessage}" Foreground="{StaticResource DetailSecondaryText}"
-                           IsVisible="{Binding ActionMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-            </StackPanel>
-        </Grid>
-    </ScrollViewer>
+                        <WrapPanel ItemSpacing="16" LineSpacing="7">
+                            <StackPanel IsVisible="{Binding Card.Rating, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                        Orientation="Horizontal" Spacing="5">
+                                <PathIcon Width="14" Height="14" Foreground="#FFCC83" VerticalAlignment="Center"
+                                          Data="{DynamicResource FluentIconStarRegular}" />
+                                <TextBlock Text="{Binding Card.Rating}" Foreground="{DynamicResource DetailText}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Card.Metadata}" TextWrapping="Wrap" Foreground="{DynamicResource DetailSecondaryText}" />
+                            <TextBlock Text="{Binding Card.PlayStatus}" Foreground="{DynamicResource DetailSecondaryText}" />
+                            <TextBlock Text="{Binding Card.Installation}" Foreground="{DynamicResource DetailSecondaryText}" />
+                            <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"
+                                       Foreground="{DynamicResource DetailSecondaryText}"
+                                       IsVisible="{Binding Card.Playtime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        </WrapPanel>
+
+                        <WrapPanel ItemSpacing="8" LineSpacing="8">
+                            <Button Classes="launch" Theme="{StaticResource DetailAction}" Command="{Binding LaunchCommand}"
+                                    IsEnabled="{Binding Card.CanLaunch}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <PathIcon Width="15" Height="15" VerticalAlignment="Center"
+                                              Data="{DynamicResource FluentIconPlayRegular}" />
+                                    <TextBlock Text="启动游戏" />
+                                </StackPanel>
+                            </Button>
+                            <Button Content="修改信息" Theme="{StaticResource DetailAction}" Command="{Binding EditCommand}" />
+                            <Button Content="搜索游戏信息" Theme="{StaticResource DetailAction}" Command="{Binding SearchCommand}" />
+                            <Button Content="打开来源网页" Theme="{StaticResource DetailAction}" Command="{Binding OpenSourceCommand}"
+                                    IsVisible="{Binding HasSourcePage}" />
+                            <Button Content="下载 VNDB 游玩状态" Theme="{StaticResource DetailAction}" Command="{Binding SyncPlayStateCommand}"
+                                    IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <Button Content="{Binding TitleToggleLabel}" Theme="{StaticResource DetailAction}"
+                                    Command="{Binding ToggleTitleCommand}" IsVisible="{Binding HasAlternateTitle}" />
+                        </WrapPanel>
+
+                        <SelectableTextBlock x:Name="DetailDescription" Text="{Binding Description, TargetNullValue='正在读取简介…'}"
+                                             FontSize="15" LineHeight="24" TextWrapping="Wrap" MaxWidth="780"
+                                             Foreground="{DynamicResource DetailText}" />
+
+                        <ItemsControl ItemsSource="{Binding Card.Game.Tags}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel ItemSpacing="7" LineSpacing="7" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Border CornerRadius="11" Padding="9,3" Background="{DynamicResource DetailChipBackground}">
+                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource DetailText}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="{Binding ActionMessage}" Foreground="{DynamicResource DetailSecondaryText}"
+                                   IsVisible="{Binding ActionMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </ScrollViewer>
+    </Border>
 </UserControl>
