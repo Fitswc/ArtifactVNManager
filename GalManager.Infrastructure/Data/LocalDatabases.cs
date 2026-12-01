@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+#if DEBUG
+using System.Diagnostics;
+#endif
 using System.Text.Json;
 using System.Threading;
 using GalManager.Core.Library;
@@ -81,9 +84,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         using var connection = new SqliteConnection(connectionString.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = ReadSql("enable-wal.sql");
-        if (!string.Equals(command.ExecuteScalar() as string, "wal", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"SQLite could not enable WAL for {Path.GetFileName(path)}.");
+        EnableJournalMode(command, path);
 
         using var transaction = connection.BeginTransaction();
         command.Transaction = transaction;
@@ -100,6 +101,34 @@ public sealed class LocalDatabases(AppDataPaths paths)
                 throw new InvalidDataException($"Unsupported database version for {Path.GetFileName(path)}.");
         }
         transaction.Commit();
+    }
+
+    // WAL needs the -wal/-shm sidecar files next to the database. A read-only or otherwise
+    // restricted directory cannot provide them, so degrade to the rollback journal instead of
+    // failing the whole database.
+    private static void EnableJournalMode(SqliteCommand command, string path)
+    {
+        string? mode;
+        try
+        {
+            command.CommandText = ReadSql("enable-wal.sql");
+            mode = command.ExecuteScalar() as string;
+        }
+        catch (SqliteException)
+        {
+            mode = null;
+        }
+
+        if (string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        command.CommandText = ReadSql("enable-delete-journal.sql");
+        if (!string.Equals(command.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"SQLite could not configure the journal mode for {Path.GetFileName(path)}.");
+
+#if DEBUG
+        Trace.TraceWarning($"{Path.GetFileName(path)} 无法启用 WAL，已降级为 DELETE 日志模式。");
+#endif
     }
 
     internal static string ReadSql(string resource)

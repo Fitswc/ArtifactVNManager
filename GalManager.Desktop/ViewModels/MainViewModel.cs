@@ -255,7 +255,7 @@ public sealed partial class MainViewModel : ViewModelBase
             {
                 _databases.InitializeLibrary();
                 shutdown.ThrowIfCancellationRequested();
-                _databases.InitializeTelemetry();
+                InitializeTelemetry();
                 await _config.InitializeAsync(shutdown);
                 var preferences = await _config.ReadSettingsAsync(shutdown);
                 await _pluginHost.InitializeAsync(shutdown);
@@ -289,6 +289,21 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             Status = "初始化失败";
             ReportError("无法初始化本地数据", error);
+        }
+    }
+
+    private void InitializeTelemetry()
+    {
+        try
+        {
+            _databases.InitializeTelemetry();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Telemetry is optional: a locked or read-only database must not take the library down with it.
+#if DEBUG
+            Trace.TraceWarning($"遥测数据库不可用，已跳过：{error.Message}");
+#endif
         }
     }
 

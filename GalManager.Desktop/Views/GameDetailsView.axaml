@@ -86,16 +86,6 @@
                 </Panel>
             </Canvas>
 
-            <Border Grid.RowSpan="3" Width="30" HorizontalAlignment="Left" IsHitTestVisible="False">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-                        <GradientStop Color="#EEFFFFFF" Offset="0" />
-                        <GradientStop Color="#78FFFFFF" Offset="0.46" />
-                        <GradientStop Color="#00FFFFFF" Offset="1" />
-                    </LinearGradientBrush>
-                </Border.Background>
-            </Border>
-
             <Button x:Name="BackToLibrary" Content="{Binding BackLabel, StringFormat='‹  {0}'}"
                     Margin="28,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                     Theme="{StaticResource DetailAction}"
