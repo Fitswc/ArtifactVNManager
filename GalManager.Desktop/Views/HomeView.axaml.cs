@@ -43,7 +43,6 @@ public partial class HomeView : UserControl
 
         try
         {
-            viewModel.Error = null;
             if (!File.Exists(path))
                 throw new FileNotFoundException("原视频文件已移动或删除。");
 
@@ -61,7 +60,7 @@ public partial class HomeView : UserControl
         {
             StopPlayback();
             Trace.TraceError(error.ToString());
-            viewModel.Error = $"无法播放主页视频。{error.Message}";
+            viewModel.Notify($"无法播放主页视频。{error.Message}");
         }
     }
 
@@ -93,7 +92,7 @@ public partial class HomeView : UserControl
 
         StopPlayback();
         if (error is not null && DataContext is MainViewModel viewModel)
-            viewModel.Error = error;
+            viewModel.Notify(error);
     }
 
     private void RenderFrame(object? sender, EventArgs args)

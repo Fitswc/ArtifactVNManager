@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
+        <OutputType Condition="'$(Configuration)' == 'Debug'">Exe</OutputType>
         <AssemblyName>GalManager</AssemblyName>
         <RootNamespace>GalManager</RootNamespace>
         <ApplicationManifest>app.manifest</ApplicationManifest>

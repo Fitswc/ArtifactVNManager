@@ -1,0 +1,117 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:GalManager.ViewModels"
+             xmlns:views="using:GalManager.Views"
+             x:Class="GalManager.Views.GameDetailsView" x:DataType="vm:GameDetailsViewModel">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+            <Grid ClipToBounds="True" Background="#172236">
+                <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1440" />
+                <Border IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                            <GradientStop Color="#F0141D2D" Offset="0" />
+                            <GradientStop Color="#BF141D2D" Offset="0.60" />
+                            <GradientStop Color="#E5141D2D" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <StackPanel Margin="28,24,28,30" Spacing="24">
+                    <Button x:Name="BackToLibrary" Content="‹  返回游戏库"
+                            Command="{Binding Library.CloseGameDetailsCommand}"
+                            Background="#F0EFF3FA" Foreground="#172236" AutomationProperties.Name="返回游戏库" />
+                    <Grid ColumnDefinitions="136,*" ColumnSpacing="24">
+                        <Border Height="192" CornerRadius="8" ClipToBounds="True" Background="#DA253247"
+                                VerticalAlignment="Bottom">
+                            <Panel>
+                                <PathIcon Width="24" Height="24" Foreground="#D9E4F6"
+                                          Data="{DynamicResource FluentIconBookOpenRegular}" />
+                                <views:LocalArtwork FilePath="{Binding Card.CoverPath}" Stretch="UniformToFill"
+                                                    DecodeWidth="360" />
+                            </Panel>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Spacing="10">
+                            <TextBlock x:Name="DetailTitle" Text="{Binding DisplayTitle}" TextWrapping="Wrap"
+                                       FontSize="38"
+                                       FontWeight="SemiBold" Foreground="White"
+                                       AutomationProperties.HeadingLevel="1" />
+                            <TextBlock Text="{Binding AlternateTitle}" IsVisible="{Binding HasAlternateTitle}"
+                                       TextWrapping="Wrap" Foreground="#E5ECF7" FontSize="16" />
+                            <TextBlock Text="{Binding Card.Metadata}" TextWrapping="Wrap" Foreground="#E5ECF7" />
+                            <WrapPanel ItemSpacing="10" LineSpacing="8">
+                                <Button Content="启动游戏" Classes="accent" Command="{Binding LaunchCommand}"
+                                        IsEnabled="{Binding Card.CanLaunch}" />
+                                <Button Content="修改信息" Command="{Binding EditCommand}" />
+                                <Button Content="搜索游戏信息" Command="{Binding SearchCommand}" />
+                                <Button Content="打开来源网页" Command="{Binding OpenSourceCommand}"
+                                        IsVisible="{Binding HasSourcePage}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Margin="28,24,28,36" Spacing="26" MaxWidth="940">
+                <StackPanel Spacing="10">
+                    <WrapPanel ItemSpacing="20" LineSpacing="8">
+                        <TextBlock Text="{Binding Card.Installation}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Card.PlayStatus}" />
+                        <TextBlock Text="{Binding Card.Rating, StringFormat='评分 {0}'}"
+                                   IsVisible="{Binding Card.Rating, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"
+                                   IsVisible="{Binding Card.Playtime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </WrapPanel>
+                    <ItemsControl ItemsSource="{Binding Card.Game.Tags}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel ItemSpacing="7" LineSpacing="7" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border CornerRadius="5" Padding="7,3"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                    <TextBlock Text="{Binding}" Classes="secondary" />
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <WrapPanel ItemSpacing="8" LineSpacing="6">
+                        <Button Content="下载 VNDB 游玩状态" Command="{Binding SyncPlayStateCommand}"
+                                IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <Button Content="{Binding TitleToggleLabel}" Command="{Binding ToggleTitleCommand}"
+                                IsVisible="{Binding HasAlternateTitle}" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding ActionMessage}"
+                               IsVisible="{Binding ActionMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+
+                <StackPanel Spacing="10">
+                    <TextBlock Text="简介" FontSize="23" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+                    <SelectableTextBlock x:Name="DetailDescription"
+                                         Text="{Binding Description, TargetNullValue='正在读取简介…'}"
+                                         TextWrapping="Wrap" LineHeight="23" />
+                </StackPanel>
+
+                <StackPanel Spacing="10">
+                    <TextBlock Text="笔记" FontSize="23" FontWeight="SemiBold" AutomationProperties.HeadingLevel="2" />
+                    <TextBox x:Name="DetailNoteEditor" Text="{Binding NoteText, Mode=TwoWay}"
+                             AcceptsReturn="True" TextWrapping="Wrap" MinHeight="140" MaxHeight="300"
+                             IsReadOnly="{Binding !CanEditNote}" PlaceholderText="写下游玩笔记（Markdown）"
+                             AutomationProperties.Name="游戏笔记" />
+                    <WrapPanel ItemSpacing="8" LineSpacing="6">
+                        <Button x:Name="SaveDetailNote" Content="保存笔记" Command="{Binding SaveNoteCommand}"
+                                IsEnabled="{Binding CanSaveNote}" />
+                        <Button Content="在外部编辑器中打开" Command="{Binding OpenNoteExternallyCommand}" />
+                        <Button Content="放弃草稿并重新载入" Command="{Binding LoadNoteCommand}"
+                                IsVisible="{Binding NoteHasConflict}" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding NoteMessage}"
+                               IsVisible="{Binding NoteMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

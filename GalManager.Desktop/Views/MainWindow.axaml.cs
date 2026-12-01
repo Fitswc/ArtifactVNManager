@@ -76,21 +76,23 @@ public partial class MainWindow : Window
 
     private async void AddGame(object? sender, RoutedEventArgs e) => await OpenGameDialogAsync();
 
-    private Task OpenGameDialogAsync(string? recordedTitle = null) => RunLibraryActionAsync(async viewModel =>
+    private Task OpenGameDialogAsync(GameCard? target = null) => RunLibraryActionAsync(async viewModel =>
     {
         var (sources, warning) = await viewModel.ReadScraperSourcesAsync();
-        var dialog = new AddGameWindow(viewModel, sources, warning, recordedTitle)
+        var dialog = new AddGameWindow(viewModel, sources, warning, target)
         {
             RequestedThemeVariant = ActualThemeVariant
         };
-        if (await dialog.ShowDialog<string?>(this) is { } id)
-            await viewModel.RefreshLibraryAsync(id, revealAddedGame: true);
+        await dialog.ShowOwnedAsync(this);
+        if (dialog.SavedGameId is { } id)
+            await viewModel.RefreshLibraryAsync(target is null ? id : null, revealAddedGame: target is null);
     });
 
     private async void ScanLibrary(object? sender, RoutedEventArgs e) => await RunLibraryActionAsync(async viewModel =>
     {
         var dialog = new LibraryScanWindow(viewModel) { RequestedThemeVariant = ActualThemeVariant };
-        if (await dialog.ShowDialog<GameScanImportResult?>(this) is not { } result)
+        await dialog.ShowOwnedAsync(this);
+        if (dialog.ImportResult is not { } result)
             return;
         if (result.Ids.Count != 0)
             await viewModel.RefreshLibraryAsync(result.Ids[0], revealAddedGame: true);
@@ -143,12 +145,12 @@ public partial class MainWindow : Window
 
     private void BeginLibraryBatch(object? sender, RoutedEventArgs e)
     {
-        if (LibraryBatchActions.IsVisible)
+        if (DataContext is not MainViewModel { IsLibraryBatchMode: false } viewModel)
             return;
 
         LibraryGrid.UnselectAll();
         LibraryGrid.SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle;
-        LibraryBatchActions.IsVisible = true;
+        viewModel.IsLibraryBatchMode = true;
         LibraryGrid.Focus();
     }
 
@@ -156,7 +158,8 @@ public partial class MainWindow : Window
     {
         LibraryGrid.UnselectAll();
         LibraryGrid.SelectionMode = SelectionMode.Single;
-        LibraryBatchActions.IsVisible = false;
+        if (DataContext is MainViewModel viewModel)
+            viewModel.IsLibraryBatchMode = false;
     }
 
     private void UpdateLibraryBatchActions(object? sender, SelectionChangedEventArgs e)
@@ -181,6 +184,26 @@ public partial class MainWindow : Window
         if (LibraryGrid.SelectedItems is { Count: > 0 } games)
             await RemoveGamesAsync(games.Cast<GameCard>().ToArray());
     }
+
+    private async void OpenGameDetailsFromPointer(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is Visual source && source.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is GameCard card)
+            await OpenGameDetailsAsync(card);
+    }
+
+    private async void OpenGameDetailsFromKeyboard(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && LibraryGrid.SelectedItem is GameCard card
+            && DataContext is MainViewModel { IsLibraryBatchMode: false })
+        {
+            e.Handled = true;
+            await OpenGameDetailsAsync(card);
+        }
+    }
+
+    private Task OpenGameDetailsAsync(GameCard card) => DataContext is MainViewModel { IsReady: true, IsLibraryBatchMode: false } library
+        ? library.OpenGameDetailsAsync(card, EditGameAsync, target => OpenGameDialogAsync(target))
+        : Task.CompletedTask;
 
     private void OpenGameContextMenu(object? sender, ContextRequestedEventArgs e)
     {
@@ -207,15 +230,18 @@ public partial class MainWindow : Window
             status.Items.Add(choice);
         }
 
+        var details = GameMenuItem("查看详情", "FluentIconBookOpenRegular");
+        details.IsVisible = DataContext is MainViewModel { IsLibraryBatchMode: false };
+        details.Click += async (_, _) => await OpenGameDetailsAsync(card);
+
         var edit = GameMenuItem("修改游戏信息", "FluentIconEditRegular");
         edit.Click += async (_, _) => await EditGameAsync(card);
 
         var search = GameMenuItem("搜索游戏信息", "FluentIconSearchRegular");
-        search.Click += async (_, _) => await OpenGameDialogAsync(card.Title);
+        search.Click += async (_, _) => await OpenGameDialogAsync(card);
         var syncVndb = GameMenuItem("下载 VNDB 游玩状态", "FluentIconArrowDownloadRegular");
         syncVndb.IsVisible = card.Game.VndbId is not null;
-        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(
-            async viewModel => viewModel.LibraryNotice = await viewModel.SyncVndbPlayStateAsync(card.Game), keepGridEnabled: true);
+        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(async viewModel => viewModel.LibraryNotice = await viewModel.SyncVndbPlayStateAsync(card.Game));
 
         var notes = GameMenuItem("编辑笔记", "FluentIconBookOpenRegular");
         notes.Click += async (_, _) => await EditNoteAsync(card);
@@ -239,7 +265,7 @@ public partial class MainWindow : Window
         var menu = new ContextMenu
         {
             Placement = e.TryGetPosition(container, out _) ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft,
-            Items = { status, edit, search, syncVndb, notes, open, remove }
+            Items = { details, status, edit, search, syncVndb, notes, open, remove }
         };
         e.Handled = true;
         menu.Open(container);
@@ -265,18 +291,19 @@ public partial class MainWindow : Window
         var original = await viewModel.ReadGameForEditAsync(id);
         bool local = !string.IsNullOrWhiteSpace(original.InstallDirectory) || !string.IsNullOrWhiteSpace(original.ExecutablePath);
         var dialog = new GameEditorWindow("修改游戏信息", original, local, game => viewModel.UpdateGameAsync(id, original, game));
-        if (await ShowEditorAsync(dialog))
+        dialog.RequestedThemeVariant = ActualThemeVariant;
+        await dialog.ShowOwnedAsync(this);
+        if (dialog.Saved)
             await viewModel.RefreshLibraryAsync(id);
     });
 
-    private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(
-        viewModel => viewModel.SetGamePlayStatusAsync(card.Game.Id, status), keepGridEnabled: true);
+    private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(viewModel => viewModel.SetGamePlayStatusAsync(card.Game.Id, status));
 
     private Task EditNoteAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
     {
         var note = await viewModel.ReadNoteAsync(card.Game.Id);
         var dialog = new MarkdownNoteWindow(viewModel, card, note) { RequestedThemeVariant = ActualThemeVariant };
-        await dialog.ShowDialog(this);
+        dialog.Show(this);
     });
 
     private Task RemoveGamesAsync(GameCard[] cards) => RunLibraryActionAsync(async viewModel =>
@@ -289,21 +316,11 @@ public partial class MainWindow : Window
         await viewModel.RefreshLibraryAsync();
     });
 
-    private Task<bool> ShowEditorAsync(GameEditorWindow editor)
+    private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action)
     {
-        editor.RequestedThemeVariant = ActualThemeVariant;
-        return editor.ShowDialog<bool>(this);
-    }
-
-    private async Task RunLibraryActionAsync(Func<MainViewModel, Task> action, bool keepGridEnabled = false)
-    {
-        if (!LibraryCommands.IsEnabled || DataContext is not MainViewModel { IsReady: true } viewModel)
+        if (DataContext is not MainViewModel { IsReady: true } viewModel)
             return;
 
-        LibraryCommands.IsEnabled = LibraryBatchActions.IsEnabled = false;
-        if (!keepGridEnabled)
-            LibraryGrid.IsEnabled = false;
-        viewModel.Error = null;
         viewModel.LibraryNotice = null;
         try
         {
@@ -311,15 +328,11 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            viewModel.Error = $"无法完成游戏库操作：{error.Message}";
-        }
-        finally
-        {
-            LibraryCommands.IsEnabled = LibraryBatchActions.IsEnabled = LibraryGrid.IsEnabled = true;
+            viewModel.Notify(error.Message);
         }
     }
 
-    private Task<bool> ConfirmRemovalAsync(string subject)
+    private async Task<bool> ConfirmRemovalAsync(string subject)
     {
         var cancel = new Button { Content = "取消", IsCancel = true, IsDefault = true };
         var confirm = new Button { Content = "从库中移除", Classes = { "danger" } };
@@ -354,8 +367,14 @@ public partial class MainWindow : Window
                 }
             }
         };
-        cancel.Click += (_, _) => dialog.Close(false);
-        confirm.Click += (_, _) => dialog.Close(true);
-        return dialog.ShowDialog<bool>(this);
+        bool confirmed = false;
+        cancel.Click += (_, _) => dialog.Close();
+        confirm.Click += (_, _) =>
+        {
+            confirmed = true;
+            dialog.Close();
+        };
+        await dialog.ShowOwnedAsync(this);
+        return confirmed;
     }
 }

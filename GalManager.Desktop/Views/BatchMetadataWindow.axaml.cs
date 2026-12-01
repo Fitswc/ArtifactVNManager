@@ -25,6 +25,7 @@ public partial class BatchMetadataWindow : Window
     private bool _importing;
     private bool _committing;
     private bool _closed;
+    internal GameScanImportResult? ImportResult { get; private set; }
 
     public BatchMetadataWindow() => InitializeComponent();
 
@@ -124,6 +125,7 @@ public partial class BatchMetadataWindow : Window
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _searchRequest = request;
         Failure.IsVisible = false;
+        using var activity = _library.BeginBackgroundActivity("批量搜索游戏信息", pending.Length, request);
         BeginProgress(pending.Length);
         UpdateActions();
         try
@@ -140,7 +142,7 @@ public partial class BatchMetadataWindow : Window
                 bool keepSearching;
                 try
                 {
-                    keepSearching = await SearchGameAsync(game, source, request.Token);
+                    keepSearching = await SearchGameAsync(game, source, request);
                 }
                 catch (OperationCanceledException) when (request.IsCancellationRequested)
                 {
@@ -152,7 +154,7 @@ public partial class BatchMetadataWindow : Window
 
                 if (_closed)
                     break;
-                BatchProgress.Value = index + 1;
+                BatchProgress.Value = activity.Completed = index + 1;
                 if (game == CurrentGame)
                     ShowResults();
                 if (!keepSearching)
@@ -174,12 +176,11 @@ public partial class BatchMetadataWindow : Window
         }
     }
 
-    private async Task<bool> SearchGameAsync(BatchMatchRow game, IMetadataScraper source, CancellationToken token)
+    private async Task<bool> SearchGameAsync(BatchMatchRow game, IMetadataScraper source, CancellationTokenSource request)
     {
         try
         {
-            var result = await _library!.SearchMetadataAsync(source, game.Query, token);
-            token.ThrowIfCancellationRequested();
+            var result = await _library!.SearchMetadataAsync(source, game.Query, request, showActivity: false);
             game.Results = result.Games.Select(item => new ScraperSearchRow(source, item)).ToArray();
             game.SearchSummary = game.Results.Count == 0 ? "没有找到匹配结果，可修改标题重试。"
                 : result.More ? $"显示前 {game.Results.Count} 条结果。" : $"找到 {game.Results.Count} 条结果。";
@@ -191,7 +192,7 @@ public partial class BatchMetadataWindow : Window
                 ShowError(game.SearchSummary);
             return false;
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (OperationCanceledException) when (!request.IsCancellationRequested)
         {
             game.SearchSummary = "搜索超时，请重试。";
         }
@@ -229,37 +230,40 @@ public partial class BatchMetadataWindow : Window
 
         _importing = true;
         Failure.IsVisible = false;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         BeginProgress(_rows.Length);
         UpdateActions();
-        GameScanImportResult? result = null;
-        var token = _lifetime.Token;
+        var token = request.Token;
         try
         {
             int remainingCoverBytes = CoverCacheBudget;
             bool hasUncachedCovers = false;
             var imports = new List<ScannedGameImport>(_rows.Length);
-            foreach (var row in _rows)
+            using (var activity = _library.BeginBackgroundActivity("准备批量入库", _rows.Length, request))
             {
-                token.ThrowIfCancellationRequested();
-                BatchStatus.Text = $"正在准备入库 {imports.Count + 1} / {_rows.Length} · {row.Title}";
-                var match = row.Match;
-                byte[]? cover = null;
-                if (match is not null && (match.Game.CoverThumbnail ?? match.Game.CoverOriginal) is not null)
+                foreach (var row in _rows)
                 {
-                    if (remainingCoverBytes > 0)
-                        cover = await _library.ReadCoverForImportAsync(match, token);
-                    if (cover is null || cover.Length > remainingCoverBytes)
+                    token.ThrowIfCancellationRequested();
+                    BatchStatus.Text = $"正在准备入库 {imports.Count + 1} / {_rows.Length} · {row.Title}";
+                    var match = row.Match;
+                    byte[]? cover = null;
+                    if (match is not null && (match.Game.CoverThumbnail ?? match.Game.CoverOriginal) is not null)
                     {
-                        cover = null;
-                        hasUncachedCovers = true;
+                        if (remainingCoverBytes > 0)
+                            cover = await _library.ReadCoverForImportAsync(match, request, showActivity: false);
+                        if (cover is null || cover.Length > remainingCoverBytes)
+                        {
+                            cover = null;
+                            hasUncachedCovers = true;
+                        }
+                        else
+                        {
+                            remainingCoverBytes -= cover.Length;
+                        }
                     }
-                    else
-                    {
-                        remainingCoverBytes -= cover.Length;
-                    }
+                    imports.Add(new ScannedGameImport(row.Candidate, match?.Game, cover));
+                    BatchProgress.Value = activity.Completed = imports.Count;
                 }
-                imports.Add(new ScannedGameImport(row.Candidate, match?.Game, cover));
-                BatchProgress.Value = imports.Count;
             }
 
             token.ThrowIfCancellationRequested();
@@ -267,7 +271,7 @@ public partial class BatchMetadataWindow : Window
             BatchStatus.Text = "正在写入游戏库…";
             UpdateActions();
             var ids = await _library.ImportScannedGamesAsync(imports);
-            result = new GameScanImportResult(ids, imports.Count, hasUncachedCovers);
+            ImportResult = new GameScanImportResult(ids, imports.Count, hasUncachedCovers);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -288,8 +292,8 @@ public partial class BatchMetadataWindow : Window
             }
         }
 
-        if (result is not null)
-            Close(result);
+        if (ImportResult is not null)
+            Close();
     }
 
     private void UpdateActions()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,6 +14,26 @@ namespace GalManager.Infrastructure.Data;
 
 public sealed class GameRepository(AppDataPaths paths)
 {
+    public string? ReadDescription(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id is "." or ".." || Path.GetFileName(id) != id || Path.IsPathRooted(id))
+            throw new ArgumentException("游戏编号无效。", nameof(id));
+
+        try
+        {
+            string path = Path.Combine(paths.RootDirectory, "games", id, "metadata.json");
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var document = JsonDocument.Parse(file);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("description", out var description)
+                && description.ValueKind == JsonValueKind.String ? description.GetString() : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
     public GameDraft ReadForEdit(string id)
     {
         using var connection = Open(SqliteOpenMode.ReadOnly);
@@ -32,14 +53,14 @@ public sealed class GameRepository(AppDataPaths paths)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
-        return WriteNewGames((connection, transaction, created) => Insert(connection, transaction, created, game, localStatus, metadata, cover));
+        return WriteLibraryFiles((connection, transaction, created) => Insert(connection, transaction, created, game, localStatus, metadata, cover));
     }
 
     public IReadOnlyList<string> AddScannedGames(IReadOnlyList<GameScanCandidate> candidates) =>
         AddScannedGamesWithMetadata(candidates.Select(candidate => new ScannedGameImport(candidate)).ToArray());
 
     public IReadOnlyList<string> AddScannedGamesWithMetadata(IReadOnlyList<ScannedGameImport> imports) =>
-        WriteNewGames<IReadOnlyList<string>>((connection, transaction, created) =>
+        WriteLibraryFiles<IReadOnlyList<string>>((connection, transaction, created) =>
         {
             var known = new HashSet<string>(LocalGameScanner.PathComparer);
             using (var command = connection.CreateCommand())
@@ -89,20 +110,38 @@ public sealed class GameRepository(AppDataPaths paths)
             ?? throw new InvalidOperationException("找不到这条游戏记录。请刷新游戏库。");
     }
 
-    private T WriteNewGames<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write)
+    private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write,
+        List<(string Path, string? Backup)>? replacements = null)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
         var created = new List<string>();
+        T result;
         try
         {
-            var result = write(connection, transaction, created);
+            result = write(connection, transaction, created);
             transaction.Commit();
-            return result;
         }
         catch (Exception error)
         {
             var cleanupErrors = new List<Exception>();
+            if (replacements is not null)
+            {
+                foreach (var (path, backup) in replacements.AsEnumerable().Reverse())
+                {
+                    try
+                    {
+                        if (backup is null)
+                            File.Delete(path);
+                        else
+                            File.Move(backup, path, overwrite: true);
+                    }
+                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                    {
+                        cleanupErrors.Add(failure);
+                    }
+                }
+            }
             foreach (var path in created)
             {
                 try
@@ -115,10 +154,27 @@ public sealed class GameRepository(AppDataPaths paths)
                 }
             }
             if (cleanupErrors.Count != 0)
-                throw new AggregateException("无法清理本次入库创建的文件。", [error, .. cleanupErrors]);
+                throw new AggregateException("无法恢复本次写入涉及的文件。", [error, .. cleanupErrors]);
             throw;
         }
 
+        if (replacements is not null)
+        {
+            foreach (var (_, backup) in replacements)
+            {
+                if (backup is null)
+                    continue;
+                try
+                {
+                    File.Delete(backup);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning(error.ToString());
+                }
+            }
+        }
+        return result;
     }
 
     private string Insert(SqliteConnection connection, SqliteTransaction transaction, List<string> created,
@@ -137,18 +193,12 @@ public sealed class GameRepository(AppDataPaths paths)
         command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
         Bind(command, id, game, localStatus);
         command.Parameters.AddWithValue("$notes", notePath);
-        bool isVndb = metadata?.SourceId == "vndb";
-        command.Parameters.AddWithValue("$vndb_id", isVndb ? metadata!.Id : DBNull.Value);
-        command.Parameters.AddWithValue("$external_source", (object?)metadata?.SourceId ?? DBNull.Value);
-        command.Parameters.AddWithValue("$external_id", (object?)metadata?.Id ?? DBNull.Value);
+        BindMetadataIdentity(command, metadata);
         command.ExecuteNonQuery();
 
         CreateFile(Path.Combine(paths.RootDirectory, notePath), [], created);
-        string metadataJson = metadata is null ? "{}"
-            : isVndb ? JsonSerializer.Serialize(metadata.ToVndbGame(), VndbJsonContext.Default.VndbGame)
-            : JsonSerializer.Serialize(metadata, ConfigJsonContext.Default.ScrapedGame);
         CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"),
-            Encoding.UTF8.GetBytes(metadataJson + "\n"), created);
+            SerializeMetadata(metadata), created);
         return id;
     }
 
@@ -168,6 +218,63 @@ public sealed class GameRepository(AppDataPaths paths)
         Bind(command, id, game, localStatus);
         command.ExecuteNonQuery();
         transaction.Commit();
+    }
+
+    public void ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover)
+    {
+        ValidateMetadataIdentity(metadata);
+        var replacements = new List<(string Path, string? Backup)>();
+        WriteLibraryFiles((connection, transaction, created) =>
+        {
+            var previous = Find(connection, transaction, id);
+            var match = GameDraft.ForImport(previous.Game.Title, metadata, null, null);
+            var game = Normalize(previous.Game with
+            {
+                Title = match.Title,
+                OriginalTitle = match.OriginalTitle ?? previous.Game.OriginalTitle,
+                TranslatedTitle = match.TranslatedTitle ?? previous.Game.TranslatedTitle,
+                Developer = match.Developer ?? previous.Game.Developer,
+                ReleaseDate = match.ReleaseDate ?? previous.Game.ReleaseDate,
+                Rating = match.Rating ?? previous.Game.Rating
+            }, previous.Game);
+            Validate(game, previous);
+
+            if (cover is { Length: > 0 })
+            {
+                string coverPath = $"cache/covers/{id}.img";
+                ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created, replacements);
+                game = game with { CoverPath = coverPath };
+            }
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = LocalDatabases.ReadSql("apply-scraped-metadata.sql");
+            BindScrapedFields(command, id, game);
+            BindMetadataIdentity(command, metadata);
+            ExecuteForGame(command);
+
+            ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
+                created, replacements);
+            return true;
+        }, replacements);
+    }
+
+    private static byte[] SerializeMetadata(ScrapedGame? metadata)
+    {
+        string json = metadata switch
+        {
+            null => "{}",
+            { SourceId: "vndb" } => JsonSerializer.Serialize(metadata.ToVndbGame(), VndbJsonContext.Default.VndbGame),
+            _ => JsonSerializer.Serialize(metadata, ConfigJsonContext.Default.ScrapedGame)
+        };
+        return Encoding.UTF8.GetBytes(json + "\n");
+    }
+
+    private static void BindMetadataIdentity(SqliteCommand command, ScrapedGame? metadata)
+    {
+        command.Parameters.AddWithValue("$vndb_id", metadata is { SourceId: "vndb" } ? metadata.Id : DBNull.Value);
+        command.Parameters.AddWithValue("$external_source", (object?)metadata?.SourceId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$external_id", (object?)metadata?.Id ?? DBNull.Value);
     }
 
     public void SetPlayStatus(string id, string status)
@@ -263,14 +370,7 @@ public sealed class GameRepository(AppDataPaths paths)
 
     private static void Bind(SqliteCommand command, string id, GameDraft game, string localStatus)
     {
-        Set("$id", id);
-        Set("$title", game.Title);
-        Set("$original", game.OriginalTitle);
-        Set("$translation", game.TranslatedTitle);
-        Set("$developer", game.Developer);
-        Set("$release_date", game.ReleaseDate);
-        Set("$rating", game.Rating);
-        Set("$cover", game.CoverPath);
+        BindScrapedFields(command, id, game);
         Set("$banner", game.BannerPath);
         Set("$directory", game.InstallDirectory);
         Set("$executable", game.ExecutablePath);
@@ -280,8 +380,20 @@ public sealed class GameRepository(AppDataPaths paths)
         Set("$metadata_language", game.MetadataLanguage);
         Set("$status", game.Status);
         Set("$local_status", localStatus);
-        Set("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        void Set(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+    }
 
+    private static void BindScrapedFields(SqliteCommand command, string id, GameDraft game)
+    {
+        Set("$id", id);
+        Set("$title", game.Title);
+        Set("$original", game.OriginalTitle);
+        Set("$translation", game.TranslatedTitle);
+        Set("$developer", game.Developer);
+        Set("$release_date", game.ReleaseDate);
+        Set("$rating", game.Rating);
+        Set("$cover", game.CoverPath);
+        Set("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         void Set(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
     }
 
@@ -349,5 +461,18 @@ public sealed class GameRepository(AppDataPaths paths)
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         created.Add(path);
         stream.Write(content);
+    }
+
+    private static void ReplaceFile(string path, byte[] content, List<string> created,
+        List<(string Path, string? Backup)> replacements)
+    {
+        string staged = $"{path}.{Guid.NewGuid():N}.tmp";
+        CreateFile(staged, content, created);
+        string? backup = File.Exists(path) ? staged + ".bak" : null;
+        if (backup is null)
+            File.Move(staged, path);
+        else
+            File.Replace(staged, path, backup);
+        replacements.Add((path, backup));
     }
 }

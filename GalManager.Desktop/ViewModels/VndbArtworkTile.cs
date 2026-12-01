@@ -5,7 +5,7 @@ using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.ViewModels;
 
-public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationToken, Task<byte[]>> download)
+public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationTokenSource, Task<byte[]>> download)
 {
     internal VndbArtwork Artwork { get; } = artwork;
 
@@ -21,6 +21,5 @@ public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationT
         _ => "发行版图片"
     };
 
-    internal Task<byte[]> DownloadAsync(CancellationToken cancellationToken) =>
-        download(Artwork.Thumbnail, cancellationToken);
+    internal Task<byte[]> DownloadAsync(CancellationTokenSource cancellation) => download(Artwork.Thumbnail, cancellation);
 }

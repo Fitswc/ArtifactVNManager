@@ -18,6 +18,7 @@ public partial class GameEditorWindow : Window
     private readonly string? _originalDirectory;
     private readonly string? _originalExecutable;
     private bool _saving;
+    internal bool Saved { get; private set; }
 
     public GameEditorWindow()
     {
@@ -84,7 +85,8 @@ public partial class GameEditorWindow : Window
             _saving = false;
             Form.IsEnabled = CancelButton.IsEnabled = SaveButton.IsEnabled = true;
         }
-        Close(true);
+        Saved = true;
+        Close();
     }
 
     private GameDraft ReadForm()
@@ -208,7 +210,7 @@ public partial class GameEditorWindow : Window
         SaveError.IsVisible = true;
     }
 
-    private void Cancel(object? sender, RoutedEventArgs e) => Close(false);
+    private void Cancel(object? sender, RoutedEventArgs e) => Close();
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
@@ -216,5 +218,4 @@ public partial class GameEditorWindow : Window
             e.Cancel = true;
         base.OnClosing(e);
     }
-
 }

@@ -13,6 +13,20 @@
         RequestedThemeVariant="{Binding Theme}">
     <Window.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ActivityErrorBackground" Color="#FDE7E9" />
+                    <SolidColorBrush x:Key="ActivityErrorForeground" Color="#A4262C" />
+                    <SolidColorBrush x:Key="ActivityWarningBackground" Color="#FFF4CC" />
+                    <SolidColorBrush x:Key="ActivityWarningForeground" Color="#8B5C00" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ActivityErrorBackground" Color="#482328" />
+                    <SolidColorBrush x:Key="ActivityErrorForeground" Color="#FF9A9F" />
+                    <SolidColorBrush x:Key="ActivityWarningBackground" Color="#473814" />
+                    <SolidColorBrush x:Key="ActivityWarningForeground" Color="#FFCF70" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
             <converters:EnumToBoolConverter x:Key="LibraryChoiceIsSelected" />
             <ControlTheme x:Key="NavigationRailItem" TargetType="ListBoxItem" x:DataType="vm:NavigationPage">
                 <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
@@ -85,14 +99,21 @@
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="Template">
                     <ControlTemplate>
-                        <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                        <Panel>
+                            <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                            <CheckBox x:Name="LibraryBatchCheckBox" Margin="6,6,0,0" Padding="0"
+                                      HorizontalAlignment="Left" VerticalAlignment="Top"
+                                      IsVisible="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).IsLibraryBatchMode}"
+                                      IsChecked="{ReflectionBinding IsSelected, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      AutomationProperties.Name="{Binding Title, StringFormat='选择 {0}'}" />
+                        </Panel>
                     </ControlTemplate>
                 </Setter>
             </ControlTheme>
             <DataTemplate x:Key="LibraryListTemplate" x:DataType="vm:GameCard">
-                <Border Classes="libraryListRow" Padding="10,0" CornerRadius="4" BorderThickness="2">
+                <Border Classes="libraryListRow" CornerRadius="4" BorderThickness="2">
                     <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"
                                    VerticalAlignment="Center" FontWeight="Medium" />
@@ -140,6 +161,27 @@
         </ResourceDictionary>
     </Window.Resources>
     <Window.Styles>
+        <Style Selector="Border.notificationBadge">
+            <Setter Property="Background" Value="{DynamicResource ActivityErrorBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityErrorForeground}" />
+        </Style>
+        <Style Selector="Border.notificationBadge.warning">
+            <Setter Property="Background" Value="{DynamicResource ActivityWarningBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityWarningForeground}" />
+        </Style>
+        <Style Selector="TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityErrorForeground}" />
+        </Style>
+        <Style Selector="Border.warning TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityWarningForeground}" />
+        </Style>
+        <Style Selector="Border.notificationCard">
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+        </Style>
         <Style Selector="Border.railIndicator">
             <Setter Property="Width" Value="3" />
             <Setter Property="Height" Value="16" />
@@ -206,6 +248,22 @@
         <Style Selector="ListBox#LibraryGrid.listView">
             <Setter Property="ItemTemplate" Value="{StaticResource LibraryListTemplate}" />
         </Style>
+        <Style Selector="ListBox#LibraryGrid.listView ListBoxItem /template/ CheckBox#LibraryBatchCheckBox">
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.libraryListRow">
+            <Setter Property="Padding" Value="10,0" />
+        </Style>
+        <Style Selector="ListBox#LibraryGrid.batchMode Border.libraryListRow">
+            <Setter Property="Padding" Value="42,0,10,0" />
+        </Style>
+        <Style Selector="Border#LibraryListHeader">
+            <Setter Property="Padding" Value="12,8" />
+        </Style>
+        <Style Selector="Border#LibraryListHeader.batchMode">
+            <Setter Property="Padding" Value="44,8,12,8" />
+        </Style>
     </Window.Styles>
     <Grid ColumnDefinitions="77,*">
         <Grid RowDefinitions="*,Auto" Margin="8,12">
@@ -228,9 +286,85 @@
                 </ListBox.ItemTemplate>
             </ListBox>
             <StackPanel Grid.Row="1" Spacing="8">
-                <ProgressBar x:Name="BackgroundActivityRing" Theme="{StaticResource SidebarActivityRing}"
-                             IsVisible="{Binding IsBackgroundActivityRunning}" IsIndeterminate="True"
-                             ToolTip.Tip="正在处理后台任务" AutomationProperties.Name="正在处理后台任务" />
+                <Button x:Name="BackgroundStatusButton" Classes="quiet" Width="38" Height="38" Padding="0"
+                        HorizontalAlignment="Center" HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        ToolTip.Tip="{Binding BackgroundStatusLabel}"
+                        AutomationProperties.Name="{Binding BackgroundStatusLabel}">
+                    <Panel IsHitTestVisible="False">
+                        <ProgressBar x:Name="BackgroundActivityRing" Theme="{StaticResource SidebarActivityRing}"
+                                     IsVisible="{Binding !HasNotifications}" IsIndeterminate="{Binding IsBackgroundActivityRunning}" />
+                        <Border x:Name="NotificationSeverityBadge" Classes="notificationBadge"
+                                Classes.warning="{Binding ShowsWarningBadge}" Width="26" Height="26"
+                                CornerRadius="13" BorderThickness="2" IsVisible="{Binding HasNotifications}">
+                            <TextBlock Text="!" Classes="notificationLevel" FontWeight="Bold" FontSize="14"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Panel>
+                    <Button.Flyout>
+                        <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True">
+                            <Grid Width="320" RowDefinitions="Auto,*" RowSpacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Classes="quiet" Content="清除通知" Padding="6,2"
+                                            Command="{Binding ClearNotificationsCommand}" IsVisible="{Binding HasNotifications}" />
+                                </Grid>
+                                <ScrollViewer Grid.Row="1" MaxHeight="340" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel>
+                                        <TextBlock Text="暂无通知或正在进行的工作" Classes="secondary"
+                                                   IsVisible="{Binding IsNotificationCenterEmpty}" />
+                                        <ItemsControl ItemsSource="{Binding Notifications}"
+                                                      IsVisible="{Binding HasNotifications}" Margin="0,0,0,8">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:BackgroundNotification">
+                                                    <Border Classes="notificationCard" Classes.warning="{Binding IsWarning}">
+                                                        <StackPanel Spacing="4">
+                                                            <TextBlock Text="{Binding Level}" Classes="notificationLevel" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
+                                                                       AutomationProperties.LiveSetting="Polite" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <ItemsControl x:Name="BackgroundTaskList" ItemsSource="{Binding BackgroundActivities}"
+                                                      IsVisible="{Binding IsBackgroundActivityRunning}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:BackgroundActivity">
+                                                    <Border Classes="notificationCard">
+                                                        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
+                                                              RowSpacing="4" ColumnSpacing="8">
+                                                            <TextBlock Grid.ColumnSpan="2" Text="{Binding Title}" TextWrapping="Wrap" />
+                                                            <ProgressBar Grid.Row="1" Height="4" VerticalAlignment="Center"
+                                                                         AutomationProperties.Name="{Binding Title}" Maximum="{Binding Maximum}"
+                                                                         Value="{Binding Completed}" IsIndeterminate="{Binding IsIndeterminate}" />
+                                                            <Button Grid.Row="1" Grid.Column="1" Classes="quiet" Width="26" Height="26"
+                                                                    Padding="4" CornerRadius="13" Command="{Binding CancelCommand}"
+                                                                    IsVisible="{Binding CanCancel}" AutomationProperties.Name="取消任务"
+                                                                    ToolTip.Tip="取消任务">
+                                                                <PathIcon Data="{DynamicResource FluentIconDismissRegular}" Width="14" Height="14" />
+                                                            </Button>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Grid>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
                 <Border Height="1" Margin="9,0" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
                 <Grid Width="61" Height="61">
                     <Border IsVisible="{Binding IsSettings}" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
@@ -249,7 +383,7 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Column="1" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
+        <Border Grid.Column="1" IsVisible="{Binding !HasGameDetails}" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
                 Background="{DynamicResource LayerFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
             <Grid RowDefinitions="Auto,*,Auto" Margin="0,0,0,16">
@@ -265,7 +399,7 @@
                                            VerticalAlignment="Center">
                                     <Grid x:Name="LibrarySearchSlot" Classes="librarySearchSlot"
                                           ClipToBounds="True" VerticalAlignment="Center">
-                                        <Button x:Name="LibrarySearchButton" Classes="libraryAction"
+                                        <Button x:Name="LibrarySearchButton" Classes="libraryAction quiet"
                                                 HorizontalAlignment="Right"
                                                 Click="OpenLibrarySearch" AutomationProperties.Name="搜索">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -399,7 +533,8 @@
                             </Border>
                         </Grid>
                     </Border>
-                    <StackPanel x:Name="LibraryBatchActions" IsVisible="False" Margin="24,8,24,0"
+                    <StackPanel x:Name="LibraryBatchActions" IsVisible="{Binding IsLibraryBatchMode}"
+                                Margin="24,8,24,0"
                                 Orientation="Horizontal" Spacing="10">
                         <TextBlock x:Name="LibraryBatchCount" VerticalAlignment="Center" Text="已选 0 项"
                                    AutomationProperties.LiveSetting="Polite" />
@@ -426,7 +561,8 @@
                         </StackPanel>
                     </Border>
                     <Panel IsVisible="{Binding HasDisplayedGames}">
-                        <Border IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4" Padding="12,8"
+                        <Border x:Name="LibraryListHeader" IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4"
+                                Classes.batchMode="{Binding IsLibraryBatchMode}"
                                 Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
                             <Grid ColumnDefinitions="1.7*,*,68,70,56" ColumnSpacing="10">
                                 <TextBlock Text="游戏" Classes="secondary" />
@@ -438,8 +574,11 @@
                         </Border>
                     </Panel>
                     <ListBox Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
-                             IsVisible="{Binding HasDisplayedGames}" ItemContainerTheme="{StaticResource LibraryCoverItem}"
+                             DoubleTapped="OpenGameDetailsFromPointer" KeyDown="OpenGameDetailsFromKeyboard"
+                             IsVisible="{Binding HasDisplayedGames}"
+                             ItemContainerTheme="{StaticResource LibraryCoverItem}"
                              Classes.listView="{Binding IsLibraryListView}"
+                             Classes.batchMode="{Binding IsLibraryBatchMode}"
                              SelectedItem="{Binding SelectedLibraryGame, Mode=TwoWay}"
                              SelectionChanged="UpdateLibraryBatchActions" ContextRequested="OpenGameContextMenu"
                              Background="Transparent" BorderThickness="0" Padding="0"
@@ -537,9 +676,16 @@
                     <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
                     <TextBlock Text="{Binding LibraryNotice}" Classes="secondary" IsVisible="{Binding IsLibrary}"
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                    <TextBlock Text="{Binding Error}" Classes="error" TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>
         </Border>
+        <ContentControl x:Name="GameDetailsHost" Grid.Column="1" IsVisible="{Binding HasGameDetails}"
+                        Content="{Binding GameDetails}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <ContentControl.ContentTemplate>
+                <DataTemplate x:DataType="vm:GameDetailsViewModel">
+                    <views:GameDetailsView />
+                </DataTemplate>
+            </ContentControl.ContentTemplate>
+        </ContentControl>
     </Grid>
 </Window>

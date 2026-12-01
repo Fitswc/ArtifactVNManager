@@ -76,6 +76,59 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void ApplyingScrapedMetadataUpdatesTheExistingGameAndItsFiles()
+    {
+        var repository = Initialize();
+        string executable = CreateExecutable();
+        var draft = new GameDraft("旧标题", Developer: "旧开发商", InstallDirectory: Paths.RootDirectory,
+            ExecutablePath: executable, LaunchArguments: "--windowed", Status: "playing", MonitoredProcessName: "game");
+        string id = repository.AddScrapedGame(draft, new ScrapedGame("bangumi", "13", draft.Title), [1]);
+        string note = Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "notes")));
+        File.WriteAllText(note, "私人笔记");
+
+        byte[] cover = [3, 2, 1];
+        repository.ApplyScrapedMetadata(id, new ScrapedGame("vndb", "v17", "新标题", OriginalTitle: "原名",
+            ReleaseDate: "2004-02", Rating: 8.5, Description: "新简介"), cover);
+
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken));
+        Assert.Equal(id, game.Id);
+        Assert.Equal("vndb", game.ExternalSource);
+        Assert.Equal("v17", game.ExternalId);
+        Assert.Equal("v17", game.VndbId);
+        Assert.Equal(cover, File.ReadAllBytes(Assert.IsType<string>(game.CoverPath)));
+        Assert.Equal(draft with
+        {
+            Title = "新标题", OriginalTitle = "原名", ReleaseDate = "2004-02", Rating = 8.5,
+            CoverPath = $"cache/covers/{id}.img"
+        }, repository.ReadForEdit(id));
+        using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
+        Assert.Equal("新简介", json.RootElement.GetProperty("description").GetString());
+        Assert.Equal("私人笔记", File.ReadAllText(note));
+        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "cache", "covers")));
+    }
+
+    [Fact]
+    public void FailedMetadataWriteRestoresThePreviousCoverAndLibraryRecord()
+    {
+        var repository = Initialize();
+        var original = new ScrapedGame("bangumi", "13", "旧标题");
+        string id = repository.AddScrapedGame(new GameDraft(original.Title), original, [1]);
+        string metadata = MetadataPath(id);
+        File.Move(metadata, metadata + ".fixture");
+        Directory.CreateDirectory(metadata);
+
+        var error = Record.Exception(() => repository.ApplyScrapedMetadata(id, new ScrapedGame("bangumi", "14", "新标题"), [2]));
+
+        Assert.NotNull(error);
+        Assert.True(error is IOException or UnauthorizedAccessException, error.ToString());
+        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken));
+        Assert.Equal(original.Title, game.Title);
+        Assert.Equal(original.Id, game.ExternalId);
+        Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(Assert.IsType<string>(game.CoverPath)));
+        Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "cache", "covers")));
+    }
+
+    [Fact]
     public void VndbPlayStateUpdatesOnlyPresentFieldsForTheLinkedEntry()
     {
         var repository = Initialize();

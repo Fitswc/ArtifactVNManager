@@ -16,8 +16,8 @@ internal sealed record VndbPreviewImage(string Label, Uri? Thumbnail, Uri? Origi
 public partial class VndbImagePreviewWindow : Window
 {
     private readonly IReadOnlyList<VndbPreviewImage> _images = [];
-    private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadThumbnail;
-    private readonly Func<Uri, CancellationToken, Task<byte[]>>? _downloadOriginal;
+    private readonly Func<Uri, CancellationTokenSource, Task<byte[]>>? _downloadThumbnail;
+    private readonly Func<Uri, CancellationTokenSource, Task<byte[]>>? _downloadOriginal;
     private CancellationTokenSource? _request;
     private int _index;
 
@@ -28,8 +28,8 @@ public partial class VndbImagePreviewWindow : Window
     }
 
     internal VndbImagePreviewWindow(IReadOnlyList<VndbPreviewImage> images, int index,
-        Func<Uri, CancellationToken, Task<byte[]>> downloadThumbnail,
-        Func<Uri, CancellationToken, Task<byte[]>> downloadOriginal) : this()
+        Func<Uri, CancellationTokenSource, Task<byte[]>> downloadThumbnail,
+        Func<Uri, CancellationTokenSource, Task<byte[]>> downloadOriginal) : this()
     {
         _images = images;
         _index = index;
@@ -96,10 +96,10 @@ public partial class VndbImagePreviewWindow : Window
         try
         {
             var bitmap = entry.Original is { } original
-                ? await TryLoadAsync(original, _downloadOriginal, request.Token) : null;
+                ? await TryLoadAsync(original, _downloadOriginal, request) : null;
             if (bitmap is null && entry.Thumbnail is { } thumbnail && thumbnail != entry.Original
                 && !request.IsCancellationRequested)
-                bitmap = await TryLoadAsync(thumbnail, _downloadThumbnail, request.Token);
+                bitmap = await TryLoadAsync(thumbnail, _downloadThumbnail, request);
 
             if (_request != request)
             {
@@ -114,6 +114,8 @@ public partial class VndbImagePreviewWindow : Window
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            if (_request == request)
+                PreviewStatus.Text = "图片加载已取消。";
         }
         finally
         {
@@ -122,21 +124,21 @@ public partial class VndbImagePreviewWindow : Window
         }
     }
 
-    private static async Task<Bitmap?> TryLoadAsync(Uri address, Func<Uri, CancellationToken, Task<byte[]>> download,
-        CancellationToken cancellationToken)
+    private static async Task<Bitmap?> TryLoadAsync(Uri address, Func<Uri, CancellationTokenSource, Task<byte[]>> download,
+        CancellationTokenSource request)
     {
         try
         {
-            var bytes = await download(address, cancellationToken);
+            var bytes = await download(address, request);
             return await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
                 return new Bitmap(stream);
-            }, cancellationToken);
+            }, request.Token);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or ArgumentException
                                           or InvalidOperationException or NotSupportedException || (error is OperationCanceledException
-                                          && !cancellationToken.IsCancellationRequested))
+                                          && !request.IsCancellationRequested))
         {
             return null;
         }

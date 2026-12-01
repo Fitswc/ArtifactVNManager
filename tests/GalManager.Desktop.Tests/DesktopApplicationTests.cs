@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
@@ -149,10 +150,56 @@ public sealed class DesktopApplicationTests
     });
 
     [Fact]
+    public Task GameDetailsFillsTheLibraryPaneAndSavesNotes() => RunAsync(async desktop =>
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        desktop.Model.SearchText = "朝露";
+        var library = Control<ListBox>(desktop.Window, "LibraryGrid");
+        library.SelectedIndex = 0;
+        library.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+
+        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        GameDetailsView? details = null;
+        await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
+            "game details page");
+        var page = Assert.IsType<GameDetailsView>(details);
+        Assert.False(library.IsEffectivelyVisible);
+        Assert.Equal(1, Grid.GetColumn(host));
+        var title = Control<TextBlock>(page, "DetailTitle");
+        Assert.Equal("朝露", title.Text);
+        Assert.Contains(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
+            control => control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "主导航");
+        Click(Assert.Single(page.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "显示原名")));
+        Assert.Equal("Daybreak", title.Text);
+
+        desktop.Window.Width = desktop.Window.MinWidth;
+        foreach (var theme in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+        {
+            desktop.Model.Theme = theme;
+            await desktop.WaitUntilAsync(() => page.ActualThemeVariant == theme && host.Bounds.Width > 0
+                && Math.Abs(host.Bounds.Width - page.Bounds.Width) < 1, "full-width details at minimum window size");
+        }
+        var description = Control<SelectableTextBlock>(page, "DetailDescription");
+        var editor = Control<TextBox>(page, "DetailNoteEditor");
+        await desktop.WaitUntilAsync(() => description.Text == "测试游戏简介" && !editor.IsReadOnly, "stored description and note editor");
+        editor.Text = "# 游玩笔记";
+        Click(Control<Button>(page, "SaveDetailNote"));
+        await desktop.WaitUntilAsync(() => desktop.Model.GameDetails?.NoteMessage == "笔记已保存。", "note saved");
+        var game = Assert.Single(desktop.Model.LibraryGames);
+        Assert.Equal("# 游玩笔记", (await desktop.Model.ReadNoteAsync(game.Game.Id)).Text);
+
+        Click(Control<Button>(page, "BackToLibrary"));
+        Assert.True(library.IsEffectivelyVisible);
+        Assert.Equal("朝露", desktop.Model.SearchText);
+    }, seed: desktop => desktop.Games.Add(new GameDraft("朝露", OriginalTitle: "Daybreak"),
+        new VndbGame("v17", "朝露", "Daybreak", null, null, null, null, "测试游戏简介")));
+
+    [Fact]
     public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => RunAsync(async desktop =>
     {
         desktop.Model.OpenLibraryCommand.Execute(null);
         var searchButton = Control<Button>(desktop.Window, "LibrarySearchButton");
+        Assert.Contains("quiet", searchButton.Classes);
         var input = Control<TextBox>(desktop.Window, "LibrarySearchBox");
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
 
@@ -298,6 +345,7 @@ public sealed class DesktopApplicationTests
         var scan = Assert.Single(more.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量扫描游戏…"));
         scan.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var dialog = await desktop.DialogAsync<LibraryScanWindow>();
+        Assert.False(dialog.IsDialog);
         Control<TextBox>(dialog, "FolderPath").Text = Path.GetDirectoryName(Path.GetDirectoryName(candidate));
         var scanButton = Control<Button>(dialog, "ScanButton");
         await desktop.WaitUntilAsync(() => scanButton.IsEnabled, "scan action");
@@ -316,6 +364,7 @@ public sealed class DesktopApplicationTests
         await desktop.WaitUntilAsync(() => dialog.OwnedWindows.OfType<BatchMetadataWindow>().Any(window => window.IsVisible),
             "batch metadata window");
         var matching = Assert.Single(dialog.OwnedWindows.OfType<BatchMetadataWindow>());
+        Assert.False(matching.IsDialog);
         var pending = Assert.Single(Control<ListBox>(matching, "PendingGames").Items.OfType<BatchMatchRow>());
         Assert.Equal(candidate, pending.ExecutablePath);
         Click(Control<Button>(matching, "ImportButton"));
@@ -326,18 +375,30 @@ public sealed class DesktopApplicationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task RightClickSearchUsesTheRecordedTitleAndOpensMatchDetails(bool downloadSucceeds) => RunAsync(async desktop =>
+    public Task RightClickSearchWritesBackToTheOriginalGame(bool downloadSucceeds) => RunAsync(async desktop =>
     {
+        var original = Assert.Single(desktop.Model.LibraryGames, game => game.Title == "库内显示名").Game;
         var menu = await OpenGameMenuAsync(desktop, "库内显示名");
         var search = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "搜索游戏信息"));
         Assert.True(search.IsEnabled);
         search.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
 
         var dialog = await desktop.DialogAsync<AddGameWindow>();
+        Assert.False(dialog.IsDialog);
         Assert.Equal("搜索游戏信息", dialog.Title);
         Assert.Equal("库内显示名", Control<TextBox>(dialog, "SearchTitle").Text);
         Assert.False(Control<StackPanel>(dialog, "PathStep").IsVisible);
-        Assert.False(Control<Button>(dialog, "AddButton").IsVisible);
+        var apply = Control<Button>(dialog, "AddButton");
+        Assert.True(apply.IsVisible);
+        Assert.False(apply.IsEnabled);
+        Assert.Equal("应用到此游戏", apply.Content);
+
+        Click(desktop.Action("设置"));
+        Assert.True(desktop.Model.IsSettings);
+        Assert.True(dialog.IsVisible);
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        desktop.Model.SelectedLibraryGame = Assert.Single(desktop.Model.LibraryGames, game => game.Title == "其他游戏");
 
         var results = Control<ListBox>(dialog, "SearchResults");
         await desktop.WaitUntilAsync(() => results.Items.Count == 1, "search from recorded title");
@@ -362,13 +423,22 @@ public sealed class DesktopApplicationTests
             Trace.Listeners.Remove(listener);
         }
 
-        Click(Control<Button>(dialog, "CancelButton"));
-        await desktop.WaitUntilAsync(() => !dialog.IsVisible, "search window closed");
-        Assert.Equal(2, desktop.Databases.ReadLibraryGames(desktop.Cancellation).Count);
+        Click(apply);
+        await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Any(game => game.Title == "匹配到的游戏"),
+            "updated game in the library");
+        var saved = desktop.Databases.ReadLibraryGames(desktop.Cancellation);
+        Assert.Equal(2, saved.Count);
+        var updated = Assert.Single(saved, game => game.Id == original.Id);
+        Assert.Equal("匹配到的游戏", updated.Title);
+        Assert.Equal("v17", updated.VndbId);
+        Assert.Equal("playing", updated.Status);
+        Assert.Equal(original.CoverPath, updated.CoverPath);
+        Assert.Equal("其他游戏", desktop.Model.SelectedLibraryGame?.Title);
     }, seed: desktop =>
     {
         desktop.Games.Add(new GameDraft("其他游戏"));
-        desktop.Games.Add(new GameDraft("库内显示名", OriginalTitle: "原始游戏名"));
+        desktop.Games.Add(new GameDraft("库内显示名", OriginalTitle: "原始游戏名", Status: "playing",
+            CoverPath: desktop.CreateFile("original-cover.jpg")));
     }, reply: async (request, cancellationToken) =>
     {
         if (request.RequestUri?.IdnHost == "t.vndb.org")
@@ -385,6 +455,162 @@ public sealed class DesktopApplicationTests
             Assert.Equal("库内显示名", filters[2].GetString());
         return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}""");
     });
+
+    [Fact]
+    public Task BatchCheckboxesFollowSelectionInGridAndList() => RunAsync(async desktop =>
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+        var more = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
+        var batch = Assert.Single(more.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量管理"));
+        batch.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        CheckBox? check = null;
+        await desktop.WaitUntilAsync(() => (check = FindBatchCheckBox())?.IsEffectivelyVisible == true, "grid batch checkbox");
+        Click(check!);
+        Assert.Single(grid.SelectedItems!);
+        Assert.True(check!.IsChecked);
+
+        desktop.Model.ToggleLibraryListViewCommand.Execute(null);
+        await desktop.WaitUntilAsync(() => (check = FindBatchCheckBox())?.IsEffectivelyVisible == true, "list batch checkbox");
+        Assert.True(check.IsChecked);
+        Click(check);
+        Assert.Empty(grid.SelectedItems!);
+
+        var actions = Control<StackPanel>(desktop.Window, "LibraryBatchActions");
+        Click(Assert.Single(actions.Children.OfType<Button>(), button => Equals(button.Content, "完成")));
+        Assert.False(check.IsEffectivelyVisible);
+
+        CheckBox? FindBatchCheckBox() => grid.GetVisualDescendants().OfType<CheckBox>()
+            .SingleOrDefault(box => AutomationProperties.GetName(box) == "选择 甲");
+    }, seed: desktop => desktop.Games.Add(new GameDraft("甲")));
+
+    [Fact]
+    public Task BackgroundStatusShowsTaskProgressAndErrorDetails() => RunAsync(async desktop =>
+    {
+        var button = Control<Button>(desktop.Window, "BackgroundStatusButton");
+        var ring = Control<ProgressBar>(desktop.Window, "BackgroundActivityRing");
+        Assert.True(button.IsEffectivelyVisible);
+        Assert.True(ring.IsEffectivelyVisible);
+        Assert.False(ring.IsIndeterminate);
+        Click(button);
+
+        var flyout = Assert.IsType<Flyout>(button.Flyout);
+        var content = Assert.IsType<Control>(flyout.Content, exactMatch: false);
+        await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<TextBlock>()
+            .Any(text => text is { IsEffectivelyVisible: true, Text: "暂无通知或正在进行的工作" }), "idle status");
+
+        using var activity = desktop.Model.BeginBackgroundActivity("批量搜索游戏信息", 3);
+        activity.Completed = 1;
+        Assert.True(button.IsEffectivelyVisible);
+        Assert.True(ring.IsIndeterminate);
+        ProgressBar? progress = null;
+        await desktop.WaitUntilAsync(() => (progress = content.GetVisualDescendants().OfType<ProgressBar>().SingleOrDefault()) is not null,
+            "background task progress");
+        Assert.False(progress!.IsIndeterminate);
+        Assert.Equal(3, progress.Maximum);
+        Assert.Equal(1, progress.Value);
+        var row = Assert.IsType<Grid>(progress.Parent);
+        var title = Assert.Single(row.Children.OfType<TextBlock>());
+        Assert.Equal("批量搜索游戏信息", title.Text);
+        Assert.Equal(0, Grid.GetRow(title));
+        Assert.Equal(1, Grid.GetRow(progress));
+        activity.Completed = 2;
+        Assert.Equal(2, progress.Value);
+        using var download = desktop.Model.BeginBackgroundActivity("下载封面");
+        await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<ProgressBar>()
+            .Any(bar => AutomationProperties.GetName(bar) == "下载封面" && bar.IsIndeterminate), "indeterminate progress");
+        flyout.Hide();
+
+        desktop.Model.Notify("需要配置 Token", NotificationSeverity.Warning);
+        var badge = Control<Border>(desktop.Window, "NotificationSeverityBadge");
+        Assert.True(badge.IsVisible);
+        Assert.Contains("warning", badge.Classes);
+        var warningBorder = badge.BorderBrush;
+        Assert.NotNull(warningBorder);
+        desktop.Model.Notify("网络连接中断");
+        desktop.Model.Notify("另一条警告", NotificationSeverity.Warning);
+        Assert.Equal(NotificationSeverity.Error, desktop.Model.HighestNotificationSeverity);
+        Assert.DoesNotContain("warning", badge.Classes);
+        Assert.NotEqual(warningBorder, badge.BorderBrush);
+        Click(button);
+        await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<TextBlock>()
+            .Count(text => text.Text is "网络连接中断" or "需要配置 Token" or "另一条警告") == 3, "notification cards");
+        Click(Assert.Single(content.GetVisualDescendants().OfType<Button>(), control => Equals(control.Content, "清除通知")));
+        Assert.Empty(desktop.Model.Notifications);
+        Assert.True(ring.IsEffectivelyVisible);
+        flyout.Hide();
+    });
+
+    [Fact]
+    public Task MissingVndbTokenAppearsOnlyAsANotificationWarning() => RunAsync(async desktop =>
+    {
+        var menu = await OpenGameMenuAsync(desktop, "待同步");
+        var sync = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "下载 VNDB 游玩状态"));
+        sync.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+
+        var notification = Assert.Single(desktop.Model.Notifications);
+        Assert.Equal(NotificationSeverity.Warning, notification.Severity);
+        Assert.Contains("listread", notification.Message);
+        Assert.DoesNotContain(desktop.Window.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == notification.Message);
+        Assert.Contains("warning", Control<Border>(desktop.Window, "NotificationSeverityBadge").Classes);
+
+        var button = Control<Button>(desktop.Window, "BackgroundStatusButton");
+        Click(button);
+        var flyout = Assert.IsType<Flyout>(button.Flyout);
+        var content = Assert.IsType<Control>(flyout.Content, exactMatch: false);
+        await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<TextBlock>()
+            .Any(text => text.IsEffectivelyVisible && text.Text == notification.Message), "VNDB warning card");
+        flyout.Hide();
+    }, seed: desktop => desktop.Games.Add(new GameDraft("待同步"),
+        new VndbGame("v17", "待同步", null, null, null, null, null, null)));
+
+    [Fact]
+    public async Task CancellingATaskCardStopsAnInFlightSearch()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await RunAsync(async desktop =>
+        {
+            var dialog = await OpenAddGameAsync(desktop);
+            CheckNotLocal(dialog);
+            Click(Control<Button>(dialog, "NextButton"));
+            Control<TextBox>(dialog, "SearchTitle").Text = "待取消";
+            var search = Control<Button>(dialog, "SearchButton");
+            await desktop.WaitUntilAsync(() => search.IsEnabled, "search action");
+            Click(search);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+
+            var status = Control<Button>(desktop.Window, "BackgroundStatusButton");
+            Click(status);
+            var flyout = Assert.IsType<Flyout>(status.Flyout);
+            var content = Assert.IsType<Control>(flyout.Content, exactMatch: false);
+            Button? cancel = null;
+            await desktop.WaitUntilAsync(() => (cancel = content.GetVisualDescendants().OfType<Button>()
+                    .SingleOrDefault(button => AutomationProperties.GetName(button) == "取消任务" && button.IsEffectivelyVisible)) is not null,
+                "cancel task action");
+            Click(cancel!);
+
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+            await desktop.WaitUntilAsync(() => desktop.Model.BackgroundActivities.Count == 0 && search.IsEnabled, "search cancellation");
+            Assert.Equal("搜索已取消。", Control<TextBlock>(dialog, "SearchStatus").Text);
+            Assert.Empty(desktop.Model.Notifications);
+        }, reply: async (_, token) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return Json("""{"results":[],"more":false}""");
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                stopped.TrySetResult();
+                throw;
+            }
+        });
+    }
 
     [Fact]
     public Task SavingATokenEnablesReadOnlyVndbSyncFromTheGameMenu() => RunAsync(async desktop =>

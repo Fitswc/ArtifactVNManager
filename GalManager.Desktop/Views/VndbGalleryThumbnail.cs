@@ -81,7 +81,7 @@ public sealed class VndbGalleryThumbnail : Image
         _request = request;
         try
         {
-            var bytes = await tile.DownloadAsync(request.Token);
+            var bytes = await tile.DownloadAsync(request);
             var image = await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
@@ -91,6 +91,9 @@ public sealed class VndbGalleryThumbnail : Image
                 Source = image;
             else
                 image.Dispose();
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
                                           or ArgumentException or InvalidOperationException or NotSupportedException)

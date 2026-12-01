@@ -67,7 +67,7 @@ internal sealed class TestDesktop : IAsyncDisposable
             }
 
             await desktop.Model.InitializeAsync(desktop.Cancellation);
-            Assert.True(desktop.Model.IsReady, desktop.Model.Error);
+            Assert.True(desktop.Model.IsReady, desktop.Model.Notifications.FirstOrDefault()?.Message);
             desktop.Window.Show();
             await test(desktop);
             return true;
@@ -105,7 +105,7 @@ internal sealed class TestDesktop : IAsyncDisposable
         var stopwatch = Stopwatch.StartNew();
         while (!condition() && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
             await Task.Delay(15, Cancellation);
-        Assert.True(condition(), $"Timed out waiting for {description}. UI error: {Model.Error}");
+        Assert.True(condition(), $"Timed out waiting for {description}. Notification: {Model.Notifications.FirstOrDefault()?.Message}");
     }
 
     internal static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)

@@ -21,6 +21,7 @@ public partial class LibraryScanWindow : Window
     private bool _scanning;
     private bool _matching;
     private bool _closed;
+    internal GameScanImportResult? ImportResult { get; private set; }
 
     public LibraryScanWindow() => InitializeComponent();
 
@@ -74,10 +75,10 @@ public partial class LibraryScanWindow : Window
         Results.ItemsSource = _rows;
         Summary.Text = "正在扫描目录…";
         UpdateButtons();
-        var token = _scanLifetime.Token;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_scanLifetime.Token);
         try
         {
-            var scan = await _library.ScanGamesAsync(directory, token);
+            var scan = await _library.ScanGamesAsync(directory, request);
             if (_closed)
                 return;
 
@@ -90,8 +91,10 @@ public partial class LibraryScanWindow : Window
             if (scan.UnreadableDirectories > 0)
                 Summary.Text += $"有 {scan.UnreadableDirectories} 个目录无法读取。";
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            if (!_closed)
+                Summary.Text = "扫描已取消。";
         }
         catch (Exception error)
         {
@@ -121,7 +124,6 @@ public partial class LibraryScanWindow : Window
         _matching = true;
         Failure.IsVisible = false;
         UpdateButtons();
-        GameScanImportResult? result;
         try
         {
             var (sources, warning) = await _library.ReadScraperSourcesAsync();
@@ -129,7 +131,8 @@ public partial class LibraryScanWindow : Window
             {
                 RequestedThemeVariant = ActualThemeVariant
             };
-            result = await dialog.ShowDialog<GameScanImportResult?>(this);
+            await dialog.ShowOwnedAsync(this);
+            ImportResult = dialog.ImportResult;
         }
         catch (Exception error)
         {
@@ -141,8 +144,8 @@ public partial class LibraryScanWindow : Window
             _matching = false;
             UpdateButtons();
         }
-        if (result is not null)
-            Close(result);
+        if (ImportResult is not null)
+            Close();
     }
 
     private void UpdateSelection(object? sender, RoutedEventArgs e) => UpdateButtons();

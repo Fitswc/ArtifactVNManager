@@ -8,6 +8,7 @@
         <entry key="GalManager.Desktop/Styles/FluentStyles.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/AddGameWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/BatchMetadataWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
+        <entry key="GalManager.Desktop/Views/GameDetailsView.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/HomeView.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/LibraryScanWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
         <entry key="GalManager.Desktop/Views/MainWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />

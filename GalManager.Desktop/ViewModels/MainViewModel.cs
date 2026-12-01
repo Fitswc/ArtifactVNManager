@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -35,9 +36,11 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly NavigationPage _settingsPage = new("settings", "设置", "", "FluentIconSettingsRegular");
     private readonly int _builtInPageCount;
     private readonly SemaphoreSlim _settingsWrite = new(1);
+    private readonly SemaphoreSlim _libraryViewUpdate = new(1);
+    private readonly ObservableCollection<BackgroundNotification> _notifications = [];
+    private readonly Dictionary<string, GameDetailsViewModel> _detailDrafts = [];
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
-    private int _backgroundActivities;
     private string? _libraryPlayStatus;
     private string? _libraryTag;
     private double? _libraryMinimumRating;
@@ -52,6 +55,7 @@ public sealed partial class MainViewModel : ViewModelBase
         _scrapers = scrapers;
         _config = config;
         _pluginHost = pluginHost;
+        Notifications = new ReadOnlyObservableCollection<BackgroundNotification>(_notifications);
 
         Pages =
         [
@@ -64,6 +68,8 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     public ObservableCollection<NavigationPage> Pages { get; }
+    public ObservableCollection<BackgroundActivity> BackgroundActivities { get; } = [];
+    public ReadOnlyObservableCollection<BackgroundNotification> Notifications { get; }
     public PluginOption[] PluginOptions { get; }
     public bool HasPlugins => PluginOptions.Length != 0;
     public ThemeOption[] ThemeOptions { get; } =
@@ -94,9 +100,39 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGameDetails))]
+    public partial GameDetailsViewModel? GameDetails { get; private set; }
+
+    public bool HasGameDetails => GameDetails is not null;
+
+    internal async Task OpenGameDetailsAsync(GameCard card, Func<GameCard, Task> edit, Func<GameCard, Task> search)
+    {
+        if (GameDetails?.Card.Game.Id == card.Game.Id)
+            return;
+
+        CloseGameDetails();
+        if (!_detailDrafts.Remove(card.Game.Id, out var details))
+            details = new GameDetailsViewModel(this, card, edit, search);
+
+        GameDetails = details;
+        await details.RefreshAsync(card);
+    }
+
+    [RelayCommand]
+    private void CloseGameDetails()
+    {
+        if (GameDetails is { HasUnsavedNote: true } details)
+            _detailDrafts[details.Card.Game.Id] = details;
+        GameDetails = null;
+    }
+
+    partial void OnSelectedPageChanged(NavigationPage? value) => CloseGameDetails();
+
     [ObservableProperty] public partial bool ShowLibraryPlayStatus { get; set; }
     [ObservableProperty] public partial bool DistinguishNonLocalGames { get; set; }
     [ObservableProperty] public partial bool IsLibraryListView { get; set; }
+    [ObservableProperty] public partial bool IsLibraryBatchMode { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLibraryFiltered))]
@@ -121,7 +157,6 @@ public sealed partial class MainViewModel : ViewModelBase
     public partial string? HomeMediaPath { get; set; }
 
     [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
-    [ObservableProperty] public partial string? Error { get; set; }
     [ObservableProperty] public partial string? LibraryNotice { get; set; }
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
 
@@ -133,7 +168,24 @@ public sealed partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(CanChooseTheme))]
     public partial bool IsSavingTheme { get; set; }
 
-    [ObservableProperty] public partial bool IsBackgroundActivityRunning { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty))]
+    public partial bool IsBackgroundActivityRunning { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNotifications), nameof(ShowsWarningBadge), nameof(IsNotificationCenterEmpty),
+        nameof(BackgroundStatusLabel))]
+    public partial NotificationSeverity? HighestNotificationSeverity { get; private set; }
+
+    public bool HasNotifications => HighestNotificationSeverity is not null;
+    public bool ShowsWarningBadge => HighestNotificationSeverity == NotificationSeverity.Warning;
+    public bool IsNotificationCenterEmpty => !HasNotifications && !IsBackgroundActivityRunning;
+    public string BackgroundStatusLabel => HighestNotificationSeverity switch
+    {
+        NotificationSeverity.Error => "通知 · 有错误",
+        NotificationSeverity.Warning => "通知 · 有警告",
+        _ => "通知"
+    };
 
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
 
@@ -180,7 +232,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (shutdown.IsCancellationRequested)
             return;
         _shutdown = shutdown;
-        using var activity = BeginBackgroundActivity();
+        using var activity = BeginBackgroundActivity("初始化本地存储");
         try
         {
             var (settings, games) = await Task.Run(async () =>
@@ -207,9 +259,15 @@ public sealed partial class MainViewModel : ViewModelBase
             RefreshPluginNavigation(states);
             IsReady = true;
             Status = "本地存储就绪";
+#if DEBUG
+            Trace.TraceInformation($"{Status}，已载入 {games.Count} 款游戏。");
+#endif
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
+#if DEBUG
+            Trace.TraceInformation("初始化本地存储已取消。");
+#endif
         }
         catch (Exception error)
         {
@@ -298,61 +356,87 @@ public sealed partial class MainViewModel : ViewModelBase
         SelectedGame = LibraryGames.FirstOrDefault(card => card.Game.Id == homeSelectionId) ?? LibraryGames.FirstOrDefault();
         ApplySearch();
         SelectedLibraryGame = DisplayedGames.FirstOrDefault(card => card.Game.Id == librarySelectionId);
+        if (GameDetails is { } details)
+        {
+            var card = LibraryGames.FirstOrDefault(item => item.Game.Id == details.Card.Game.Id);
+            if (card is null)
+                CloseGameDetails();
+            else
+                _ = details.RefreshAsync(card);
+        }
     }
 
-    internal Task<GameDraft> ReadGameForEditAsync(string id) => RunLibraryIoAsync(() => _gameRepository.ReadForEdit(id));
+    internal Task<GameDraft> ReadGameForEditAsync(string id) => RunLibraryIoAsync("读取游戏信息", () => _gameRepository.ReadForEdit(id));
 
-    internal async Task<LocalGameScan> ScanGamesAsync(string root, CancellationToken cancellationToken)
+    internal Task<LocalGameScan> ScanGamesAsync(string root, CancellationTokenSource cancellation)
     {
-        using var activity = BeginBackgroundActivity();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        var token = request.Token;
         var paths = LibraryGames.Select(card => card.Game.ExecutablePath).OfType<string>().ToArray();
-        return await Task.Run(() => LocalGameScanner.Scan(root, paths, token), token);
+        return RunBackgroundAsync("扫描本地游戏目录", async token =>
+        {
+            var scan = await Task.Run(() => LocalGameScanner.Scan(root, paths, token), token);
+#if DEBUG
+            Trace.TraceInformation($"扫描发现 {scan.Candidates.Count} 个启动文件。");
+            if (scan.UnreadableDirectories > 0)
+                Trace.TraceWarning($"扫描时有 {scan.UnreadableDirectories} 个目录无法读取。");
+#endif
+            return scan;
+        }, cancellation);
     }
 
     internal Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games) =>
-        RunLibraryIoAsync(() => _gameRepository.AddScannedGamesWithMetadata(games));
+        RunLibraryIoAsync("写入批量扫描结果", () => _gameRepository.AddScannedGamesWithMetadata(games));
 
-    internal Task<MarkdownNote> ReadNoteAsync(string id) => RunLibraryIoAsync(() => _notes.Read(id));
+    internal Task<MarkdownNote> ReadNoteAsync(string id) => RunLibraryIoAsync("读取游戏笔记", () => _notes.Read(id));
+
+    internal Task<string?> ReadDescriptionAsync(string id) => RunLibraryIoAsync("读取游戏简介", () => _gameRepository.ReadDescription(id));
 
     internal Task<MarkdownNote> SaveNoteAsync(string id, MarkdownNote original, string text) =>
-        RunLibraryIoAsync(() => _notes.Save(id, original, text));
+        RunLibraryIoAsync("保存游戏笔记", () => _notes.Save(id, original, text));
 
-    internal Task OpenNoteAsync(string id) => RunLibraryIoAsync(() => _notes.OpenInEditor(id));
+    internal Task OpenNoteAsync(string id) => RunLibraryIoAsync("打开游戏笔记", () => _notes.OpenInEditor(id));
 
     internal Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover) =>
-        RunLibraryIoAsync(() => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
+        RunLibraryIoAsync("添加游戏", () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
+
+    internal Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover) =>
+        RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover));
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
     {
+        using var activity = BeginBackgroundActivity("读取刮削源配置");
         try
         {
-            return (await _scrapers.GetSourcesAsync(_shutdown), null);
+            var sources = await _scrapers.GetSourcesAsync(_shutdown);
+#if DEBUG
+            Trace.TraceInformation($"已加载 {sources.Count} 个刮削源。");
+#endif
+            return (sources, null);
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
-            return (_scrapers.BuiltInSources, $"无法读取刮削源配置，已加载内置来源。{error.Message}");
+            string warning = $"无法读取刮削源配置，已加载内置来源。{error.Message}";
+            Notify(warning, NotificationSeverity.Warning);
+            return (_scrapers.BuiltInSources, warning);
         }
     }
 
-    internal async Task<ScraperSearchResult> SearchMetadataAsync(IMetadataScraper scraper, string title,
-        CancellationToken cancellationToken)
-    {
-        using var activity = BeginBackgroundActivity();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await scraper.SearchAsync(title, request.Token);
-    }
+    internal Task<ScraperSearchResult> SearchMetadataAsync(IMetadataScraper scraper, string title,
+        CancellationTokenSource cancellation, bool showActivity = true) =>
+        RunBackgroundAsync($"搜索游戏信息 · {scraper.Name} · {title}", async token =>
+        {
+            var result = await scraper.SearchAsync(title, token);
+#if DEBUG
+            Trace.TraceInformation($"{scraper.Name} 搜索「{title}」返回 {result.Games.Count} 条结果。");
+#endif
+            return result;
+        }, cancellation, showActivity);
 
-    internal async Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
-        CancellationToken cancellationToken)
-    {
-        using var activity = BeginBackgroundActivity();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await scraper.DownloadImageAsync(address, original, request.Token);
-    }
+    internal Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
+        CancellationTokenSource cancellation, bool showActivity = true) =>
+        RunBackgroundAsync($"下载图片 · {scraper.Name}", token => scraper.DownloadImageAsync(address, original, token), cancellation, showActivity);
 
-    internal async Task<byte[]?> ReadCoverForImportAsync(ScraperSearchRow row, CancellationToken cancellationToken)
+    internal async Task<byte[]?> ReadCoverForImportAsync(ScraperSearchRow row, CancellationTokenSource cancellation,
+        bool showActivity = true)
     {
         if ((row.Game.CoverThumbnail ?? row.Game.CoverOriginal) is not { } address)
             return null;
@@ -360,59 +444,88 @@ public sealed partial class MainViewModel : ViewModelBase
         try
         {
             byte[] bytes = await DownloadScraperImageAsync(row.Scraper, address,
-                original: row.Game.CoverThumbnail is null, cancellationToken);
+                original: row.Game.CoverThumbnail is null, cancellation, showActivity);
             await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
                 using var preview = Bitmap.DecodeToWidth(stream, 300);
-            }, cancellationToken);
+            }, cancellation.Token);
             return bytes;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
+#if DEBUG
+            Trace.TraceWarning($"导入封面时下载超时：{row.Source} · {row.Game.Id}");
+#endif
             return null;
         }
         catch (Exception error) when (error is HttpRequestException or IOException
                                           or ArgumentException or InvalidOperationException or NotSupportedException)
         {
+#if DEBUG
+            Trace.TraceWarning($"导入封面失败：{row.Source} · {row.Game.Id}{Environment.NewLine}{error}");
+#endif
             return null;
         }
     }
 
-    internal async Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationToken cancellationToken)
-    {
-        using var activity = BeginBackgroundActivity();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellationToken);
-        return await _vndbScraper.GetGalleryAsync(game, request.Token);
-    }
+    internal Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationTokenSource cancellation) =>
+        RunBackgroundAsync($"读取 VNDB 图库 · {game.Title}", token => _vndbScraper.GetGalleryAsync(game, token), cancellation);
 
-    internal async Task<string> SyncVndbPlayStateAsync(LibraryGame game)
+    internal async Task<string?> SyncVndbPlayStateAsync(LibraryGame game)
     {
         if (game.VndbId is not { } vndbId)
             throw new InvalidOperationException("这款游戏尚未关联 VNDB 条目。");
         if (string.IsNullOrWhiteSpace(_settings.VndbToken))
-            throw new InvalidOperationException("请先在设置中保存带有 listread 权限的 VNDB API Token。");
+        {
+            Notify("请先在设置中保存带有 listread 权限的 VNDB API Token。", NotificationSeverity.Warning);
+            return null;
+        }
 
-        using var activity = BeginBackgroundActivity();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
         VndbPlayState? state;
-        try
+        using (BeginBackgroundActivity("下载 VNDB 游玩状态", cancellation: request))
         {
-            state = await _vndbScraper.ReadPlayStateAsync(vndbId, _settings.VndbToken, _shutdown);
-        }
-        catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested)
-        {
-            throw new InvalidOperationException("VNDB 查询超时，请重试。");
-        }
-        catch (HttpRequestException error) when (error.StatusCode is null)
-        {
-            throw new InvalidOperationException("无法连接 VNDB，请检查网络后重试。");
+            try
+            {
+                state = await _vndbScraper.ReadPlayStateAsync(vndbId, _settings.VndbToken, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested)
+            {
+#if DEBUG
+                Trace.TraceInformation("已取消：下载 VNDB 游玩状态");
+#endif
+                return null;
+            }
+            catch (OperationCanceledException)
+            {
+                throw new InvalidOperationException("VNDB 查询超时，请重试。");
+            }
+            catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                Notify(error.Message, NotificationSeverity.Warning);
+                return null;
+            }
+            catch (HttpRequestException error) when (error.StatusCode is null)
+            {
+                throw new InvalidOperationException("无法连接 VNDB，请检查网络后重试。");
+            }
         }
 
         if (state is null or { Status: null, Rating: null })
+        {
+#if DEBUG
+            Trace.TraceInformation($"VNDB {vndbId} 没有可下载的游玩状态或个人评分。");
+#endif
             return "VNDB 列表中没有可下载的游玩状态或个人评分。";
+        }
 
-        await RunLibraryIoAsync(() => _gameRepository.ApplyVndbPlayState(game.Id, vndbId, state));
-        UpdatePlayState(game.Id, state.Status, state.Rating);
+        await RunLibraryViewUpdateAsync(async () =>
+        {
+            await RunLibraryIoAsync("写入 VNDB 游玩状态", () => _gameRepository.ApplyVndbPlayState(game.Id, vndbId, state));
+            UpdatePlayState(game.Id, state.Status, state.Rating);
+        });
         return state switch
         {
             { Status: null } => "已下载 VNDB 个人评分。",
@@ -422,13 +535,13 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     internal Task UpdateGameAsync(string id, GameDraft original, GameDraft game) =>
-        RunLibraryIoAsync(() => _gameRepository.Update(id, original, game));
+        RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game));
 
-    internal async Task SetGamePlayStatusAsync(string id, string status)
+    internal Task SetGamePlayStatusAsync(string id, string status) => RunLibraryViewUpdateAsync(async () =>
     {
-        await RunLibraryIoAsync(() => _gameRepository.SetPlayStatus(id, status));
+        await RunLibraryIoAsync("更新游玩状态", () => _gameRepository.SetPlayStatus(id, status));
         UpdatePlayState(id, status, rating: null);
-    }
+    });
 
     private void UpdatePlayState(string id, string? status, double? rating)
     {
@@ -469,38 +582,88 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     internal Task RemoveGamesAsync(IReadOnlyList<string> ids) =>
-        RunLibraryIoAsync(() => _gameRepository.RemoveMany(ids));
+        RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
 
-    private async Task<T> RunLibraryIoAsync<T>(Func<T> operation)
-    {
-        using var activity = BeginBackgroundActivity();
-        return await Task.Run(operation, _shutdown);
-    }
+    private Task<T> RunLibraryIoAsync<T>(string title, Func<T> operation) =>
+        RunBackgroundAsync(title, token => Task.Run(operation, token));
 
-    private async Task RunLibraryIoAsync(Action operation)
+    private Task RunLibraryIoAsync(string title, Action operation) => RunLibraryIoAsync(title, () =>
     {
-        using var activity = BeginBackgroundActivity();
-        await Task.Run(operation, _shutdown);
-    }
+        operation();
+        return true;
+    });
 
-    private IDisposable BeginBackgroundActivity()
+    private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
+        CancellationTokenSource? cancellation = null, bool showActivity = true)
     {
-        _backgroundActivities++;
-        IsBackgroundActivityRunning = true;
-        return new BackgroundActivity(this);
-    }
-
-    private sealed class BackgroundActivity(MainViewModel owner) : IDisposable
-    {
-        public void Dispose() => owner.IsBackgroundActivityRunning = --owner._backgroundActivities > 0;
-    }
-
-    internal async Task RefreshLibraryAsync(string? selectedId = null, bool revealAddedGame = false)
-    {
-        Error = null;
+        using var request = cancellation is null ? null : CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
+        var token = request?.Token ?? _shutdown;
+        using var activity = showActivity ? BeginBackgroundActivity(title, cancellation: cancellation) : null;
+#if DEBUG
+        if (!showActivity)
+            Trace.TraceInformation($"开始：{title}");
+#endif
         try
         {
-            var games = await RunLibraryIoAsync(() => _databases.ReadLibraryGames(_shutdown));
+            var result = await operation(token);
+            request?.Token.ThrowIfCancellationRequested();
+#if DEBUG
+            Trace.TraceInformation($"完成：{title}");
+#endif
+            return result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+#if DEBUG
+            Trace.TraceInformation($"已取消：{title}");
+#endif
+            throw;
+        }
+        catch (Exception error)
+        {
+#if DEBUG
+            Trace.TraceError($"失败：{title}{Environment.NewLine}{error}");
+#endif
+            AddNotification(error.Message, NotificationSeverity.Error);
+            throw;
+        }
+    }
+
+    internal BackgroundActivity BeginBackgroundActivity(string title, int? total = null, CancellationTokenSource? cancellation = null)
+    {
+#if DEBUG
+        Trace.TraceInformation($"开始：{title}");
+#endif
+        var activity = new BackgroundActivity(this, title, total, cancellation);
+        BackgroundActivities.Add(activity);
+        IsBackgroundActivityRunning = true;
+        return activity;
+    }
+
+    internal void EndBackgroundActivity(BackgroundActivity activity)
+    {
+        BackgroundActivities.Remove(activity);
+        IsBackgroundActivityRunning = BackgroundActivities.Count != 0;
+    }
+
+    private async Task RunLibraryViewUpdateAsync(Func<Task> update)
+    {
+        await _libraryViewUpdate.WaitAsync();
+        try
+        {
+            await update();
+        }
+        finally
+        {
+            _libraryViewUpdate.Release();
+        }
+    }
+
+    internal Task RefreshLibraryAsync(string? selectedId = null, bool revealAddedGame = false) => RunLibraryViewUpdateAsync(async () =>
+    {
+        try
+        {
+            var games = await RunLibraryIoAsync("刷新游戏库", () => _databases.ReadLibraryGames(_shutdown));
             if (revealAddedGame)
             {
                 SearchText = null;
@@ -518,7 +681,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             ReportError("无法刷新游戏库", error);
         }
-    }
+    });
 
     [RelayCommand(CanExecute = nameof(CanBrowseGames))]
     private void PreviousGame() => MoveFeaturedGame(-1);
@@ -545,7 +708,11 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void OpenLibrary() => SelectedPage = _library;
+    private void OpenLibrary()
+    {
+        CloseGameDetails();
+        SelectedPage = _library;
+    }
 
     [RelayCommand]
     private void OpenSettings() => SelectedPage = _settingsPage;
@@ -553,20 +720,24 @@ public sealed partial class MainViewModel : ViewModelBase
     private bool CanLaunchGame() => SelectedGame?.CanLaunch == true;
 
     [RelayCommand(CanExecute = nameof(CanLaunchGame))]
-    private async Task LaunchGameAsync()
+    private Task LaunchGameAsync() => LaunchLibraryGameAsync(SelectedGame);
+
+    internal async Task LaunchLibraryGameAsync(GameCard? card)
     {
-        if (SelectedGame is not { CanLaunch: true } selected)
+        if (card is not { CanLaunch: true } selected)
             return;
 
-        Error = null;
         var game = selected.Game;
         var executable = game.ExecutablePath!;
+#if DEBUG
+        Trace.TraceInformation($"启动游戏：{game.Title} · {game.Id}");
+#endif
         try
         {
             if (LocalGameExecutable.CurrentStatus(game.InstallDirectory, executable) == "missing_path")
             {
                 await RefreshLibraryAsync();
-                Error = "游戏路径已失效，请在游戏库中重新绑定启动文件。";
+                Notify("游戏路径已失效，请在游戏库中重新绑定启动文件。", NotificationSeverity.Warning);
                 return;
             }
 
@@ -578,6 +749,9 @@ public sealed partial class MainViewModel : ViewModelBase
                 WorkingDirectory = workingDirectory,
                 UseShellExecute = LocalGameExecutable.IsAppBundle(executable)
             });
+#if DEBUG
+            Trace.TraceInformation($"已发出游戏启动请求：{game.Title} · {game.Id}");
+#endif
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -596,9 +770,8 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private async Task SaveThemeAsync(ThemeOption choice)
     {
-        using var activity = BeginBackgroundActivity();
+        using var activity = BeginBackgroundActivity("保存主题设置");
         IsSavingTheme = true;
-        Error = null;
         var previousTheme = Theme;
         Theme = choice.Variant;
         try
@@ -621,11 +794,10 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task SaveVndbTokenAsync()
     {
         VndbTokenNotice = null;
-        Error = null;
         string? token = VndbTokenInput?.Trim();
         if (!string.IsNullOrEmpty(token) && token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
         {
-            Error = "VNDB API Token 格式无效。";
+            Notify("VNDB API Token 格式无效。", NotificationSeverity.Warning);
             return;
         }
 
@@ -646,7 +818,6 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private void OpenScrapersConfig()
     {
-        Error = null;
         try
         {
             var startInfo = OperatingSystem.IsWindows()
@@ -668,6 +839,9 @@ public sealed partial class MainViewModel : ViewModelBase
             var updated = update(_settings);
             await _config.WriteSettingsAsync(updated, _shutdown);
             _settings = updated;
+#if DEBUG
+            Trace.TraceInformation("设置已保存。");
+#endif
         }
         finally
         {
@@ -680,11 +854,13 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task SetPluginEnabledAsync(PluginOption option, bool enabled)
     {
-        using var activity = BeginBackgroundActivity();
-        Error = null;
+        using var activity = BeginBackgroundActivity("更新插件状态");
         try
         {
             await Task.Run(() => _pluginHost.SetEnabledAsync(option.Info.Id, enabled, _shutdown), _shutdown);
+#if DEBUG
+            Trace.TraceInformation($"插件 {option.Info.Id} 已{(enabled ? "启用" : "停用")}。");
+#endif
         }
         catch (Exception error)
         {
@@ -721,8 +897,37 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void ReportError(string message, Exception error)
     {
-        Trace.TraceError(error.ToString());
-        Error = $"{message}。{error.Message}";
+        Trace.TraceError($"{message}{Environment.NewLine}{error}");
+        AddNotification($"{message}。{error.Message}", NotificationSeverity.Error);
+    }
+
+    internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error)
+    {
+#if DEBUG
+        if (severity == NotificationSeverity.Warning)
+            Trace.TraceWarning(message);
+        else
+            Trace.TraceError(message);
+#endif
+        AddNotification(message, severity);
+    }
+
+    private void AddNotification(string message, NotificationSeverity severity)
+    {
+        var notification = new BackgroundNotification(message, severity);
+        if (_notifications.Contains(notification))
+            return;
+
+        int index = _notifications.TakeWhile(entry => entry.Severity > severity).Count();
+        _notifications.Insert(index, notification);
+        HighestNotificationSeverity = _notifications[0].Severity;
+    }
+
+    [RelayCommand]
+    private void ClearNotifications()
+    {
+        _notifications.Clear();
+        HighestNotificationSeverity = null;
     }
 }
 
