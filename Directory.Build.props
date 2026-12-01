@@ -4,4 +4,10 @@
         <LangVersion>15.0</LangVersion>
         <Nullable>enable</Nullable>
     </PropertyGroup>
+    <!-- The desktop project's DiagnosticsSupport assets depend on the build configuration. -->
+    <PropertyGroup Condition="'$(MSBuildProjectName)' == 'GalManager.Desktop' And '$(MSBuildProjectExtensionsPath)' == ''">
+        <BaseIntermediateOutputPath Condition="'$(BaseIntermediateOutputPath)' == ''">obj/</BaseIntermediateOutputPath>
+        <MSBuildProjectExtensionsPath Condition="'$(Configuration)' == ''">$([System.IO.Path]::Combine('$(BaseIntermediateOutputPath)', 'Debug'))</MSBuildProjectExtensionsPath>
+        <MSBuildProjectExtensionsPath Condition="'$(Configuration)' != ''">$([System.IO.Path]::Combine('$(BaseIntermediateOutputPath)', '$(Configuration)'))</MSBuildProjectExtensionsPath>
+    </PropertyGroup>
 </Project>

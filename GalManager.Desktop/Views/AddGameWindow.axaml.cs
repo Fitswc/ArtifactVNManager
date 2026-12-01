@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -433,9 +434,13 @@ public partial class AddGameWindow : Window
     private async Task ShowCoverAsync(ScraperSearchRow? row)
     {
         ClearCover();
-        if (_closed || !SearchStep.IsVisible || row is null || _library is null
-            || (row.Game.CoverThumbnail is null && row.Game.CoverOriginal is null))
+        if (_closed || !SearchStep.IsVisible || row is null || _library is null)
             return;
+        if (row.Game.CoverThumbnail is null && row.Game.CoverOriginal is null)
+        {
+            LogCoverFailure(row, "缺少可用的封面地址。");
+            return;
+        }
 
         CoverFrame.IsVisible = CoverStatus.IsVisible = true;
         if (row.Game.CoverThumbnail is not { } thumbnail)
@@ -447,15 +452,18 @@ public partial class AddGameWindow : Window
         using var request = new CancellationTokenSource();
         _coverRequest = request;
         CoverStatus.Text = "正在加载封面…";
+        string stage = "下载";
         try
         {
             byte[] bytes = await _library.DownloadScraperImageAsync(row.Scraper, thumbnail, original: false, request.Token);
+            stage = "解码";
             var preview = await Task.Run(() =>
             {
                 using var stream = new MemoryStream(bytes, writable: false);
                 return new Bitmap(stream);
             }, request.Token);
 
+            stage = "显示";
             if (_coverRequest == request)
             {
                 _coverBytes = bytes;
@@ -471,7 +479,10 @@ public partial class AddGameWindow : Window
                                           or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             if (_coverRequest == request)
+            {
                 CoverStatus.Text = "封面暂不可用";
+                LogCoverFailure(row, $"{stage}失败（{thumbnail.IdnHost}）。{Environment.NewLine}{error}");
+            }
         }
         finally
         {
@@ -479,6 +490,10 @@ public partial class AddGameWindow : Window
                 _coverRequest = null;
         }
     }
+
+    [Conditional("DEBUG")]
+    private static void LogCoverFailure(ScraperSearchRow row, string message) =>
+        Trace.TraceError($"[封面预览] {row.Source} {message}");
 
     private void ClearCover()
     {

@@ -19,7 +19,7 @@
             </Grid>
         </StackPanel>
         <TextBlock Grid.Row="2" x:Name="Summary" Classes="secondary" Text="通过“浏览”选择文件夹后会自动扫描。"
-                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" /> 
         <ListBox Grid.Row="3" x:Name="Results" AutomationProperties.Name="扫描结果"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderThickness="0" Padding="0"
                  Background="Transparent">

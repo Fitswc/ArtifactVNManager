@@ -7,7 +7,6 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -22,40 +21,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace GalManager.Desktop.Tests;
-
-public sealed class DesktopTestSession : IAsyncDisposable
-{
-    private readonly HeadlessUnitTestSession _session = HeadlessUnitTestSession.StartNew(typeof(DesktopTestSession));
-
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
-        .UseSkia()
-        .WithInterFont()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
-
-    // Dispatch through Avalonia directly so the tests use the same xUnit runner as Core.Tests.
-    internal Task RunAsync(Func<TestDesktop, Task> test, Action<TestDesktop>? seed = null,
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply = null)
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        return _session.Dispatch(async () =>
-        {
-            await using var desktop = new TestDesktop(cancellationToken, reply);
-            if (seed is not null)
-            {
-                desktop.Databases.InitializeLibrary();
-                seed(desktop);
-            }
-
-            await desktop.Model.InitializeAsync(desktop.Cancellation);
-            Assert.True(desktop.Model.IsReady, desktop.Model.Error);
-            desktop.Window.Show();
-            await test(desktop);
-            return true;
-        }, cancellationToken);
-    }
-
-    public ValueTask DisposeAsync() => _session.DisposeAsync();
-}
 
 internal sealed class TestDesktop : IAsyncDisposable
 {
@@ -86,6 +51,28 @@ internal sealed class TestDesktop : IAsyncDisposable
     internal LocalDatabases Databases => _services.GetRequiredService<LocalDatabases>();
     internal JsonConfigStore Config => _services.GetRequiredService<JsonConfigStore>();
     internal CancellationToken Cancellation => _shutdown.Token;
+
+    internal static async Task RunAsync(Func<TestDesktop, Task> test, Action<TestDesktop>? seed = null,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply = null)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestAppBuilder));
+        await session.Dispatch(async () =>
+        {
+            await using var desktop = new TestDesktop(cancellation, reply);
+            if (seed is not null)
+            {
+                desktop.Databases.InitializeLibrary();
+                seed(desktop);
+            }
+
+            await desktop.Model.InitializeAsync(desktop.Cancellation);
+            Assert.True(desktop.Model.IsReady, desktop.Model.Error);
+            desktop.Window.Show();
+            await test(desktop);
+            return true;
+        }, cancellation);
+    }
 
     internal string CreateFile(string relativePath)
     {

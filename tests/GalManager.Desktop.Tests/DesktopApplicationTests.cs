@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -21,10 +22,10 @@ using static GalManager.Desktop.Tests.TestDesktop;
 
 namespace GalManager.Desktop.Tests;
 
-public sealed class DesktopApplicationTests(DesktopTestSession session) : IClassFixture<DesktopTestSession>
+public sealed class DesktopApplicationTests
 {
     [Fact]
-    public Task HomeShowsEmptyMediaAndManualImportCreatesTheFirstGame() => session.RunAsync(async desktop =>
+    public Task HomeShowsEmptyMediaAndManualImportCreatesTheFirstGame() => RunAsync(async desktop =>
     {
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var prompt = Assert.Single(home.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "请先添加游戏");
@@ -54,7 +55,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task HomeArrowsWrapAndKeepTheCoverSelectionInSync() => session.RunAsync(async desktop =>
+    public Task HomeArrowsWrapAndKeepTheCoverSelectionInSync() => RunAsync(async desktop =>
     {
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var covers = Assert.Single(home.GetVisualDescendants().OfType<ListBox>(),
@@ -80,7 +81,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task HomeSwitchUsesTheSelectedGamesCachedCover() => session.RunAsync(async desktop =>
+    public Task HomeSwitchUsesTheSelectedGamesCachedCover() => RunAsync(async desktop =>
     {
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var featured = Assert.Single(home.GetVisualDescendants().OfType<LocalArtwork>(), artwork => artwork.PreviewDecodeWidth > 0);
@@ -106,7 +107,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task PlayStatusUpdatesTheCardAndKeepsOtherContainersWhenFiltered() => session.RunAsync(async desktop =>
+    public Task PlayStatusUpdatesTheCardAndKeepsOtherContainersWhenFiltered() => RunAsync(async desktop =>
     {
         var model = desktop.Model;
         model.OpenLibraryCommand.Execute(null);
@@ -148,7 +149,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => session.RunAsync(async desktop =>
+    public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => RunAsync(async desktop =>
     {
         desktop.Model.OpenLibraryCommand.Execute(null);
         var searchButton = Control<Button>(desktop.Window, "LibrarySearchButton");
@@ -171,7 +172,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task LibraryDistinguishesMissingLaunchersAndSortsByRating() => session.RunAsync(desktop =>
+    public Task LibraryDistinguishesMissingLaunchersAndSortsByRating() => RunAsync(desktop =>
     {
         var model = desktop.Model;
         model.OpenLibraryCommand.Execute(null);
@@ -201,7 +202,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task InvalidLocalPathStaysOnStepOneAndValidPathUsesTheFileName() => session.RunAsync(async desktop =>
+    public Task InvalidLocalPathStaysOnStepOneAndValidPathUsesTheFileName() => RunAsync(async desktop =>
     {
         var wizard = await OpenAddGameAsync(desktop);
         var input = Control<TextBox>(wizard, "GamePath");
@@ -224,11 +225,11 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task SwitchingMetadataSourcesClearsTheOldChoiceAndImportsACachedCover() => session.RunAsync(async desktop =>
+    public Task SwitchingMetadataSourcesClearsTheOldChoiceAndImportsACachedCover() => RunAsync(async desktop =>
     {
         await File.WriteAllTextAsync(desktop.Config.ScrapersPath, """
-            {"sources":[{"id":"catalog","name":"测试目录","searchUrl":"https://catalog.example/?q={query}"}]}
-            """, desktop.Cancellation);
+                                                                  {"sources":[{"id":"catalog","name":"测试目录","searchUrl":"https://catalog.example/?q={query}"}]}
+                                                                  """, desktop.Cancellation);
         var wizard = await OpenAddGameAsync(desktop);
         CheckNotLocal(wizard);
         Click(Control<Button>(wizard, "NextButton"));
@@ -263,7 +264,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
         Assert.Equal("42", saved.ExternalId);
         Assert.True(File.Exists(saved.CoverPath));
         await desktop.WaitUntilAsync(() => desktop.Window.GetVisualDescendants().OfType<LocalArtwork>()
-            .Any(artwork => artwork.IsEffectivelyVisible && artwork.FilePath == saved.CoverPath && artwork.Source is Bitmap),
+                .Any(artwork => artwork.IsEffectivelyVisible && artwork.FilePath == saved.CoverPath && artwork.Source is Bitmap),
             "cached cover rendered in the library");
     }, reply: (request, _) =>
     {
@@ -283,7 +284,7 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
     });
 
     [Fact]
-    public Task BatchScanShowsDuplicatesAndImportsOnlyTheSelectedGame() => session.RunAsync(async desktop =>
+    public Task BatchScanShowsDuplicatesAndImportsOnlyTheSelectedGame() => RunAsync(async desktop =>
     {
         string existing = desktop.CreateFile(Path.Combine("scan", "Existing", "Existing.exe"));
         string candidate = desktop.CreateFile(Path.Combine("scan", "Novel", "Novel.exe"));
@@ -322,8 +323,10 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
         Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
     });
 
-    [Fact]
-    public Task RightClickSearchUsesTheRecordedTitleAndOpensMatchDetails() => session.RunAsync(async desktop =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RightClickSearchUsesTheRecordedTitleAndOpensMatchDetails(bool downloadSucceeds) => RunAsync(async desktop =>
     {
         var menu = await OpenGameMenuAsync(desktop, "库内显示名");
         var search = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "搜索游戏信息"));
@@ -338,8 +341,26 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
 
         var results = Control<ListBox>(dialog, "SearchResults");
         await desktop.WaitUntilAsync(() => results.Items.Count == 1, "search from recorded title");
-        results.SelectedIndex = 0;
-        Assert.Equal("条目简介", Control<TextBlock>(dialog, "GameDescription").Text);
+        await using var output = new StringWriter();
+        using var listener = new TextWriterTraceListener(output);
+        Trace.Listeners.Add(listener);
+        try
+        {
+            results.SelectedIndex = 0;
+            Assert.Equal("条目简介", Control<TextBlock>(dialog, "GameDescription").Text);
+            var cover = Control<TextBlock>(dialog, "CoverStatus");
+            await desktop.WaitUntilAsync(() => cover.Text == "封面暂不可用", "failed cover status");
+#if DEBUG
+            string stage = downloadSucceeds ? "解码" : "下载";
+            Assert.Contains($"[封面预览] VNDB · v17 {stage}失败（t.vndb.org）", output.ToString());
+#else
+            Assert.DoesNotContain("[封面预览]", output.ToString());
+#endif
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
 
         Click(Control<Button>(dialog, "CancelButton"));
         await desktop.WaitUntilAsync(() => !dialog.IsVisible, "search window closed");
@@ -350,6 +371,10 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
         desktop.Games.Add(new GameDraft("库内显示名", OriginalTitle: "原始游戏名"));
     }, reply: async (request, cancellationToken) =>
     {
+        if (request.RequestUri?.IdnHost == "t.vndb.org")
+            return downloadSucceeds
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) }
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         if (request.RequestUri?.AbsolutePath == "/kana/release")
             return Json("""{"results":[]}""");
 
@@ -358,11 +383,11 @@ public sealed class DesktopApplicationTests(DesktopTestSession session) : IClass
         var filters = query.RootElement.GetProperty("filters");
         if (filters[0].GetString() == "search")
             Assert.Equal("库内显示名", filters[2].GetString());
-        return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介"}]}""");
+        return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}""");
     });
 
     [Fact]
-    public Task SavingATokenEnablesReadOnlyVndbSyncFromTheGameMenu() => session.RunAsync(async desktop =>
+    public Task SavingATokenEnablesReadOnlyVndbSyncFromTheGameMenu() => RunAsync(async desktop =>
         {
             Click(desktop.Action("设置"));
             TextBox? input = null;
