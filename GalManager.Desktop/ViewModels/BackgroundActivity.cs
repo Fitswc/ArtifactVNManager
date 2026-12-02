@@ -11,11 +11,22 @@ public sealed partial class BackgroundActivity(
     int? total,
     CancellationTokenSource? cancellation) : ObservableObject, IDisposable
 {
+    private bool _disposed;
+
     public string Title { get; } = title;
     public int Maximum { get; } = Math.Max(1, total ?? 100);
-    public bool IsIndeterminate { get; } = total is null;
+    [ObservableProperty] public partial bool IsIndeterminate { get; private set; } = total is null;
 
     [ObservableProperty] public partial int Completed { get; set; }
+
+    internal void ReportProgress(int? percent)
+    {
+        if (_disposed)
+            return;
+        if (percent is { } value)
+            Completed = value;
+        IsIndeterminate = percent is null;
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
@@ -30,6 +41,7 @@ public sealed partial class BackgroundActivity(
 
     public void Dispose()
     {
+        _disposed = true;
         CanCancel = false;
         owner.EndBackgroundActivity(this);
     }

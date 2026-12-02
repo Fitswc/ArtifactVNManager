@@ -39,7 +39,7 @@ public sealed class VndbClient(HttpClient httpClient)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         var query = new VndbQuery(new JsonArray("search", "=", title.Trim()),
-            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image{thumbnail,url},tags{name,spoiler},length_minutes",
+            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image{thumbnail,url},tags{name,spoiler},length_minutes,extlinks{url,label}",
             "searchrank", 30);
         using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
             .ConfigureAwait(false);
@@ -57,8 +57,45 @@ public sealed class VndbClient(HttpClient httpClient)
         return new VndbSearchResult(games, page.More);
     }
 
-    public async Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken)
+    // The VN-level extlinks are sparse; Steam releases almost always carry the shop link on the
+    // release row, so ask for those links directly and read the numeric id off the steam entry.
+    public async Task<string?> FindSteamAppIdAsync(string vnId, CancellationToken cancellationToken)
     {
+        if (!IsVisualNovelId(vnId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(vnId));
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        request.CancelAfter(RequestTimeout);
+        var query = new VndbQuery(new JsonArray("vn", "=", new JsonArray("id", "=", vnId)),
+            "extlinks{name,id,url,label}", "id", 50);
+        using var response = await httpClient.PostAsJsonAsync(Releases, query, Json.VndbQuery, request.Token)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(request.Token).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, default, request.Token).ConfigureAwait(false);
+        if (!document.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var release in results.EnumerateArray())
+        {
+            if (!release.TryGetProperty("extlinks", out var links) || links.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var link in links.EnumerateArray())
+            {
+                if (!link.TryGetProperty("name", out var name) || name.GetString() != "steam")
+                    continue;
+                if (link.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } appId
+                    && appId.All(char.IsAsciiDigit))
+                    return appId;
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken)    {
         if (!IsVisualNovelId(gameId))
             throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
         if (string.IsNullOrWhiteSpace(token) || token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
@@ -96,6 +133,21 @@ public sealed class VndbClient(HttpClient httpClient)
             _ => "dropped"
         } : active.Length == 0 && labels.Contains(5) ? "want_to_play" : null;
         return new VndbPlayState(status, entry.Vote is >= 10 and <= 100 ? entry.Vote / 10.0 : null);
+    }
+
+    public async Task<bool> HasSteamReleaseAsync(string gameId, CancellationToken cancellationToken)
+    {
+        if (!IsVisualNovelId(gameId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
+
+        var release = new JsonArray("and", new JsonArray("extlink", "=", "steam"), new JsonArray("rtype", "=", "complete"));
+        var filters = new JsonArray("and", new JsonArray("id", "=", gameId), new JsonArray("release", "=", release));
+        var query = new VndbQuery(filters, "id", "id", 1);
+        using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var page = await response.Content.ReadFromJsonAsync(Json.VndbPage, cancellationToken).ConfigureAwait(false);
+        return (page?.Results ?? throw new InvalidDataException("VNDB 未返回发行版列表。")).Length > 0;
     }
 
     public async Task<VndbArtworkGallery> GetGalleryAsync(string gameId, Uri? coverThumbnail, CancellationToken cancellationToken)
@@ -204,6 +256,23 @@ public sealed class VndbClient(HttpClient httpClient)
         return await response.Content.ReadAsByteArrayAsync(download.Token).ConfigureAwait(false);
     }
 
+    // VNDB lists the Steam shop page under extlinks; the store API needs the numeric AppID from it.
+    private static string? FindSteamAppId(VndbExtLink[]? links)
+    {
+        foreach (var address in links ?? [])
+        {
+            if (!Uri.TryCreate(address.Url, UriKind.Absolute, out var uri)
+                || !uri.Host.EndsWith("steampowered.com", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 2 && segments[0].Equals("app", StringComparison.OrdinalIgnoreCase)
+                && segments[1].Length > 0 && segments[1].All(char.IsAsciiDigit))
+                return segments[1];
+        }
+
+        return null;
+    }
+
     private static Uri? ParseImageUri(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var uri) && IsVndbImage(uri) ? uri : null;
 
@@ -227,7 +296,8 @@ public sealed class VndbClient(HttpClient httpClient)
         var details = new ScrapedGameDetails(
             Tags: entry.Tags?.Where(tag => tag.Spoiler == 0).Select(tag => tag.Name).OfType<string>().Distinct().ToArray(),
             LengthMinutes: entry.LengthMinutes is > 0 ? entry.LengthMinutes : null,
-            Aliases: titles.Select(title => title.Title).Append(entry.AltTitle).OfType<string>().Distinct().ToArray());
+            Aliases: titles.Select(title => title.Title).Append(entry.AltTitle).OfType<string>().Distinct().ToArray(),
+            SteamAppId: FindSteamAppId(entry.ExtLinks));
 
         return new VndbGame(entry.Id!, entry.Title!, original, chinese,
             developer.Length == 0 ? null : developer, date, rating, entry.Description,
@@ -277,11 +347,15 @@ internal sealed record VndbEntry(
     VndbImage? Image,
     VndbTag[]? Tags,
     [property: JsonPropertyName("length_minutes")]
-    int? LengthMinutes);
+    int? LengthMinutes,
+    [property: JsonPropertyName("extlinks")]
+    VndbExtLink[]? ExtLinks);
 
 internal sealed record VndbTag(string? Name, int? Spoiler);
 
 internal sealed record VndbImage(string? Thumbnail, string? Url);
+
+internal sealed record VndbExtLink(string? Url, string? Label);
 
 internal sealed record VndbTitle(string? Lang, string? Title, bool Main);
 

@@ -181,6 +181,20 @@ public partial class MainWindow : Window
         LibraryBatchCount.Text = $"已选 {count} 项";
         LibraryBatchEdit.IsEnabled = count == 1;
         LibraryBatchRemove.IsEnabled = count > 0;
+        LibraryBatchSelectAll.IsEnabled = count < LibraryGrid.ItemCount;
+        LibraryBatchSelectNone.IsEnabled = count > 0;
+    }
+
+    private void SelectAllLibraryGames(object? sender, RoutedEventArgs e)
+    {
+        LibraryGrid.SelectAll();
+        UpdateLibraryBatchActions();
+    }
+
+    private void ClearLibrarySelection(object? sender, RoutedEventArgs e)
+    {
+        LibraryGrid.UnselectAll();
+        UpdateLibraryBatchActions();
     }
 
     private async void EditSelectedGame(object? sender, RoutedEventArgs e)
@@ -318,8 +332,8 @@ public partial class MainWindow : Window
 
         try
         {
-            await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
-            if (viewModel.IsLibraryBatchMode)
+            bool removed = await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
+            if (removed && viewModel.IsLibraryBatchMode)
                 LibraryGrid.UnselectAll();
         }
         finally

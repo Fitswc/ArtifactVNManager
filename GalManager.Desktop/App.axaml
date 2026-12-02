@@ -6,6 +6,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceInclude Source="/Styles/FluentIcons.axaml" />
+                <ResourceInclude Source="/Styles/ActivityRing.axaml" />
             </ResourceDictionary.MergedDictionaries>
             <x:String x:Key="StringTextFlyoutCutText">剪切</x:String>
             <x:String x:Key="StringTextFlyoutCopyText">复制</x:String>
@@ -14,6 +15,7 @@
     </Application.Resources>
     <Application.Styles>
         <Fluent2Theme />
+        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
         <StyleInclude Source="/Styles/FluentStyles.axaml" />
     </Application.Styles>
 </Application>

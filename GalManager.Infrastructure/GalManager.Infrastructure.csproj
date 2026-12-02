@@ -3,6 +3,7 @@
         <ProjectReference Include="../GalManager.Core/GalManager.Core.csproj"/>
         <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0"/>
+        <PackageReference Include="YoutubeDLSharp" Version="1.2.0"/>
     </ItemGroup>
 
     <ItemGroup>

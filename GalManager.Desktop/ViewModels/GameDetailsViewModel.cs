@@ -65,7 +65,7 @@ public sealed partial class GameDetailsViewModel(
                 Description = ScrapedDetailsText.Format(description, details, forPreview: false);
                 RatingSources = ScrapedDetailsText.FormatRatingSources(details);
                 EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
-                Characters = [.. (details?.Characters ?? []).Select(character => new CharacterCard(character, library))];
+                Characters = [.. (details?.Characters ?? []).Select(character => new CharacterCard(character, library, current.Game.Id))];
             }
         }
         catch (Exception error)

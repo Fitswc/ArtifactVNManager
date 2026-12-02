@@ -14,12 +14,12 @@
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
                     <SolidColorBrush x:Key="CharacterCaptionSurface" Color="#232C3A" />
                     <SolidColorBrush x:Key="CharacterNameText" Color="#F6F8FC" />
-                    <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
+                    <LinearGradientBrush x:Key="DetailHorizontalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="100%,0%">
                         <GradientStop Color="#E6000000" Offset="0" />
                         <GradientStop Color="#A6000000" Offset="0.62" />
                         <GradientStop Color="#1A000000" Offset="1" />
                     </LinearGradientBrush>
-                    <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
+                    <LinearGradientBrush x:Key="DetailVerticalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Color="#33000000" Offset="0" />
                         <GradientStop Color="#99000000" Offset="0.42" />
                         <GradientStop Color="#CC000000" Offset="0.76" />
@@ -130,11 +130,12 @@
 
                     <StackPanel Grid.Column="1" Margin="34,2,0,0" Spacing="14" MaxWidth="820" HorizontalAlignment="Left">
                         <StackPanel Spacing="6">
-                            <TextBlock x:Name="DetailTitle" Text="{Binding DisplayTitle}" TextWrapping="Wrap"
-                                       FontSize="40" FontWeight="Bold" Foreground="{DynamicResource DetailText}"
-                                       AutomationProperties.HeadingLevel="1" />
-                            <TextBlock Text="{Binding AlternateTitle}" IsVisible="{Binding HasAlternateTitle}"
-                                       TextWrapping="Wrap" Foreground="{DynamicResource DetailSecondaryText}" FontSize="15" />
+                            <SelectableTextBlock x:Name="DetailTitle" Text="{Binding DisplayTitle}" TextWrapping="Wrap"
+                                                 FontSize="40" FontWeight="Bold" Foreground="{DynamicResource DetailText}"
+                                                 AutomationProperties.HeadingLevel="1" />
+                            <SelectableTextBlock x:Name="DetailAlternateTitle" Text="{Binding AlternateTitle}"
+                                                 IsVisible="{Binding HasAlternateTitle}" TextWrapping="Wrap"
+                                                 Foreground="{DynamicResource DetailSecondaryText}" FontSize="15" />
                         </StackPanel>
 
                         <WrapPanel ItemSpacing="16" LineSpacing="7">
@@ -148,7 +149,7 @@
                             <TextBlock Text="{Binding Card.Metadata}" TextWrapping="Wrap" Foreground="{DynamicResource DetailSecondaryText}" />
                             <TextBlock Text="{Binding Card.PlayStatus}" Foreground="{DynamicResource DetailSecondaryText}" />
                             <TextBlock Text="{Binding Card.Installation}" Foreground="{DynamicResource DetailSecondaryText}" />
-                            <TextBlock x:Name="DetailEstimatedPlaytime" Text="{Binding EstimatedPlaytime, StringFormat='预计游玩 {0}'}"
+                            <TextBlock x:Name="DetailEstimatedPlaytime" Text="{Binding EstimatedPlaytime, StringFormat='预计时长 {0}'}"
                                        Foreground="{DynamicResource DetailSecondaryText}"
                                        IsVisible="{Binding EstimatedPlaytime, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"

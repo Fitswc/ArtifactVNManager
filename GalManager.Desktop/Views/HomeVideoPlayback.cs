@@ -18,16 +18,19 @@ internal sealed class HomeVideoPlayback : IDisposable
     private PixelSize _size;
     private int _stride;
     private bool _newFrame;
+    private volatile bool _hasDisplayedFrame;
 
-    public HomeVideoPlayback()
+    public HomeVideoPlayback(bool muted)
     {
         LibVLCSharp.Shared.Core.Initialize();
-        _library = new LibVLC("--no-video-title-show");
+        // Keep decoder buffers independent of the video output when playback is stopped early.
+        _library = new LibVLC("--no-video-title-show", "--no-avcodec-dr");
         try
         {
             _player = new MediaPlayer(_library);
             try
             {
+                SetMuted(muted);
                 _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
                 _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
                 _player.EndReached += OnFinished;
@@ -49,13 +52,29 @@ internal sealed class HomeVideoPlayback : IDisposable
     public event EventHandler? Finished;
     public event EventHandler? Failed;
 
+    public bool HasDisplayedFrame => _hasDisplayedFrame;
+
     public bool Play(string path)
     {
         using var media = new Media(_library, path, FromType.FromPath);
         return _player.Play(media);
     }
 
+    public bool Restart()
+    {
+        using var media = _player.Media;
+        if (media is null)
+            return false;
+
+        // Reopen the input without discarding the audio output and its mute state.
+        _player.Media = media;
+        _hasDisplayedFrame = false;
+        return _player.Play();
+    }
+
     public void SetPaused(bool paused) => _player.SetPause(paused);
+
+    public void SetMuted(bool muted) => _player.Mute = muted;
 
     private void OnFinished(object? sender, EventArgs args) => Finished?.Invoke(this, args);
     private void OnFailed(object? sender, EventArgs args) => Failed?.Invoke(this, args);
@@ -92,7 +111,11 @@ internal sealed class HomeVideoPlayback : IDisposable
         if (width == 0 || height == 0)
             return 0;
 
-        var scale = Math.Min(1d, Math.Min(1280d / width, 720d / height));
+        // Direct3D surfaces need to keep their size during LibVLC's format negotiation.
+        string inputChroma = Marshal.PtrToStringAnsi(chroma, 4);
+        double scale = inputChroma is "DX11" or "DX10" or "DXA9" or "DXA0"
+            ? 1d
+            : Math.Min(1d, Math.Min(1280d / width, 720d / height));
         var pixelWidth = Math.Max(1, (int)Math.Round(width * scale));
         var pixelHeight = Math.Max(1, (int)Math.Round(height * scale));
         var stride = (pixelWidth * 4 + 31) & ~31;
@@ -139,6 +162,7 @@ internal sealed class HomeVideoPlayback : IDisposable
             {
                 Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
                 _newFrame = true;
+                _hasDisplayedFrame = true;
             }
         }
     }

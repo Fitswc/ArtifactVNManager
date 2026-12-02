@@ -37,6 +37,7 @@ internal sealed class TestDesktop : IAsyncDisposable
         _services = new ServiceCollection()
             .AddGalManagerInfrastructure(new AppDataPaths(_directory.FullName))
             .AddSingleton(new VndbClient(_http))
+            .AddSingleton(new SteamStoreClient(_http))
             .AddSingleton(new BangumiScraper(_http))
             .AddSingleton(new YmgalScraper(_http))
             .AddSingleton(provider => new ScraperManager(provider.GetRequiredService<JsonConfigStore>(),
@@ -49,6 +50,7 @@ internal sealed class TestDesktop : IAsyncDisposable
 
     internal MainWindow Window { get; }
     internal MainViewModel Model => _services.GetRequiredService<MainViewModel>();
+    internal MainViewModel CreateIndependentModel() => ActivatorUtilities.CreateInstance<MainViewModel>(_services);
     internal GameRepository Games => _services.GetRequiredService<GameRepository>();
     internal LocalDatabases Databases => _services.GetRequiredService<LocalDatabases>();
     internal JsonConfigStore Config => _services.GetRequiredService<JsonConfigStore>();

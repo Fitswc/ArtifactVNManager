@@ -88,6 +88,49 @@ public sealed class GameRepository(AppDataPaths paths)
         return Path.Combine(paths.RootDirectory, "games", id);
     }
 
+    public string? FindOpeningVideo(string id)
+    {
+        string directory = GameDataDirectory(id);
+        string path = OpeningVideoPath(directory);
+        if (File.Exists(path))
+            return path;
+
+        string media = Path.GetDirectoryName(path)!;
+        if (Directory.Exists(media))
+        {
+            string? video = Directory.EnumerateFiles(media)
+                .Where(file => Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".webm" or ".ts")
+                .OrderBy(file => file, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (video is not null)
+                return video;
+        }
+
+        string legacyPath = Path.Combine(directory, "opening.mp4");
+        return File.Exists(legacyPath) ? legacyPath : null;
+    }
+
+    private static string OpeningVideoPath(string gameDirectory) => Path.Combine(gameDirectory, "medias", "opening.mp4");
+
+    public bool TryStoreOpeningVideo(string id, string source) => WriteLibraryFiles((connection, transaction, created) =>
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        command.Parameters.AddWithValue("$id", id);
+        if (command.ExecuteScalar() is null || FindOpeningVideo(id) is not null)
+            return false;
+
+        string extension = Path.GetExtension(source).ToLowerInvariant();
+        if (extension is not (".mp4" or ".webm" or ".ts") || new FileInfo(source).Length == 0)
+            throw new InvalidDataException("下载的片头视频无效。");
+        string destination = Path.ChangeExtension(OpeningVideoPath(GameDataDirectory(id)), extension);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Move(source, destination);
+        created.Add(destination);
+        return true;
+    });
+
     public string? ReadDescription(string id)
     {
         using var document = ReadMetadata(id);
@@ -139,20 +182,23 @@ public sealed class GameRepository(AppDataPaths paths)
     public string Add(GameDraft draft, VndbGame? metadata = null) =>
         AddGame(draft, metadata is null ? null : ScrapedGame.FromVndb(metadata), cover: null);
 
-    public string AddScrapedGame(GameDraft draft, ScrapedGame metadata, byte[]? cover = null)
+    public string AddScrapedGame(GameDraft draft, ScrapedGame metadata, byte[]? cover = null, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
-        return AddGame(draft, metadata, cover);
+        return AddGame(draft, metadata, cover, openingVideo);
     }
 
-    private string AddGame(GameDraft draft, ScrapedGame? metadata, byte[]? cover)
+    private string AddGame(GameDraft draft, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
         return WriteLibraryFiles((connection, transaction, created) =>
         {
             EnsureGameNameAvailable(connection, transaction, game, metadata);
-            return Insert(connection, transaction, created, game, localStatus, metadata, cover);
+            string id = Insert(connection, transaction, created, game, localStatus, metadata, cover);
+            if (openingVideo is not null)
+                StoreOpeningVideo(id, openingVideo, created);
+            return id;
         });
     }
 
@@ -374,7 +420,7 @@ public sealed class GameRepository(AppDataPaths paths)
         }, replacements);
     }
 
-    public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover)
+    public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
         var replacements = new List<(string Path, string? Backup)>();
@@ -411,8 +457,18 @@ public sealed class GameRepository(AppDataPaths paths)
 
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
                 created, replacements);
+            if (openingVideo is not null)
+                StoreOpeningVideo(id, openingVideo, created);
             return game.Title;
         }, replacements);
+    }
+
+    private void StoreOpeningVideo(string id, string source, List<string> created)
+    {
+        using var stream = File.OpenRead(source);
+        if (stream.Length == 0)
+            throw new InvalidDataException("下载的 OP 文件为空。");
+        CreateFile(OpeningVideoPath(GameDataDirectory(id)), stream.CopyTo, created);
     }
 
     private static byte[] SerializeMetadata(ScrapedGame? metadata)
@@ -481,9 +537,9 @@ public sealed class GameRepository(AppDataPaths paths)
         ExecuteForGame(command);
     }
 
-    public void Remove(string id) => RemoveMany([id]);
+    public AggregateException? Remove(string id) => RemoveMany([id]);
 
-    public void RemoveMany(IReadOnlyList<string> ids)
+    public AggregateException? RemoveMany(IReadOnlyList<string> ids)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
@@ -524,11 +580,11 @@ public sealed class GameRepository(AppDataPaths paths)
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
                 {
-                    restoreErrors.Add(failure);
+                    restoreErrors.Add(new IOException($"无法将暂存目录「{temporary}」还原到「{original}」。{failure.Message}", failure));
                 }
             }
             if (restoreErrors.Count != 0)
-                throw new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
+                return new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
             throw;
         }
 
@@ -546,6 +602,7 @@ public sealed class GameRepository(AppDataPaths paths)
         }
         if (cleanupErrors.Count != 0)
             throw new IOException($"游戏已从库中移除，部分数据文件夹无法删除。{Environment.NewLine}{string.Join(Environment.NewLine, cleanupErrors)}");
+        return null;
     }
 
     private static bool IsManagedDirectory(string path)

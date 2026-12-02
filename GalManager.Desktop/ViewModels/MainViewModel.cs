@@ -27,7 +27,9 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
     private readonly VndbScraper _vndbScraper;
+    private readonly SteamStoreClient _steamStore;
     private readonly YmgalScraper _ymgalScraper;
+    private readonly OpeningVideos _openingVideos;
     private readonly VndbArtworkStore _vndbArtwork;
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
     private readonly ScraperManager _scrapers;
@@ -43,17 +45,23 @@ public sealed partial class MainViewModel : ViewModelBase
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _featuredVndbArtwork;
+    // Resolved once per selection change: FindOpeningVideo walks the game directory, and the home
+    // bindings used to re-query it several times per notification.
+    private string? _featuredOpeningVideo;
     private string? _libraryPlayStatus;
     private string? _libraryTag;
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper)
+        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper,
+        OpeningVideos openingVideos, SteamStoreClient steamStore)
     {
         _databases = databases;
         _gameRepository = gameRepository;
         _vndbScraper = vndbScraper;
         _ymgalScraper = ymgalScraper;
+        _openingVideos = openingVideos;
+        _steamStore = steamStore;
         _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper);
         _scrapers = scrapers;
         _config = config;
@@ -157,7 +165,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFeaturedGame), nameof(FeaturedTags), nameof(FeaturedPlaytime),
-        nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath))]
+        nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath),
+        nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo))]
     [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     public partial GameCard? SelectedGame { get; set; }
 
@@ -165,13 +174,16 @@ public sealed partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(HasHomeVideo), nameof(HomeArtworkPath))]
     public partial string? HomeMediaPath { get; set; }
 
-    [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
+    internal bool IsHomeVideoMuted { get; set; } = true;
+
+    [ObservableProperty] public partial string Status { get; set; } = "Initializing Local storage";
     [ObservableProperty] public partial string? LibraryNotice { get; set; }
     [ObservableProperty] public partial string? FeaturedDescription { get; private set; }
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanChooseTheme))]
+    [NotifyPropertyChangedFor(nameof(CanChooseTheme), nameof(HomeOpeningVideoPath), nameof(HomeVideoPath),
+        nameof(HasHomeVideo), nameof(HomeArtworkPath))]
     public partial bool IsReady { get; set; }
 
     [ObservableProperty]
@@ -222,15 +234,48 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool HasFeaturedPlaytime => FeaturedPlaytime is not null;
     public bool HasFeaturedRating => FeaturedRating is not null;
 
+    private CancellationTokenSource? _featuredLoad;
+
     partial void OnSelectedGameChanged(GameCard? value)
     {
         _featuredVndbArtwork = null;
+        _featuredOpeningVideo = value is null ? null : _gameRepository.FindOpeningVideo(value.Game.Id);
         FeaturedDescription = null;
-        if (value is not null)
+
+        var previous = _featuredLoad;
+        _featuredLoad = null;
+        previous?.Cancel();
+
+        if (value is null)
+            return;
+
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _featuredLoad = request;
+        _ = StartFeaturedLoadAsync(value, request);
+    }
+
+    // Rapid clicking across the cover shelf would otherwise start a full artwork load per click;
+    // only the selection that survives the debounce window gets to touch disk or the network.
+    private async Task StartFeaturedLoadAsync(GameCard card, CancellationTokenSource request)
+    {
+        try
         {
-            _ = LoadFeaturedDescriptionAsync(value);
+            await Task.Delay(100, request.Token);
+            if (request.IsCancellationRequested || SelectedGame != card)
+                return;
+
+            _ = LoadFeaturedDescriptionAsync(card);
             if (IsHome)
-                _ = LoadHomeArtworkAsync(value);
+                await LoadHomeArtworkAsync(card);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_featuredLoad, request))
+                _featuredLoad = null;
+            request.Dispose();
         }
     }
 
@@ -285,9 +330,15 @@ public sealed partial class MainViewModel : ViewModelBase
             Trace.TraceWarning($"Failed to read the home page description: {error.Message}");
         }
     }
-    public string? HomeVideoPath => IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null;
+    public string? HomeOpeningVideoPath => IsReady && SelectedGame is not null ? _featuredOpeningVideo : null;
+    public string? HomeVideoPath => HomeOpeningVideoPath ?? (IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null);
+
     public bool HasHomeVideo => HomeVideoPath is not null;
-    public string? HomeArtworkPath => _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
+    // With an OP video the hero is video-only: returning null keeps LocalArtwork from decoding the
+    // full-size backdrop at all, instead of loading it and hiding it behind the player.
+    public string? HomeArtworkPath => HomeOpeningVideoPath is not null
+        ? null
+        : _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
         || _libraryPlayStatus is not null || _libraryTag is not null || _libraryMinimumRating is not null;
     internal string? LibraryPlayStatus => _libraryPlayStatus;
@@ -349,7 +400,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 PluginOptions[index].Apply(states[index].IsEnabled);
             RefreshPluginNavigation(states);
             IsReady = true;
-            Status = "本地存储就绪";
+            Status = "Local storage ready";
 #if DEBUG
             Trace.TraceInformation($"Local storage ready, {games.Count} game(s) loaded.");
 #endif
@@ -362,8 +413,8 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            Status = "初始化失败";
-            ReportError("无法初始化本地数据", error);
+            Status = "Initialize Failed";
+            ReportError("Cannot Initial Local Data", error);
         }
     }
 
@@ -536,21 +587,57 @@ public sealed partial class MainViewModel : ViewModelBase
     internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(string id) =>
         RunLibraryIoAsync("读取游戏资料", () => _gameRepository.ReadScrapedDetails(id));
 
-    internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover)
+    internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
         string id = await RunLibraryIoAsync("添加游戏",
-            () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
+            () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover, openingVideo));
         if (metadata?.VndbId is { } vndbId)
             _ = DownloadSavedVndbArtworkAsync(id, vndbId, game.Title.Trim());
         return id;
     }
 
-    internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover)
+    internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
-        string title = await RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover));
+        string title = await RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover, openingVideo));
         if (metadata.VndbId is { } vndbId)
             _ = DownloadSavedVndbArtworkAsync(id, vndbId, title);
     }
+
+    internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
+
+    internal async Task<string> SaveSelectedGameAsync(string title, ScraperSearchRow? row, string? targetGameId,
+        string? executablePath, byte[]? previewCover, CancellationTokenSource request, string? openingVideo = null)
+    {
+        var previewed = row?.Metadata;
+        var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
+        byte[]? cover = null;
+        if (row is not null && metadata is not null)
+        {
+            if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
+                cover = previewCover;
+            cover ??= await ReadCoverForImportAsync(row.Scraper, metadata, request);
+        }
+
+        request.Token.ThrowIfCancellationRequested();
+        bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
+        if (targetGameId is { } target && metadata is not null)
+        {
+            await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
+            if (coverUnavailable)
+                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning);
+            else if (openingVideo is null)
+                Notify("游戏信息已更新。", NotificationSeverity.Information);
+            return target;
+        }
+
+        var draft = GameDraft.ForImport(title, metadata,
+            executablePath is null ? null : Path.GetDirectoryName(executablePath), executablePath);
+        string id = await AddGameAsync(draft, metadata, cover, openingVideo);
+        if (coverUnavailable)
+            LibraryNotice = "游戏已添加，封面暂不可用。";
+        return id;
+    }
+
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
     {
@@ -593,11 +680,63 @@ public sealed partial class MainViewModel : ViewModelBase
         CancellationTokenSource cancellation, bool showActivity = true) =>
         RunBackgroundAsync($"Downloading image · {scraper.Name}", token => scraper.DownloadImageAsync(address, original, token), cancellation, showActivity);
 
-    internal async Task<Bitmap?> LoadCharacterPortraitAsync(Uri address, int width, CancellationTokenSource cancellation)
+    // Portraits are cached under games/{id}/cache/portraits so they survive restarts; the dictionary
+    // only saves the disk read within one session.
+    private readonly Dictionary<string, byte[]> _portraitBytes = [];
+
+    internal async Task<Bitmap?> LoadCharacterPortraitAsync(string gameId, Uri address, int width,
+        CancellationTokenSource cancellation)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
-        byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, request.Token);
+        string path = CharacterPortraitPath(gameId, address);
+        byte[]? bytes;
+        lock (_portraitBytes)
+            _portraitBytes.TryGetValue(path, out bytes);
+
+        if (bytes is null)
+        {
+            try
+            {
+                bytes = await File.ReadAllBytesAsync(path, request.Token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                bytes = null;
+            }
+        }
+
+        if (bytes is null)
+        {
+            bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, request.Token);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllBytesAsync(path, bytes, request.Token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+#if DEBUG
+                Trace.TraceWarning($"Failed to cache character portrait: {error.Message}");
+#endif
+            }
+        }
+
+        lock (_portraitBytes)
+        {
+            if (_portraitBytes.Count >= 128)
+                _portraitBytes.Clear();
+            _portraitBytes[path] = bytes;
+        }
+
         return await ScraperCover.DecodeAsync(bytes, width, request.Token);
+    }
+
+    private string CharacterPortraitPath(string gameId, Uri address)
+    {
+        string hash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address.AbsoluteUri)));
+        return Path.Combine(_databases.Paths.RootDirectory, "games", gameId, "cache", "portraits",
+            hash[..32] + ".img");
     }
 
     internal async Task<(byte[] Bytes, Bitmap Preview)?> LoadScraperCoverAsync(IMetadataScraper scraper, ScrapedGame game, int width,
@@ -785,8 +924,15 @@ public sealed partial class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(HasDisplayedGames));
     }
 
-    internal Task RemoveGamesAsync(IReadOnlyList<string> ids) =>
-        RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
+    internal async Task<bool> RemoveGamesAsync(IReadOnlyList<string> ids)
+    {
+        var restoreError = await RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
+        if (restoreError is null)
+            return true;
+
+        Notify(restoreError.Message);
+        return false;
+    }
 
     private Task<T> RunLibraryIoAsync<T>(string title, Func<T> operation) =>
         RunBackgroundAsync(title, token => Task.Run(operation, token));
@@ -796,6 +942,81 @@ public sealed partial class MainViewModel : ViewModelBase
         operation();
         return true;
     });
+
+    internal async Task<SteamStoreClient.SteamTrailer?> FindSteamOpeningVideoAsync(ScrapedGame metadata, CancellationToken token)
+    {
+        string? appId = metadata.Details?.SteamAppId;
+        if (string.IsNullOrEmpty(appId) && metadata.VndbId is { } vndbId)
+        {
+            if (!await _vndbScraper.HasSteamReleaseAsync(vndbId, token))
+                return null;
+            appId = await _vndbScraper.FindSteamAppIdAsync(vndbId, token);
+        }
+
+        appId ??= await _steamStore.FindAppIdAsync(metadata.Title, token);
+        return string.IsNullOrEmpty(appId) ? null : await _steamStore.ReadOpeningMovieAsync(appId, token);
+    }
+
+    internal async Task DownloadSteamOpeningVideoAsync(string gameId, ScrapedGame metadata, SteamStoreClient.SteamTrailer? trailer)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        using var activity = BeginBackgroundActivity($"下载 Steam 片头视频 · {metadata.Title}", total: 100, cancellation);
+        string? pending = null;
+        try
+        {
+            var token = cancellation.Token;
+            trailer ??= await FindSteamOpeningVideoAsync(metadata, token);
+            if (trailer is null)
+                return;
+
+            pending = Path.Combine(_databases.Paths.MediaDirectory, "pending", $"{Guid.NewGuid():N}{trailer.Extension}");
+            if (trailer.IsStream)
+            {
+                var reporter = new Progress<double>(value => activity.Completed = (int)Math.Round(value * 100));
+                await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, pending, reporter, token);
+            }
+            else
+            {
+                await _steamStore.DownloadAsync(trailer.Address, pending, token);
+                activity.Completed = 100;
+            }
+
+            string source = pending;
+            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token))
+            {
+                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), token);
+                if (SelectedGame?.Game.Id == gameId)
+                {
+                    _featuredOpeningVideo = stored;
+                    OnPropertyChanged(nameof(HomeOpeningVideoPath));
+                    OnPropertyChanged(nameof(HomeVideoPath));
+                    OnPropertyChanged(nameof(HasHomeVideo));
+                    OnPropertyChanged(nameof(HomeArtworkPath));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            Notify($"无法下载 Steam 片头视频 · {metadata.Title}。{error.Message}");
+        }
+        finally
+        {
+            if (pending is not null)
+            {
+                try
+                {
+                    File.Delete(pending);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning("Cannot clean up Steam opening video: {0}", error.Message);
+                }
+            }
+        }
+    }
 
     private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
         CancellationTokenSource? cancellation = null, bool showActivity = true)

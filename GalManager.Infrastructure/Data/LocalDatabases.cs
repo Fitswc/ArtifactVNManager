@@ -14,6 +14,8 @@ namespace GalManager.Infrastructure.Data;
 
 public sealed class LocalDatabases(AppDataPaths paths)
 {
+    public AppDataPaths Paths => paths;
+
     public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library-v1.sql");
 
     public void InitializeTelemetry() => Initialize(paths.TelemetryDatabase, "telemetry-v1.sql");
