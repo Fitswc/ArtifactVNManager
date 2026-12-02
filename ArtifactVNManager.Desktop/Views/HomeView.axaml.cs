@@ -21,10 +21,12 @@ public partial class HomeView : UserControl
 
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
+    private Task _playbackCleanup = Task.CompletedTask;
     private WriteableBitmap? _frame;
     private bool _paused;
     private bool _repeatPending;
     private CancellationTokenSource? _openingVideoStart;
+    private MainViewModel? _viewModel;
     private FileSystemWatcher? _openingVideoWatcher;
 
     public string? OpeningVideoPath
@@ -36,8 +38,30 @@ public partial class HomeView : UserControl
     public HomeView()
     {
         InitializeComponent();
+        DataContextChanged += (_, _) => AttachViewModel();
         _frameTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000d / 30), DispatcherPriority.Render, RenderFrame);
         _frameTimer.Stop();
+    }
+
+    // Removing a game renames its folder, and Windows refuses that while the OP file is still open.
+    private void AttachViewModel()
+    {
+        if (_viewModel is not null)
+            _viewModel.HomePlaybackStopRequested -= OnPlaybackStopRequested;
+
+        _viewModel = DataContext as MainViewModel;
+        if (_viewModel is not null)
+            _viewModel.HomePlaybackStopRequested += OnPlaybackStopRequested;
+    }
+
+    private void OnPlaybackStopRequested(object? sender, EventArgs e)
+    {
+        // The removal runs right after this returns, so stop synchronously when already on the UI
+        // thread; posting would let the directory rename race the file handle release.
+        if (Dispatcher.UIThread.CheckAccess())
+            StopPlayback();
+        else
+            Dispatcher.UIThread.Post(StopPlayback);
     }
 
     // Launching hands the machine to the game, so stop the showcase audio competing with it.
@@ -53,34 +77,39 @@ public partial class HomeView : UserControl
     {
         if (_playback is { } playback)
             TogglePause(playback);
-        else if (DataContext is MainViewModel { HomeVideoPath: { } path } viewModel)
-            PlayVideo(path, viewModel);
+        else if (DataContext is MainViewModel { HomeVideoPath: not null })
+            QueueOpeningVideo(autoplay: false);
     }
 
-    private void QueueOpeningVideo()
+    private void QueueOpeningVideo(bool autoplay = true)
     {
         CancelOpeningVideoStart();
-        if (!IsLoaded || !IsVisible || OpeningVideoPath is null)
+        if (!IsLoaded || !IsVisible || autoplay && OpeningVideoPath is null)
             return;
 
         var request = new CancellationTokenSource();
         _openingVideoStart = request;
-        _ = StartOpeningVideoAsync(request);
+        _ = StartOpeningVideoAsync(request, autoplay);
     }
 
     // Flipping through covers used to build a LibVLC player per click; only the selection that
     // survives the debounce window is allowed to start playback.
-    private async Task StartOpeningVideoAsync(CancellationTokenSource request)
+    private async Task StartOpeningVideoAsync(CancellationTokenSource request, bool autoplay)
     {
         try
         {
-            await Task.Delay(150, request.Token);
+            if (autoplay)
+                // Long enough for the navigation rail's selection motion to finish before LibVLC
+                // takes the UI thread; building the player mid-motion chops the trail in half.
+                await Task.Delay(300, request.Token);
+            await _playbackCleanup.WaitAsync(request.Token);
             if (request.IsCancellationRequested || _playback is not null || !IsLoaded || !IsEffectivelyVisible)
                 return;
-            if (OpeningVideoPath is not { } path || DataContext is not MainViewModel viewModel)
+            if (DataContext is not MainViewModel viewModel)
                 return;
 
-            PlayVideo(path, viewModel);
+            if ((autoplay ? OpeningVideoPath : viewModel.HomeVideoPath) is { } path)
+                PlayVideo(path, viewModel);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -329,8 +358,19 @@ public partial class HomeView : UserControl
 
         _playback = null;
         _frameTimer.Stop();
+        // LibVLC waits for its decoder threads in Stop. Only this task owns the detached player.
+        _playbackCleanup = Task.Run(() =>
+        {
+            try
+            {
+                playback.Dispose();
+            }
+            catch (Exception error)
+            {
+                Trace.TraceError($"Could not release the home video player: {error}");
+            }
+        });
         VideoLoadingOverlay.IsVisible = false;
-        playback.Dispose();
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;
         Poster.IsVisible = true;

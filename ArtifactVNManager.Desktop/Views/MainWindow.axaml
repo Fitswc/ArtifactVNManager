@@ -40,14 +40,11 @@
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="Template">
                     <ControlTemplate>
-                        <Panel>
-                            <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}" CornerRadius="6"
-                                              BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                                              Background="{TemplateBinding Background}"
-                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
-                            <Border x:Name="SelectionIndicator" Classes="railIndicator" IsVisible="False" />
-                        </Panel>
+                        <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}" CornerRadius="6"
+                                          BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                          Background="{TemplateBinding Background}"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
                     </ControlTemplate>
                 </Setter>
                 <Style Selector="^:pointerover, ^:selected">
@@ -58,9 +55,6 @@
                 </Style>
                 <Style Selector="^:focus-visible">
                     <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                </Style>
-                <Style Selector="^:selected /template/ Border#SelectionIndicator">
-                    <Setter Property="IsVisible" Value="True" />
                 </Style>
             </ControlTheme>
             <ControlTheme x:Key="SidebarActivityRing" TargetType="ProgressBar">
@@ -222,16 +216,6 @@
             <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
             <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         </Style>
-        <Style Selector="Border.railIndicator">
-            <Setter Property="Width" Value="3" />
-            <Setter Property="Height" Value="16" />
-            <Setter Property="Margin" Value="3,0,0,0" />
-            <Setter Property="CornerRadius" Value="2" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-            <Setter Property="IsHitTestVisible" Value="False" />
-        </Style>
         <Style Selector="StackPanel.railContent">
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -306,10 +290,12 @@
         </Style>
     </Window.Styles>
     <Grid ColumnDefinitions="77,*">
-        <Grid RowDefinitions="*,Auto" Margin="8,12">
-            <ListBox ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedNavigation, Mode=TwoWay}"
+        <Grid x:Name="NavigationRailHost" RowDefinitions="*,Auto" Margin="8,12" ClipToBounds="True"
+              SizeChanged="HandleRailHostSizeChanged">
+            <ListBox x:Name="NavigationRailList" ItemsSource="{Binding Pages}" SelectedItem="{Binding SelectedNavigation, Mode=TwoWay}"
                      ItemContainerTheme="{StaticResource NavigationRailItem}"
                      Background="Transparent" BorderThickness="0" Padding="0"
+                     SelectionChanged="HandleRailSelectionChanged"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="主导航">
                 <ListBox.Styles>
                     <Style Selector="ListBoxItem">
@@ -359,13 +345,13 @@
                     <Button.Flyout>
                         <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
                                 Opened="OnNotificationFlyoutOpened">
-                            <Grid Width="320" RowDefinitions="Auto,*" RowSpacing="8">
+                            <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <Button Grid.Column="1" Classes="quiet" Content="清除通知" Padding="6,2"
                                             Command="{Binding ClearNotificationsCommand}" IsVisible="{Binding HasNotifications}" />
                                 </Grid>
-                                <ScrollViewer Grid.Row="1" MaxHeight="340" HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer Grid.Row="1" MaxHeight="560" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
                                         <TextBlock Text="暂无通知或正在进行的工作" Classes="secondary"
                                                    IsVisible="{Binding IsNotificationCenterEmpty}" />
@@ -427,7 +413,7 @@
                     </Button.Flyout>
                 </Button>
                 <Border Height="1" Margin="9,0" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
-                <Grid Width="61" Height="61">
+                <Grid x:Name="SettingsRailItem" Width="61" Height="61">
                     <Border IsVisible="{Binding IsSettings}" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             CornerRadius="6" />
                     <Button Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="设置" ToolTip.Tip="设置"
@@ -439,9 +425,12 @@
                             <TextBlock Text="设置" />
                         </StackPanel>
                     </Button>
-                    <Border Classes="railIndicator" IsVisible="{Binding IsSettings}" />
                 </Grid>
             </StackPanel>
+            <views:NavigationRailIndicator x:Name="RailIndicator" Grid.RowSpan="2" Margin="3,0,0,0"
+                                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                           IsHitTestVisible="False" Opacity="0"
+                                           Fill="{DynamicResource AccentFillColorDefaultBrush}" />
         </Grid>
 
         <Grid x:Name="PageContentHost" Grid.Column="1">

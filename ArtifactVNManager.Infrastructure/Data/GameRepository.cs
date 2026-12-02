@@ -72,9 +72,15 @@ public sealed class GameRepository(AppDataPaths paths)
         return Path.Combine(GameDataDirectory(id), $"vndb-{vndbId}");
     }
 
-    public bool TryCreateVndbArtworkDirectory(string id, string vndbId)
+    public bool TryCreateVndbArtworkDirectory(string id, string vndbId) =>
+        TryCreateGameDirectory(id, VndbArtworkDirectory(id, vndbId));
+
+    public string CharacterPortraitDirectory(string id) => Path.Combine(GameDataDirectory(id), "cache", "portraits");
+
+    public bool TryCreateCharacterPortraitDirectory(string id) => TryCreateGameDirectory(id, CharacterPortraitDirectory(id));
+
+    private bool TryCreateGameDirectory(string id, string directory)
     {
-        string directory = VndbArtworkDirectory(id, vndbId);
         using var connection = Open(SqliteOpenMode.ReadWrite);
         // Hold the same SQLite write lock used by removal until the directory exists.
         using var transaction = connection.BeginTransaction();
@@ -549,8 +555,15 @@ public sealed class GameRepository(AppDataPaths paths)
 
     public AggregateException? Remove(string id) => RemoveMany([id]);
 
+    /// <summary>
+    /// Folders the last removal could not delete because they were locked. They stay in the cleanup
+    /// queue and are retried on the next start.
+    /// </summary>
+    public IReadOnlyList<string> LastDeferredRemovals { get; private set; } = [];
+
     public AggregateException? RemoveMany(IReadOnlyList<string> ids)
     {
+        LastDeferredRemovals = [];
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
@@ -564,6 +577,7 @@ public sealed class GameRepository(AppDataPaths paths)
         }
 
         var staged = new List<(string Original, string Temporary)>();
+        var deferred = new List<string>();
         try
         {
             foreach (string id in ids)
@@ -574,9 +588,20 @@ public sealed class GameRepository(AppDataPaths paths)
                     continue;
 
                 string temporary = Path.Combine(parent, $".remove-{Guid.NewGuid():N}");
-                Directory.Move(directory, temporary);
-                staged.Add((directory, temporary));
+                try
+                {
+                    RetryFileOperation(() => Directory.Move(directory, temporary));
+                    staged.Add((directory, temporary));
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // The user already confirmed the removal, so a folder that stays locked must not
+                    // resurrect the record. Leave it in place and clean it up on the next start.
+                    deferred.Add(directory);
+                    Trace.TraceWarning("Cannot stage game folder {0}: {1}", directory, error.Message);
+                }
             }
+
             transaction.Commit();
         }
         catch (Exception error)
@@ -586,7 +611,7 @@ public sealed class GameRepository(AppDataPaths paths)
             {
                 try
                 {
-                    Directory.Move(temporary, original);
+                    RetryFileOperation(() => Directory.Move(temporary, original));
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
                 {
@@ -598,21 +623,128 @@ public sealed class GameRepository(AppDataPaths paths)
             throw;
         }
 
-        var cleanupErrors = new List<string>();
+        // The database record is already committed as deleted, so a folder that stays locked must not
+        // surface as a failed removal: record it and try again on the next start.
         foreach ((_, string temporary) in staged)
+        {
+            if (!TryDeleteDirectory(temporary, out string error))
+            {
+                deferred.Add(temporary);
+                Trace.TraceWarning("Cannot delete removed game folder {0}: {1}", temporary, error);
+            }
+        }
+
+        if (deferred.Count != 0)
+        {
+            LastDeferredRemovals = [.. deferred];
+            RecordDeferredCleanup(deferred);
+        }
+
+        return null;
+    }
+
+    private static readonly int[] RetryDelays = [50, 150, 400];
+
+    // Windows reports a locked file as ERROR_ACCESS_DENIED, so a short-lived antivirus or thumbnail
+    // lock looks exactly like a permission error. A few retries absorb those holds.
+    private static void RetryFileOperation(Action operation)
+    {
+        for (var attempt = 0;; attempt++)
         {
             try
             {
-                Directory.Delete(temporary, recursive: true);
+                operation();
+                return;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                cleanupErrors.Add($"{temporary}：{error.Message}");
+                if (attempt >= RetryDelays.Length)
+                    throw;
+                Thread.Sleep(RetryDelays[attempt]);
             }
         }
-        if (cleanupErrors.Count != 0)
-            throw new IOException($"游戏已从库中移除，部分数据文件夹无法删除。{Environment.NewLine}{string.Join(Environment.NewLine, cleanupErrors)}");
-        return null;
+    }
+
+    private static bool TryDeleteDirectory(string path, out string error)
+    {
+        if (!Directory.Exists(path))
+        {
+            error = string.Empty;
+            return true;
+        }
+
+        try
+        {
+            RetryFileOperation(() =>
+            {
+                // Files unpacked or downloaded elsewhere often carry the read-only flag, which makes
+                // recursive deletion fail with the same "access denied" message.
+                foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(path, recursive: true);
+            });
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            error = failure.Message;
+            return false;
+        }
+    }
+
+    private string DeferredCleanupFile => Path.Combine(paths.DataDirectory, "pending-cleanup.txt");
+
+    private void RecordDeferredCleanup(IEnumerable<string> directories)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.DataDirectory);
+            List<string> lines = File.Exists(DeferredCleanupFile)
+                ? [.. File.ReadAllLines(DeferredCleanupFile)]
+                : [];
+            lines.AddRange(directories.Where(directory => !lines.Contains(directory)));
+            File.WriteAllLines(DeferredCleanupFile, lines);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Cannot record deferred cleanup: {0}", error.Message);
+        }
+    }
+
+    /// <summary>Deletes folders that a previous removal could not delete because they were locked.</summary>
+    public void CleanupDeferredRemovals()
+    {
+        string games = Path.Combine(paths.RootDirectory, "games");
+        if (Directory.Exists(games))
+        {
+            foreach (string leftover in Directory.EnumerateDirectories(games, ".remove-*"))
+                TryDeleteDirectory(leftover, out _);
+        }
+
+        if (!File.Exists(DeferredCleanupFile))
+            return;
+
+        List<string> remaining = [];
+        foreach (string line in File.ReadAllLines(DeferredCleanupFile))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            if (!TryDeleteDirectory(line, out _))
+                remaining.Add(line);
+        }
+
+        try
+        {
+            if (remaining.Count == 0)
+                File.Delete(DeferredCleanupFile);
+            else
+                File.WriteAllLines(DeferredCleanupFile, remaining);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Cannot rewrite the deferred cleanup list: {0}", error.Message);
+        }
     }
 
     private static bool IsManagedDirectory(string path)

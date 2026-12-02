@@ -42,6 +42,7 @@ public sealed partial class MainViewModel
     internal async Task DownloadPickedOpeningVideoAsync(string gameId, OpeningVideo video, string title)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _openingDownloads[gameId] = cancellation;
         DirectoryInfo? staging = null;
         try
         {
@@ -73,6 +74,9 @@ public sealed partial class MainViewModel
         }
         finally
         {
+            if (_openingDownloads.TryGetValue(gameId, out var current) && ReferenceEquals(current, cancellation))
+                _openingDownloads.Remove(gameId);
+
             try
             {
                 staging?.Delete(recursive: true);
@@ -104,8 +108,34 @@ public sealed partial class MainViewModel
             ? (int)Math.Clamp(update.Progress * 100, 0, 99)
             : null));
 
-    private Task<string> EnsureYtDlpAsync(CancellationTokenSource cancellation) =>
-        EnsureVideoToolAsync("yt-dlp", _openingVideos.FindYtDlp, _openingVideos.InstallYtDlpAsync, cancellation);
+    private async Task<string> EnsureYtDlpAsync(CancellationTokenSource cancellation)
+    {
+        string ytDlp = await EnsureVideoToolAsync("yt-dlp", _openingVideos.FindYtDlp,
+            _openingVideos.InstallYtDlpAsync, cancellation);
+
+        // High-resolution OP streams are video-only and need ffmpeg to merge with the audio track,
+        // so install it together with yt-dlp instead of waiting for a video that happens to lack a
+        // combined stream. A failed download here must not block searching or downloading.
+        if (_openingVideos.FindFfmpeg() is null)
+        {
+            try
+            {
+                await EnsureVideoToolAsync("FFmpeg", _openingVideos.FindFfmpeg,
+                    _openingVideos.InstallFfmpegAsync, cancellation);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // EnsureVideoToolAsync already reported the failure; keep going without ffmpeg so
+                // the user still gets the combined-stream fallback.
+            }
+        }
+
+        return ytDlp;
+    }
 
     private async Task<string> EnsureVideoToolAsync(string name, Func<string?> find,
         Func<IProgress<int?>, CancellationToken, Task<string>> install, CancellationTokenSource cancellation)

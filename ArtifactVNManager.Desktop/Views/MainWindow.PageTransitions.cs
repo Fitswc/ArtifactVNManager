@@ -43,6 +43,7 @@ public partial class MainWindow
 
         _pageTransition?.Cancel();
         _navigationModel = model;
+        ObserveNavigationRail(model);
         if (model is not null)
             model.PropertyChanged += OnNavigationChanged;
     }

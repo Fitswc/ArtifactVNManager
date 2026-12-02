@@ -232,19 +232,25 @@ public sealed class VndbArtworkTests
     });
 
     [Theory]
-    [InlineData("add")]
-    [InlineData("update")]
-    [InlineData("batch")]
-    public Task SavingVndbMetadataStartsAnArtworkDownloadBeforeOpeningTheCard(string operation)
+    [InlineData("add", false)]
+    [InlineData("update", false)]
+    [InlineData("batch", false)]
+    [InlineData("add", true)]
+    public Task SavingMetadataStartsIndependentArtworkDownloadsBeforeOpeningTheCard(string operation, bool cancelPortraits)
     {
         var imageRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var portraitRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishPortrait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var portrait = new Uri("https://cdn.ymgal.games/character.png");
         int imageRequests = 0;
+        int portraitRequests = 0;
         return RunAsync(async desktop =>
         {
             var model = desktop.Model;
             var draft = new GameDraft("VNDB 游戏");
-            var metadata = new ScrapedGame("vndb", "v17", "Original VNDB title", ChineseTitle: "作品中文名");
+            var metadata = new ScrapedGame("vndb", "v17", "Original VNDB title", ChineseTitle: "作品中文名",
+                Details: new ScrapedGameDetails(Characters: [new GameCharacter("主角", null, Image: portrait), new GameCharacter("配角", null, Image: portrait)]));
             byte[] cover = Convert.FromBase64String(LandscapeBmp);
             string id;
             Task<LocalVndbArtwork> artworkRead;
@@ -280,11 +286,32 @@ public sealed class VndbArtworkTests
                     AssertPng(coverPath);
                 }
                 await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
-                Assert.Equal($"下载 VNDB 图片 · {saved.Title}", Assert.Single(model.BackgroundActivities).Title);
+                await portraitRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
                 artworkRead = model.ReadVndbArtworkAsync(id, "v17", saved.Title);
+                var gallery = Assert.Single(model.BackgroundActivities, activity => activity.Title == $"下载 VNDB 图片 · {saved.Title}");
+                var portraits = Assert.Single(model.BackgroundActivities, activity => activity.Title == $"下载角色图像 · {saved.Title}");
+                Assert.Equal(1, portraits.Maximum);
+                Assert.Equal(0, portraits.Completed);
+                if (cancelPortraits)
+                {
+                    Assert.True(portraits.CancelCommand.CanExecute(null));
+                    portraits.CancelCommand.Execute(null);
+                }
+                else
+                    finishPortrait.TrySetResult();
+
+                await desktop.WaitUntilAsync(() => !model.BackgroundActivities.Contains(portraits), "portrait activity finished");
+                Assert.Contains(gallery, model.BackgroundActivities);
+                string portraitFolder = desktop.Games.CharacterPortraitDirectory(id);
+                if (cancelPortraits)
+                    Assert.False(Directory.Exists(portraitFolder));
+                else
+                    AssertPng(Assert.Single(Directory.GetFiles(portraitFolder, "*.png")));
+                Assert.Equal(1, Volatile.Read(ref portraitRequests));
             }
             finally
             {
+                finishPortrait.TrySetResult();
                 finishDownload.TrySetResult();
             }
 
@@ -308,6 +335,12 @@ public sealed class VndbArtworkTests
                     imageRequested.TrySetResult();
                     await finishDownload.Task.WaitAsync(token);
                     return Png(LandscapePng);
+                case "/character.png":
+                    Assert.Equal(portrait, request.RequestUri);
+                    Interlocked.Increment(ref portraitRequests);
+                    portraitRequested.TrySetResult();
+                    await finishPortrait.Task.WaitAsync(token);
+                    return Png(PortraitPng);
                 default:
                     throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.");
             }

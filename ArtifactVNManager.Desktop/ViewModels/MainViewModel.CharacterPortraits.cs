@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using ArtifactVNManager.Core.Library;
+
+namespace ArtifactVNManager.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    private readonly Dictionary<string, byte[]> _portraitBytes = [];
+    private readonly HashSet<string> _queuedPortraits = [];
+    private readonly SemaphoreSlim _portraitDownloads = new(1);
+
+    internal async Task PrefetchCharacterPortraitsAsync(string gameId, string title, GameCharacter[]? characters = null)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        try
+        {
+            var missing = await Task.Run(() =>
+            {
+                var entries = characters ?? _gameRepository.ReadScrapedDetails(gameId).Details?.Characters ?? [];
+                return entries.Select(character => character.Image).OfType<Uri>().Distinct()
+                    .Select(address => (Address: address, Path: CharacterPortraitPath(gameId, address)))
+                    .Where(portrait => new FileInfo(portrait.Path) is not { Exists: true, Length: > 0 })
+                    .ToArray();
+            }, request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            var pending = missing.Where(portrait => _queuedPortraits.Add(portrait.Path)).ToArray();
+            if (pending.Length == 0)
+                return;
+
+            try
+            {
+                using var activity = BeginBackgroundActivity($"下载角色图像 · {title}", pending.Length, request);
+                int failures = 0;
+                foreach (var (address, path) in pending)
+                {
+                    try
+                    {
+                        await ReadOrDownloadPortraitAsync(gameId, address, path, request.Token);
+                    }
+                    catch (Exception error) when (!request.IsCancellationRequested && error is
+                                                      (IOException or UnauthorizedAccessException or HttpRequestException or ArgumentException
+                                                      or InvalidOperationException or NotSupportedException or OperationCanceledException))
+                    {
+                        failures++;
+                        Trace.TraceWarning($"无法下载角色图像 · {address}。{error.Message}");
+                    }
+
+                    activity.Completed++;
+                }
+
+                if (failures > 0)
+                    Notify($"{title} · {failures} 张角色图像下载失败。", NotificationSeverity.Warning);
+            }
+            finally
+            {
+                foreach (var portrait in pending)
+                    _queuedPortraits.Remove(portrait.Path);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            Trace.TraceWarning($"无法读取角色图像缓存任务 · {title}。{error.Message}");
+        }
+    }
+
+    internal async Task<Bitmap?> LoadCharacterPortraitAsync(string gameId, Uri address, int width,
+        CancellationTokenSource cancellation)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
+        string path = CharacterPortraitPath(gameId, address);
+        byte[]? bytes;
+        lock (_portraitBytes)
+            _portraitBytes.TryGetValue(path, out bytes);
+
+        if (bytes is null)
+        {
+            bytes = await ReadOrDownloadPortraitAsync(gameId, address, path, request.Token);
+            lock (_portraitBytes)
+            {
+                if (_portraitBytes.Count >= 128)
+                    _portraitBytes.Clear();
+                _portraitBytes[path] = bytes;
+            }
+        }
+
+        return await ScraperCover.DecodeAsync(bytes, width, request.Token);
+    }
+
+    private async Task<byte[]> ReadOrDownloadPortraitAsync(string gameId, Uri address, string path, CancellationToken token)
+    {
+        if (await ReadCachedPortraitAsync(path, token) is { } cached)
+            return cached;
+
+        // A visible character card may request the same image as the background task.
+        await _portraitDownloads.WaitAsync(token);
+        try
+        {
+            if (await ReadCachedPortraitAsync(path, token) is { } downloaded)
+                return downloaded;
+
+            byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, token);
+            byte[] png = await Task.Run(() => ArtworkCacheFile.EncodePng(bytes), token);
+            try
+            {
+                if (await Task.Run(() => _gameRepository.TryCreateCharacterPortraitDirectory(gameId), token))
+                    await ArtworkCacheFile.WriteAsync(path, png, token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"无法缓存角色图像 · {path}。{error.Message}");
+            }
+
+            return png;
+        }
+        finally
+        {
+            _portraitDownloads.Release();
+        }
+    }
+
+    private static async Task<byte[]?> ReadCachedPortraitAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            byte[] data = await File.ReadAllBytesAsync(path, token);
+            return data.Length == 0 ? null : data;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private string CharacterPortraitPath(string gameId, Uri address)
+    {
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));
+        return Path.Combine(_gameRepository.CharacterPortraitDirectory(gameId), hash[..32] + ".png");
+    }
+}

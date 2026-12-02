@@ -23,7 +23,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
     private readonly SemaphoreSlim _downloads = new(1);
     private readonly Dictionary<string, long> _failedAt = new(StringComparer.Ordinal);
 
-    internal LocalVndbArtwork GetLocal(string gameId, string vndbId) => Read(gameId, repository.VndbArtworkDirectory(gameId, vndbId));
+    internal LocalVndbArtwork GetLocal(string gameId, string vndbId, CancellationToken token) =>
+        Read(gameId, repository.VndbArtworkDirectory(gameId, vndbId), token);
 
     internal async Task<LocalVndbArtwork> GetAsync(string gameId, string vndbId, CancellationToken cancellationToken,
         Func<IDisposable>? beginDownload = null)
@@ -31,14 +32,14 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         string folder = repository.VndbArtworkDirectory(gameId, vndbId);
         string complete = Path.Combine(folder, CompleteMarker);
         if (File.Exists(complete))
-            return await Task.Run(() => Read(gameId, folder), cancellationToken);
+            return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
         await _downloads.WaitAsync(cancellationToken);
         try
         {
             if (File.Exists(complete) || _failedAt.TryGetValue(folder, out long failedAt)
                 && Stopwatch.GetElapsedTime(failedAt) < TimeSpan.FromMinutes(1))
-                return await Task.Run(() => Read(gameId, folder), cancellationToken);
+                return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
             using var activity = beginDownload?.Invoke();
             return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken), cancellationToken);
@@ -98,7 +99,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         if (!Directory.Exists(folder))
             return new LocalVndbArtwork([], null);
 
-        var result = Read(gameId, folder);
+        var result = Read(gameId, folder, cancellationToken);
         string homeMarker = Path.Combine(folder, HomeMarker);
         if (result.Home is { } home && !File.Exists(homeMarker))
             await ArtworkCacheFile.WriteAsync(homeMarker, Encoding.UTF8.GetBytes(Path.GetFileName(home)),
@@ -111,14 +112,16 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             await ArtworkCacheFile.WriteAsync(complete, [], cancellationToken).ConfigureAwait(false);
             _failedAt.Remove(folder);
         }
-        return result;
+        return result with { IsComplete = !incomplete };
     }
 
-    private LocalVndbArtwork Read(string gameId, string folder)
+    private LocalVndbArtwork Read(string gameId, string folder, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!Directory.Exists(folder))
             return new([], null);
 
+        bool isComplete = File.Exists(Path.Combine(folder, CompleteMarker));
         var coverKeys = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -136,6 +139,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         double closestFit = double.PositiveInfinity;
         foreach (string path in Directory.EnumerateFiles(folder, "*.png").Order(StringComparer.Ordinal))
         {
+            token.ThrowIfCancellationRequested();
             string name = Path.GetFileNameWithoutExtension(path);
             int separator = name.IndexOf('-');
             if (separator < 0)
@@ -160,10 +164,10 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         string[] landscapes = files.Where(file => Path.GetFileName(file).StartsWith("landscape-", StringComparison.Ordinal)).ToArray();
         var home = landscapes.FirstOrDefault(file => Path.GetFileName(file) == chosen)
             ?? landscapes.Order(StringComparer.Ordinal).FirstOrDefault();
-        return new([.. files], home, portraitCover);
+        return new LocalVndbArtwork([.. files], home, portraitCover, isComplete);
     }
 
     private static string ImageKey(string url) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
 }
 
-internal sealed record LocalVndbArtwork(string[] Images, string? Home, string? PortraitCover = null);
+internal sealed record LocalVndbArtwork(string[] Images, string? Home, string? PortraitCover = null, bool IsComplete = false);

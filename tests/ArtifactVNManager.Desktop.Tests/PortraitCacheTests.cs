@@ -16,11 +16,13 @@ namespace ArtifactVNManager.Desktop.Tests;
 [Collection("Avalonia desktop")]
 public sealed class PortraitCacheTests
 {
+    private const string PortraitBmp = "Qk1OAAAAAAAAADYAAAAoAAAAAgAAAAMAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAAAAP8A/wAAAAAA/wD/AAAA";
+
     [Fact]
     public Task CachesPortraitAsPngAndLoadsItFromDiskWithAColdMemoryCache()
     {
         var address = new Uri("https://cdn.ymgal.games/character.bmp?revision=2");
-        byte[] image = Convert.FromBase64String("Qk1OAAAAAAAAADYAAAAoAAAAAgAAAAMAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAAAAP8A/wAAAAAA/wD/AAAA");
+        byte[] image = Convert.FromBase64String(PortraitBmp);
         int downloads = 0;
 
         return RunAsync(async desktop =>
@@ -48,6 +50,31 @@ public sealed class PortraitCacheTests
             Assert.Equal(address, request.RequestUri);
             Interlocked.Increment(ref downloads);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(image) });
+        });
+    }
+
+    [Fact]
+    public Task SavingCharactersWithoutVndbStillDownloadsTheirPortraits()
+    {
+        var address = new Uri("https://cdn.ymgal.games/character.bmp");
+        return RunAsync(async desktop =>
+        {
+            var metadata = new ScrapedGame("ymgal", "123", "角色肖像测试",
+                Details: new ScrapedGameDetails(Characters: [new GameCharacter("角色", null, Image: address)]));
+            string id = await desktop.Model.AddGameAsync(new GameDraft(metadata.Title), metadata, null);
+            string folder = desktop.Games.CharacterPortraitDirectory(id);
+
+            await desktop.WaitUntilAsync(() => Directory.Exists(folder) && Directory.GetFiles(folder, "*.png").Length == 1,
+                "portrait download without VNDB metadata");
+            Assert.Null(desktop.Model.SelectedGame);
+            Assert.Null(Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation)).VndbId);
+        }, reply: (request, _) =>
+        {
+            Assert.Equal(address, request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(PortraitBmp))
+            });
         });
     }
 

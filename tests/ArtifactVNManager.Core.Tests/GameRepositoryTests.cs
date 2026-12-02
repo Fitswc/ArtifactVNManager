@@ -445,7 +445,7 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void BatchRemovalRestoresStagedFoldersWhenAnotherGameDirectoryCannotBeMoved()
+    public void BatchRemovalDefersAFolderThatCannotBeMovedInsteadOfRestoringTheRecord()
     {
         var repository = Initialize();
         string first = repository.Add(new GameDraft("第一项"));
@@ -454,13 +454,14 @@ public sealed class GameRepositoryTests : IDisposable
         Directory.Move(secondDirectory, secondDirectory + ".saved");
         File.WriteAllText(secondDirectory, "冲突文件");
 
-        Assert.Throws<IOException>(() => repository.RemoveMany([first, second]));
+        // The removal is committed even when a folder stays locked; the leftover is queued for the
+        // next startup instead of bringing the deleted records back.
+        Assert.Null(repository.RemoveMany([first, second]));
 
-        Assert.Equal("第一项", repository.ReadForEdit(first).Title);
-        Assert.Equal("第二项", repository.ReadForEdit(second).Title);
-        Assert.True(File.Exists(MetadataPath(first)));
+        Assert.False(File.Exists(MetadataPath(first)));
         Assert.Equal("冲突文件", File.ReadAllText(secondDirectory));
         Assert.Empty(Directory.EnumerateDirectories(Path.Combine(Paths.RootDirectory, "games"), ".remove-*"));
+        Assert.True(File.Exists(Path.Combine(Paths.DataDirectory, "pending-cleanup.txt")));
     }
 
     [Fact]

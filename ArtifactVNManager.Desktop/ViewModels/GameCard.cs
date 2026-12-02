@@ -14,11 +14,14 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     public string Title => Game.Title;
     public string? CoverPath => Game.CoverPath;
     public string? PosterPath => _portraitCover ?? CoverPath;
+    internal (string? Path, bool IsComplete)? VndbHomeArtwork { get; private set; }
 
     private string? _portraitCover;
 
-    internal void ApplyPortraitCover(string? path)
+    internal void ApplyVndbArtwork(LocalVndbArtwork artwork)
     {
+        VndbHomeArtwork = (artwork.Home, artwork.IsComplete);
+        string? path = artwork.PortraitCover;
         if (_portraitCover == path)
             return;
         _portraitCover = path;
