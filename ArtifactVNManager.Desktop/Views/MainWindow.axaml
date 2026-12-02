@@ -412,17 +412,22 @@
                                                                          Maximum="{Binding Maximum}"
                                                                          Value="{Binding Completed}"
                                                                          IsIndeterminate="{Binding IsIndeterminate}" />
-                                                            <Button Grid.Row="1" Grid.Column="1" Classes="quiet"
-                                                                    Width="26" Height="26"
-                                                                    Padding="4" CornerRadius="13"
-                                                                    Command="{Binding CancelCommand}"
-                                                                    IsVisible="{Binding CanCancel}"
-                                                                    AutomationProperties.Name="取消任务"
-                                                                    ToolTip.Tip="取消任务">
-                                                                <PathIcon
-                                                                    Data="{DynamicResource FluentIconDismissRegular}"
-                                                                    Width="14" Height="14" />
-                                                            </Button>
+                                                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal"
+                                                                        Spacing="6" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding ProgressText}" Classes="secondary"
+                                                                           FontSize="12" VerticalAlignment="Center" />
+                                                                <Button Classes="quiet"
+                                                                        Width="26" Height="26"
+                                                                        Padding="4" CornerRadius="13"
+                                                                        Command="{Binding CancelCommand}"
+                                                                        IsVisible="{Binding CanCancel}"
+                                                                        AutomationProperties.Name="取消任务"
+                                                                        ToolTip.Tip="取消任务">
+                                                                    <PathIcon
+                                                                        Data="{DynamicResource FluentIconDismissRegular}"
+                                                                        Width="14" Height="14" />
+                                                                </Button>
+                                                            </StackPanel>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>

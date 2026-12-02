@@ -5,7 +5,17 @@
              x:Class="ArtifactVNManager.Views.HomeView"
              x:DataType="vm:MainViewModel">
     <UserControl.Resources>
-        <ControlTheme x:Key="HomeButton" TargetType="Button">
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <!-- Fixed #00589B vanishes on a dark backdrop; use a light accent instead. -->
+                    <SolidColorBrush x:Key="LaunchAccent" Color="#5CC2FF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="LaunchAccent" Color="#00589B" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <ControlTheme x:Key="HomeButton" TargetType="Button">
             <Setter Property="MinHeight" Value="40" />
             <Setter Property="Padding" Value="14,8" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -62,6 +72,7 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
             </Style>
         </ControlTheme>
+        </ResourceDictionary>
     </UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="Button.videoControl">
@@ -80,8 +91,8 @@
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="Button.launch">
-            <Setter Property="Foreground" Value="#00589B" />
-            <Setter Property="BorderBrush" Value="#00589B" />
+            <Setter Property="Foreground" Value="{DynamicResource LaunchAccent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LaunchAccent}" />
         </Style>
         <Style Selector="TextBlock#FeatureTitle">
             <Setter Property="FontSize" Value="40" />
@@ -147,8 +158,8 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                                             <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.24" Color="Transparent" />
-                                            <GradientStop Offset="0.62" Color="White" />
+                                            <GradientStop Offset="0.16" Color="Transparent" />
+                                            <GradientStop Offset="0.54" Color="White" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
                                     <views:LocalArtwork FilePath="{Binding HomeArtworkPath}" DecodeWidth="1440"
@@ -170,8 +181,8 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                                             <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.24" Color="Transparent" />
-                                            <GradientStop Offset="0.62" Color="White" />
+                                            <GradientStop Offset="0.16" Color="Transparent" />
+                                            <GradientStop Offset="0.54" Color="White" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
                                     <Image x:Name="VideoSurface" Stretch="UniformToFill" AutomationProperties.Name="主页视频" />

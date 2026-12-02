@@ -42,6 +42,8 @@ public sealed partial class MainViewModel
             {
                 // Shares the game's single image notification row with the VNDB artwork download.
                 using var activity = BeginGameImageActivity(gameId, title);
+                await activity.Admitted;
+                using var lane = ImageDownloadScope.Enter();
                 activity.AddTotal(pending.Length);
                 int failures = 0;
                 foreach (var (address, path) in pending)
@@ -126,9 +128,10 @@ public sealed partial class MainViewModel
 
     private async Task<byte[]> DownloadPortraitAsync(string gameId, Uri address, string path, CancellationToken token)
     {
-        // Character art and VNDB artwork share one queue, so the configured limit is the total number
-        // of image downloads in flight instead of one limit per pipeline.
-        await _imageDownloads.WaitAsync(token);
+        // Inside a game lane the slot is already held, so the limit counts games, not files.
+        bool ownLane = !ImageDownloadScope.IsAdmitted;
+        if (ownLane)
+            await _imageDownloads.WaitAsync(token);
         try
         {
             byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, token);
@@ -147,7 +150,8 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            _imageDownloads.Release();
+            if (ownLane)
+                _imageDownloads.Release();
         }
     }
 

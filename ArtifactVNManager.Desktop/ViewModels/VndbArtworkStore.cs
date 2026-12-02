@@ -47,7 +47,10 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         if (File.Exists(complete))
             return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
-        await _downloads.WaitAsync(cancellationToken);
+        // Inside a game lane the slot is already held, so the limit counts games, not files.
+        bool ownLane = !ImageDownloadScope.IsAdmitted;
+        if (ownLane)
+            await _downloads.WaitAsync(cancellationToken);
         try
         {
             if (File.Exists(complete) || _failedAt.TryGetValue(folder, out long failedAt)
@@ -59,7 +62,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         }
         finally
         {
-            _downloads.Release();
+            if (ownLane)
+                _downloads.Release();
         }
     }
 

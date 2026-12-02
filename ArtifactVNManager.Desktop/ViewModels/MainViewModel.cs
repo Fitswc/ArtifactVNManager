@@ -663,23 +663,29 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal GameImageActivity BeginGameImageActivity(string gameId, string title)
     {
-        if (_imageActivityRows.TryGetValue(gameId, out var running))
+        lock (_imageActivityRows)
         {
-            running.AddReference();
-            return running;
-        }
+            if (_imageActivityRows.TryGetValue(gameId, out var running))
+            {
+                running.AddReference();
+                return running;
+            }
 
-        var activity = new GameImageActivity(this, gameId, title);
-        _imageActivityRows[gameId] = activity;
-        return activity;
+            var activity = new GameImageActivity(this, _imageDownloads, gameId, title, _shutdown);
+            _imageActivityRows[gameId] = activity;
+            return activity;
+        }
     }
 
     internal BackgroundActivity BeginImageActivityRow(string title) => BeginBackgroundActivity(title);
 
     internal void EndImageActivityRow(GameImageActivity activity)
     {
-        if (_imageActivityRows.TryGetValue(activity.GameId, out var current) && ReferenceEquals(current, activity))
-            _imageActivityRows.Remove(activity.GameId);
+        lock (_imageActivityRows)
+        {
+            if (_imageActivityRows.TryGetValue(activity.GameId, out var current) && ReferenceEquals(current, activity))
+                _imageActivityRows.Remove(activity.GameId);
+        }
     }
 
     internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
@@ -813,6 +819,8 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title)
     {
         using var activity = BeginGameImageActivity(id, title);
+        await activity.Admitted;
+        using var lane = ImageDownloadScope.Enter();
         var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown, activity.ReportImage, activity.AddTotal);
         LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
             ?.ApplyVndbArtwork(artwork);
