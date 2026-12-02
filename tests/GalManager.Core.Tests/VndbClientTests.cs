@@ -61,6 +61,28 @@ public sealed class VndbClientTests
         Assert.Null(result.Games[1].Rating);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChecksTheSelectedNovelForACompleteSteamRelease(bool hasSteam)
+    {
+        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        {
+            Assert.Equal("https://api.vndb.org/kana/vn", request.RequestUri?.AbsoluteUri);
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var filters = json.RootElement.GetProperty("filters");
+            Assert.Equal("""["id","=","v17"]""", filters[1].GetRawText());
+            Assert.Equal("""["release","=",["and",["extlink","=","steam"],["rtype","=","complete"]]]""",
+                filters[2].GetRawText());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(hasSteam ? """{"results":[{"id":"v17"}]}""" : """{"results":[]}""")
+            };
+        }));
+
+        Assert.Equal(hasSteam, await new VndbClient(http).HasSteamReleaseAsync("v17", TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task DropsInvalidEntriesAndRetainsTraditionalChineseAndFallbackTitles()
     {

@@ -124,6 +124,34 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Single(Directory.GetFiles(Path.Combine(Paths.RootDirectory, "games", id), "*.img"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SavesTheOpeningVideoWithTheGameAndRollsBackIfTheDownloadIsMissing(bool update)
+    {
+        var repository = Initialize();
+        var metadata = new ScrapedGame("vndb", "v17", "新标题");
+        var draft = new GameDraft(metadata.Title);
+        string source = Path.Combine(Paths.RootDirectory, "download.mp4");
+        string? original = update ? repository.Add(new GameDraft("旧标题")) : null;
+
+        string Save() => original is null ? repository.AddScrapedGame(draft, metadata, openingVideo: source)
+            : repository.ApplyScrapedMetadata(original, metadata, null, source);
+
+        Assert.Throws<FileNotFoundException>(() => Save());
+        if (original is not null)
+            Assert.Equal("旧标题", repository.ReadForEdit(original).Title);
+        else
+            Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken));
+
+        byte[] download = [1, 2, 3];
+        File.WriteAllBytes(source, download);
+        string saved = Save();
+        string id = original ?? saved;
+        Assert.Equal("新标题", repository.ReadForEdit(id).Title);
+        Assert.Equal(download, File.ReadAllBytes(Assert.IsType<string>(new GameRepository(Paths).FindOpeningVideo(id))));
+    }
+
     [Fact]
     public void FailedMetadataWriteRestoresThePreviousCoverAndLibraryRecord()
     {

@@ -28,6 +28,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly GameRepository _gameRepository;
     private readonly VndbScraper _vndbScraper;
     private readonly YmgalScraper _ymgalScraper;
+    private readonly OpeningVideos _openingVideos;
     private readonly VndbArtworkStore _vndbArtwork;
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
     private readonly ScraperManager _scrapers;
@@ -48,12 +49,14 @@ public sealed partial class MainViewModel : ViewModelBase
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper)
+        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper,
+        OpeningVideos openingVideos)
     {
         _databases = databases;
         _gameRepository = gameRepository;
         _vndbScraper = vndbScraper;
         _ymgalScraper = ymgalScraper;
+        _openingVideos = openingVideos;
         _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper);
         _scrapers = scrapers;
         _config = config;
@@ -536,21 +539,59 @@ public sealed partial class MainViewModel : ViewModelBase
     internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(string id) =>
         RunLibraryIoAsync("读取游戏资料", () => _gameRepository.ReadScrapedDetails(id));
 
-    internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover)
+    internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
         string id = await RunLibraryIoAsync("添加游戏",
-            () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
+            () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover, openingVideo));
         if (metadata?.VndbId is { } vndbId)
             _ = DownloadSavedVndbArtworkAsync(id, vndbId, game.Title.Trim());
         return id;
     }
 
-    internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover)
+    internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
-        string title = await RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover));
+        string title = await RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover, openingVideo));
         if (metadata.VndbId is { } vndbId)
             _ = DownloadSavedVndbArtworkAsync(id, vndbId, title);
     }
+
+    internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
+
+    internal async Task<string> SaveSelectedGameAsync(string title, ScraperSearchRow? row, string? targetGameId,
+        string? executablePath, byte[]? previewCover, CancellationTokenSource request, string? openingVideo = null)
+    {
+        var previewed = row?.Metadata;
+        var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
+        byte[]? cover = null;
+        if (row is not null && metadata is not null)
+        {
+            if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
+                cover = previewCover;
+            cover ??= await ReadCoverForImportAsync(row.Scraper, metadata, request);
+        }
+
+        request.Token.ThrowIfCancellationRequested();
+        bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
+        if (targetGameId is { } target && metadata is not null)
+        {
+            await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
+            if (coverUnavailable)
+                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning);
+            else if (openingVideo is null)
+                Notify("游戏信息已更新。", NotificationSeverity.Information);
+            return target;
+        }
+
+        var draft = GameDraft.ForImport(title, metadata,
+            executablePath is null ? null : Path.GetDirectoryName(executablePath), executablePath);
+        string id = await AddGameAsync(draft, metadata, cover, openingVideo);
+        if (coverUnavailable)
+            LibraryNotice = "游戏已添加，封面暂不可用。";
+        return id;
+    }
+
+
+    internal Task<bool> HasSteamReleaseAsync(string vndbId, CancellationToken token) => _vndbScraper.HasSteamReleaseAsync(vndbId, token);
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
     {

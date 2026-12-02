@@ -24,6 +24,8 @@ public partial class AddGameWindow : Window
 {
     private readonly MainViewModel? _library;
     private readonly string? _targetGameId;
+    private readonly bool _targetHasLocalGame;
+    private readonly bool _targetHasOpeningVideo;
     private bool IsUpdating => _targetGameId is not null;
     internal string? SavedGameId { get; private set; }
     private byte[]? _coverBytes;
@@ -62,6 +64,7 @@ public partial class AddGameWindow : Window
             ClearDetails();
             ClearCover();
             ClearGallery();
+            _openingVideoSearch?.Cancel();
         };
     }
 
@@ -70,6 +73,8 @@ public partial class AddGameWindow : Window
     {
         _library = library;
         _targetGameId = target?.Game.Id;
+        _targetHasLocalGame = target?.Game is { InstallDirectory: not null } or { ExecutablePath: not null };
+        _targetHasOpeningVideo = _targetGameId is not null && library.HasOpeningVideo(_targetGameId);
         SourceWarning.Text = sourceWarning;
         SourceWarning.IsVisible = sourceWarning is not null;
         SearchSource.ItemsSource = sources;
@@ -170,6 +175,11 @@ public partial class AddGameWindow : Window
 
     private void Back(object? sender, RoutedEventArgs e)
     {
+        if (OpeningVideoStep.IsVisible)
+        {
+            LeaveOpeningVideoStep();
+            return;
+        }
         CancelSearch();
         ClearCover();
         ClearGallery();
@@ -602,13 +612,22 @@ public partial class AddGameWindow : Window
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
         AddButton.IsEnabled = ready && _detailsRequest is null && selected is not null && existing is null;
+        bool needsVideo = selected is not null && NeedsOpeningVideoStep(selected);
+        AddButton.Content = needsVideo ? "下一步：片头视频" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
+        if (SearchStep.IsVisible)
+            StepNumber.Text = needsVideo ? "2 / 3" : "2 / 2";
         SearchResults.IsEnabled = ready;
         BackButton.IsEnabled = CancelButton.IsEnabled = !_saving;
+        UpdateOpeningVideoActions();
     }
 
     private async void AddSelected(object? sender, RoutedEventArgs e)
     {
-        if (AddButton.IsEnabled && SearchResults.SelectedItem is ScraperSearchRow row)
+        if (!AddButton.IsEnabled || SearchResults.SelectedItem is not ScraperSearchRow row)
+            return;
+        if (NeedsOpeningVideoStep(row))
+            await EnterOpeningVideoStepAsync(row);
+        else
             await SaveAsync(row.Title, row);
     }
 
@@ -625,32 +644,7 @@ public partial class AddGameWindow : Window
         using var request = new CancellationTokenSource();
         try
         {
-            var previewed = row?.Metadata;
-            var metadata = row is null ? null : row.LoadedDetails ?? await _library.ReadScraperDetailsAsync(row, request);
-            byte[]? cover = null;
-            if (row is not null && metadata is not null)
-            {
-                if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
-                    cover = _coverBytes;
-                cover ??= await _library.ReadCoverForImportAsync(row.Scraper, metadata, request);
-            }
-            request.Token.ThrowIfCancellationRequested();
-            bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
-            if (_targetGameId is { } target && metadata is not null)
-            {
-                await _library.ApplyScrapedMetadataAsync(target, metadata, cover);
-                SavedGameId = target;
-                _library.Notify(coverUnavailable ? "游戏信息已更新，封面暂不可用。" : "游戏信息已更新。",
-                    coverUnavailable ? NotificationSeverity.Warning : NotificationSeverity.Information);
-            }
-            else
-            {
-                var draft = GameDraft.ForImport(title, metadata,
-                    _executablePath is null ? null : Path.GetDirectoryName(_executablePath), _executablePath);
-                SavedGameId = await _library.AddGameAsync(draft, metadata, cover);
-                if (coverUnavailable)
-                    _library.LibraryNotice = "游戏已添加，封面暂不可用。";
-            }
+            SavedGameId = await _library.SaveSelectedGameAsync(title, row, _targetGameId, _executablePath, _coverBytes, request);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

@@ -499,6 +499,13 @@ public sealed class DesktopApplicationTests
         await desktop.WaitUntilAsync(() => description.Text?.Contains("中文简介") == true && gallery.Items.Count == 1 && add.IsEnabled,
             "monthly archive and VNDB gallery on the merged result");
         Click(add);
+        var skipVideo = Control<Button>(wizard, "SkipOpeningVideoButton");
+        Assert.True(skipVideo.IsVisible);
+        Assert.Empty(desktop.Model.LibraryGames);
+        var videoStatus = Control<TextBlock>(wizard, "OpeningVideoStatus");
+        await desktop.WaitUntilAsync(() => videoStatus.Text?.Contains("已记录 Steam 版") == true, "Steam release check");
+        Assert.False(Control<Button>(wizard, "DownloadOpeningVideoButton").IsEnabled);
+        Click(skipVideo);
         await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "merged library record");
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
         Assert.Equal("小说", saved.Title);
@@ -516,6 +523,8 @@ public sealed class DesktopApplicationTests
                     var filters = payload.RootElement.GetProperty("filters");
                     if (filters[0].GetString() == "search")
                         return Json("""{"results":[{"id":"v17","title":"Novel","rating":90,"tags":[{"name":"Drama","spoiler":0}]}]}""");
+                    if (filters[0].GetString() == "and")
+                        return Json("""{"results":[{"id":"v17"}]}""");
                     Assert.Equal("v17", filters[2].GetString());
                     return Json("""{"results":[{"screenshots":[{"thumbnail":"https://t.vndb.org/sf/cover.jpg"}]}]}""");
                 }
@@ -872,6 +881,7 @@ public sealed class DesktopApplicationTests
         }
 
         Click(apply);
+        Click(Control<Button>(dialog, "SkipOpeningVideoButton"));
         await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Any(game => game.Title == "匹配到的游戏"),
             "updated game in the library");
         var saved = desktop.Databases.ReadLibraryGames(desktop.Cancellation);

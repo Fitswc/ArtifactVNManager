@@ -48,7 +48,8 @@
                              AutomationProperties.LabeledBy="{Binding #TitleLabel}"
                              TextChanged="ChangeSearchTitle" KeyDown="SearchOnEnter" />
                     <ComboBox x:Name="SearchSource" Grid.Row="1" Grid.Column="1" MinWidth="120" MaxWidth="220"
-                              SelectionChanged="ChangeSearchSource" AutomationProperties.LabeledBy="{Binding #SourceLabel}">
+                              SelectionChanged="ChangeSearchSource"
+                              AutomationProperties.LabeledBy="{Binding #SourceLabel}">
                         <ComboBox.ItemTemplate>
                             <DataTemplate x:DataType="library:IMetadataScraper">
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
@@ -137,15 +138,18 @@
                                             CornerRadius="{DynamicResource ControlCornerRadius}"
                                             Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                                             ClipToBounds="True">
-                                        <Button x:Name="CoverEnlargeButton" Classes="quiet" Click="PreviewCover" Padding="0"
+                                        <Button x:Name="CoverEnlargeButton" Classes="quiet" Click="PreviewCover"
+                                                Padding="0"
                                                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Cursor="Hand"
+                                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                Cursor="Hand"
                                                 AutomationProperties.Name="放大游戏封面" ToolTip.Tip="点击放大">
                                             <Panel>
                                                 <TextBlock x:Name="CoverStatus" Classes="secondary"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            AutomationProperties.LiveSetting="Polite" />
-                                                <Image x:Name="CoverPreview" Stretch="Uniform" HorizontalAlignment="Left"
+                                                <Image x:Name="CoverPreview" Stretch="Uniform"
+                                                       HorizontalAlignment="Left"
                                                        VerticalAlignment="Top" AutomationProperties.Name="游戏封面" />
                                             </Panel>
                                         </Button>
@@ -203,8 +207,10 @@
                                                 <DataTemplate x:DataType="vm:VndbArtworkTile">
                                                     <StackPanel Width="132" Spacing="4" Margin="0,0,0,4">
                                                         <Button Classes="quiet" Click="PreviewGalleryImage" Padding="0"
-                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Cursor="Hand"
-                                                                AutomationProperties.Name="{Binding Label}" ToolTip.Tip="点击放大">
+                                                                HorizontalAlignment="Stretch"
+                                                                HorizontalContentAlignment="Stretch" Cursor="Hand"
+                                                                AutomationProperties.Name="{Binding Label}"
+                                                                ToolTip.Tip="点击放大">
                                                             <Border Height="82"
                                                                     CornerRadius="{DynamicResource ControlCornerRadius}"
                                                                     Background="{DynamicResource SubtleFillColorSecondaryBrush}"
@@ -236,6 +242,61 @@
             </Grid>
         </Grid>
 
+        <Grid x:Name="OpeningVideoStep" Grid.Row="1" ColumnDefinitions="184,*" ColumnSpacing="20" IsVisible="False">
+            <StackPanel VerticalAlignment="Top" Spacing="8">
+                <Border Height="104" CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}" ClipToBounds="True">
+                    <Panel>
+                        <views:RemoteArtworkThumbnail x:Name="OpeningVideoThumbnail" DecodeWidth="320"
+                                                      Stretch="Uniform"
+                                                      AutomationProperties.Name="视频封面" />
+                        <TextBlock Text="选择视频后预览封面" Classes="secondary"
+                                   IsVisible="{Binding !#OpeningVideoCaption.IsVisible}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <TextBlock Text="封面暂不可用" Classes="secondary"
+                                   IsVisible="{Binding #OpeningVideoThumbnail.HasFailed}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Panel>
+                </Border>
+                <TextBlock x:Name="OpeningVideoCaption" Classes="fieldLabel" TextWrapping="Wrap" MaxLines="3"
+                           IsVisible="False"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #OpeningVideoCaption.Text}" />
+            </StackPanel>
+            <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="12">
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <ComboBox x:Name="OpeningVideoSourcePicker" MinWidth="106" SelectedIndex="0"
+                                  SelectionChanged="ChangeOpeningVideoSource" AutomationProperties.Name="视频来源">
+                            <ComboBoxItem Content="YouTube" />
+                            <ComboBoxItem Content="bilibili" />
+                        </ComboBox>
+                        <TextBox x:Name="OpeningVideoQuery" Grid.Column="1" PlaceholderText="输入视频搜索词"
+                                 AutomationProperties.Name="视频搜索词" TextChanged="ChangeOpeningVideoQuery"
+                                 KeyDown="SearchOpeningVideoOnEnter" />
+                        <Button x:Name="SearchOpeningVideoButton" Grid.Column="2" Content="搜索"
+                                Click="SubmitOpeningVideoSearch"
+                                IsEnabled="False" AutomationProperties.Name="搜索视频" />
+                    </Grid>
+                    <CheckBox x:Name="PackedOpeningVideo" Content="本地 OP 已封包" Click="SubmitOpeningVideoSearch" />
+                    <TextBlock x:Name="OpeningVideoStatus" Classes="secondary" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <DataGrid x:Name="OpeningVideoResults" Grid.Row="1" IsVisible="False"
+                          AutomationProperties.Name="片头视频候选" AutoGenerateColumns="False"
+                          IsReadOnly="True" SelectionMode="Single" CanUserSortColumns="False"
+                          GridLinesVisibility="Horizontal" SelectionChanged="SelectOpeningVideo">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="视频标题" Binding="{ReflectionBinding Title}" Width="3*" />
+                        <DataGridTextColumn Header="频道" Binding="{ReflectionBinding Channel}" Width="*" />
+                        <DataGridTextColumn Header="时长" Binding="{ReflectionBinding Duration}" Width="90" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <Button x:Name="PreviewOpeningVideoButton" Grid.Row="2" Content="在 YouTube 查看"
+                        Click="PreviewOpeningVideo"
+                        IsVisible="False" />
+            </Grid>
+        </Grid>
+
         <StackPanel Grid.Row="2" Spacing="10">
             <TextBlock x:Name="DuplicateNotice" Classes="secondary" TextWrapping="Wrap" IsVisible="False"
                        AutomationProperties.LiveSetting="Polite" />
@@ -249,7 +310,11 @@
                     <Button x:Name="ManualButton" Content="手动添加" Click="AddManual" IsVisible="False" IsEnabled="False" />
                     <Button x:Name="NextButton" Content="下一步" Click="Next" IsDefault="True" Classes="accent" />
                     <Button x:Name="AddButton" Content="添加到游戏库" Click="AddSelected" IsVisible="False" IsEnabled="False"
-                            Classes="accent" TextOptions.TextRenderingMode="Antialias" />
+                            Classes="accent" />
+                    <Button x:Name="SkipOpeningVideoButton" Content="跳过视频并保存" Click="SkipOpeningVideo"
+                            IsVisible="False" />
+                    <Button x:Name="DownloadOpeningVideoButton" Content="下载并保存" Click="DownloadOpeningVideo"
+                            IsVisible="False" IsEnabled="False" Classes="accent" />
                 </StackPanel>
             </Grid>
         </StackPanel>

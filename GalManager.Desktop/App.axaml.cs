@@ -3,8 +3,10 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Avalonia.Threading;
 using GalManager.Infrastructure;
 using GalManager.Infrastructure.Data;
@@ -23,6 +25,8 @@ namespace GalManager;
 
 public partial class App : Application
 {
+    static App() => Window.WindowOpenedEvent.AddClassHandler<Window>(static (window, _) => TextOptions.SetTextRenderingMode(window, TextRenderingMode.Antialias));
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);

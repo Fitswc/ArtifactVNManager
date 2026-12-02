@@ -98,6 +98,21 @@ public sealed class VndbClient(HttpClient httpClient)
         return new VndbPlayState(status, entry.Vote is >= 10 and <= 100 ? entry.Vote / 10.0 : null);
     }
 
+    public async Task<bool> HasSteamReleaseAsync(string gameId, CancellationToken cancellationToken)
+    {
+        if (!IsVisualNovelId(gameId))
+            throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
+
+        var release = new JsonArray("and", new JsonArray("extlink", "=", "steam"), new JsonArray("rtype", "=", "complete"));
+        var filters = new JsonArray("and", new JsonArray("id", "=", gameId), new JsonArray("release", "=", release));
+        var query = new VndbQuery(filters, "id", "id", 1);
+        using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var page = await response.Content.ReadFromJsonAsync(Json.VndbPage, cancellationToken).ConfigureAwait(false);
+        return (page?.Results ?? throw new InvalidDataException("VNDB 未返回发行版列表。")).Length > 0;
+    }
+
     public async Task<VndbArtworkGallery> GetGalleryAsync(string gameId, Uri? coverThumbnail, CancellationToken cancellationToken)
     {
         if (!IsVisualNovelId(gameId))

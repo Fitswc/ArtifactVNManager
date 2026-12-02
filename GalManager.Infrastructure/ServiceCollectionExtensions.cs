@@ -19,6 +19,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(_ => new BangumiScraper());
         services.AddSingleton(_ => new YmgalScraper());
         services.AddSingleton<ScraperManager>();
+        services.AddSingleton<OpeningVideos>();
         services.AddSingleton<JsonConfigStore>();
         services.AddSingleton<IPluginHost>(provider => new PluginHostService(
             provider.GetRequiredService<IServiceScopeFactory>(),

@@ -20,6 +20,9 @@ public sealed class VndbScraper(VndbClient client) : IMetadataScraper
     public Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken) =>
         client.ReadPlayStateAsync(gameId, token, cancellationToken);
 
+    public Task<bool> HasSteamReleaseAsync(string gameId, CancellationToken cancellationToken) =>
+        client.HasSteamReleaseAsync(gameId, cancellationToken);
+
     public Task<VndbArtworkGallery> GetGalleryAsync(ScrapedGame game, CancellationToken cancellationToken) =>
         client.GetGalleryAsync(game.Id, game.CoverThumbnail, cancellationToken);
 

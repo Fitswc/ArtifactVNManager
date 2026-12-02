@@ -88,6 +88,19 @@ public sealed class GameRepository(AppDataPaths paths)
         return Path.Combine(paths.RootDirectory, "games", id);
     }
 
+    public string? FindOpeningVideo(string id)
+    {
+        string directory = GameDataDirectory(id);
+        string path = OpeningVideoPath(directory);
+        if (File.Exists(path))
+            return path;
+
+        string legacyPath = Path.Combine(directory, "opening.mp4");
+        return File.Exists(legacyPath) ? legacyPath : null;
+    }
+
+    private static string OpeningVideoPath(string gameDirectory) => Path.Combine(gameDirectory, "medias", "opening.mp4");
+
     public string? ReadDescription(string id)
     {
         using var document = ReadMetadata(id);
@@ -139,20 +152,23 @@ public sealed class GameRepository(AppDataPaths paths)
     public string Add(GameDraft draft, VndbGame? metadata = null) =>
         AddGame(draft, metadata is null ? null : ScrapedGame.FromVndb(metadata), cover: null);
 
-    public string AddScrapedGame(GameDraft draft, ScrapedGame metadata, byte[]? cover = null)
+    public string AddScrapedGame(GameDraft draft, ScrapedGame metadata, byte[]? cover = null, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
-        return AddGame(draft, metadata, cover);
+        return AddGame(draft, metadata, cover, openingVideo);
     }
 
-    private string AddGame(GameDraft draft, ScrapedGame? metadata, byte[]? cover)
+    private string AddGame(GameDraft draft, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
         var game = Normalize(draft);
         var localStatus = Validate(game, previous: null);
         return WriteLibraryFiles((connection, transaction, created) =>
         {
             EnsureGameNameAvailable(connection, transaction, game, metadata);
-            return Insert(connection, transaction, created, game, localStatus, metadata, cover);
+            string id = Insert(connection, transaction, created, game, localStatus, metadata, cover);
+            if (openingVideo is not null)
+                StoreOpeningVideo(id, openingVideo, created);
+            return id;
         });
     }
 
@@ -374,7 +390,7 @@ public sealed class GameRepository(AppDataPaths paths)
         }, replacements);
     }
 
-    public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover)
+    public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
         var replacements = new List<(string Path, string? Backup)>();
@@ -411,8 +427,18 @@ public sealed class GameRepository(AppDataPaths paths)
 
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
                 created, replacements);
+            if (openingVideo is not null)
+                StoreOpeningVideo(id, openingVideo, created);
             return game.Title;
         }, replacements);
+    }
+
+    private void StoreOpeningVideo(string id, string source, List<string> created)
+    {
+        using var stream = File.OpenRead(source);
+        if (stream.Length == 0)
+            throw new InvalidDataException("下载的 OP 文件为空。");
+        CreateFile(OpeningVideoPath(GameDataDirectory(id)), stream.CopyTo, created);
     }
 
     private static byte[] SerializeMetadata(ScrapedGame? metadata)

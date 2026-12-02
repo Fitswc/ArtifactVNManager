@@ -14,6 +14,7 @@
     </Application.Resources>
     <Application.Styles>
         <Fluent2Theme />
+        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
         <StyleInclude Source="/Styles/FluentStyles.axaml" />
     </Application.Styles>
 </Application>

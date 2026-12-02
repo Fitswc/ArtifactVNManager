@@ -1,0 +1,356 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using GalManager.Infrastructure.Data;
+using YoutubeDLSharp;
+using YoutubeDLSharp.Metadata;
+using YoutubeDLSharp.Options;
+
+namespace GalManager.Infrastructure.Metadata;
+
+public enum OpeningVideoSource
+{
+    YouTube,
+    Bilibili
+}
+
+public sealed record OpeningVideo(OpeningVideoSource Source, string Id, string Title, string Channel, string Duration,
+    Uri? Thumbnail, bool NeedsFfmpeg)
+{
+    public string Address => Source == OpeningVideoSource.Bilibili
+        ? $"https://www.bilibili.com/video/{Id.Replace("_p", "?p=", StringComparison.Ordinal)}"
+        : $"https://www.youtube.com/watch?v={Id}";
+}
+
+public sealed partial class OpeningVideos(AppDataPaths paths)
+{
+    private static readonly HttpClient ReleaseClient = new();
+    private string ToolPath(string name) => Path.Combine(paths.RootDirectory, "tools", ToolFileName(name));
+
+    public string? FindYtDlp() => FindInstalledTool("yt-dlp");
+
+    public string? FindFfmpeg() => FindInstalledTool("ffmpeg");
+
+    private string? FindInstalledTool(string name)
+    {
+        string installed = ToolPath(name);
+        return FindTool(name) ?? (File.Exists(installed) ? installed : null);
+    }
+
+    public Task<string> InstallYtDlpAsync(IProgress<int?> progress, CancellationToken cancellationToken) =>
+        InstallToolAsync("yt-dlp", $"https://github.com/yt-dlp/yt-dlp/releases/latest/download/{YtDlpReleaseAsset()}",
+            archive: false, progress, cancellationToken);
+
+    public Task<string> InstallFfmpegAsync(IProgress<int?> progress, CancellationToken cancellationToken) =>
+        InstallToolAsync("FFmpeg", FfmpegReleaseUrl(), archive: true, progress, cancellationToken);
+
+    private async Task<string> InstallToolAsync(string name, string address, bool archive,
+        IProgress<int?> progress, CancellationToken cancellationToken)
+    {
+        string installed = ToolPath(name.ToLowerInvariant());
+        string staged = $"{installed}.{Guid.NewGuid():N}.part";
+        string download = archive ? $"{staged}.zip" : staged;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(archive ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(2));
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(installed)!);
+            await DownloadToolAssetAsync(address, download, progress, timeout.Token).ConfigureAwait(false);
+            if (archive)
+            {
+                progress.Report(null);
+                using var zip = ZipFile.OpenRead(download);
+                var entry = zip.Entries.FirstOrDefault(item => item.Name == Path.GetFileName(installed) && item.Length > 0)
+                    ?? throw new InvalidDataException("压缩包缺少 FFmpeg 可执行文件。");
+                await using var input = entry.Open();
+                await using var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+                await input.CopyToAsync(output, timeout.Token).ConfigureAwait(false);
+            }
+
+            timeout.Token.ThrowIfCancellationRequested();
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            try
+            {
+                File.Move(staged, installed);
+            }
+            catch (IOException) when (File.Exists(installed))
+            {
+                // Another GalManager process published a complete download first.
+            }
+            progress.Report(100);
+            return installed;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"安装 {name} 超时，可以重试。");
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new IOException($"安装 {name} 失败。{error.Message}", error);
+        }
+        finally
+        {
+            DeleteStagingFile(staged);
+            if (archive)
+                DeleteStagingFile(download);
+        }
+    }
+
+    private static async Task DownloadToolAssetAsync(string address, string destination, IProgress<int?> progress,
+        CancellationToken token)
+    {
+        using var response = await ReleaseClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        long? length = response.Content.Headers.ContentLength;
+        long received = 0;
+        int lastPercent = -1;
+        byte[] buffer = new byte[81920];
+        await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: buffer.Length, useAsync: true);
+        int read;
+        while ((read = await input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+            received += read;
+            if (length is > 0)
+            {
+                int percent = (int)Math.Min(received * 100.0 / length.Value, 99);
+                if (percent != lastPercent)
+                {
+                    progress.Report(percent);
+                    lastPercent = percent;
+                }
+            }
+        }
+        if (received == 0 || (length is not null && received != length))
+            throw new IOException("发行文件不完整。");
+    }
+
+    private static void DeleteStagingFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Could not clean up the video tool staging file: {0}", error.Message);
+        }
+    }
+
+    private static string FfmpegReleaseUrl()
+    {
+        var architecture = RuntimeInformation.OSArchitecture;
+        if (OperatingSystem.IsWindows())
+        {
+            string? platform = architecture switch
+            {
+                Architecture.X64 => "win64",
+                Architecture.X86 => "win32",
+                Architecture.Arm64 => "winarm64",
+                _ => null
+            };
+            if (platform is not null)
+                return $"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-{platform}-gpl.zip";
+        }
+        else if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && architecture is Architecture.X64 or Architecture.Arm64)
+        {
+            string platform = OperatingSystem.IsMacOS() ? "macos" : "linux";
+            string arch = architecture == Architecture.Arm64 ? "arm64" : "amd64";
+            return $"https://ffmpeg.martin-riedl.de/redirect/latest/{platform}/{arch}/release/ffmpeg.zip";
+        }
+        throw new IOException("当前平台无法自动安装 FFmpeg，请安装 FFmpeg 并加入 PATH。");
+    }
+
+    private static string YtDlpReleaseAsset()
+    {
+        var architecture = RuntimeInformation.OSArchitecture;
+        if (OperatingSystem.IsWindows())
+            return architecture switch
+            {
+                Architecture.X64 => "yt-dlp.exe",
+                Architecture.X86 => "yt-dlp_x86.exe",
+                Architecture.Arm64 => "yt-dlp_arm64.exe",
+                _ => throw UnsupportedPlatform()
+            };
+        if (OperatingSystem.IsMacOS())
+            return "yt-dlp_macos";
+        if (OperatingSystem.IsLinux() && architecture is Architecture.X64 or Architecture.Arm64)
+        {
+            string platform = RuntimeInformation.RuntimeIdentifier.Contains("-musl-", StringComparison.Ordinal) ? "musllinux" : "linux";
+            return architecture == Architecture.Arm64 ? $"yt-dlp_{platform}_aarch64" : $"yt-dlp_{platform}";
+        }
+        throw UnsupportedPlatform();
+    }
+
+    private static IOException UnsupportedPlatform() => new("当前平台无法自动安装 yt-dlp，请手动安装并加入 PATH。");
+
+    public static async Task<OpeningVideo[]> SearchAsync(string ytDlp, OpeningVideoSource source, string originalTitle, string? query,
+        CancellationToken cancellationToken)
+    {
+        string term = CleanSearchTerm(query ?? originalTitle);
+        if (term.Length == 0)
+            return [];
+
+        bool bilibili = source == OpeningVideoSource.Bilibili;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(bilibili ? 75 : 35));
+        var token = timeout.Token;
+        var downloader = new YoutubeDL { YoutubeDLPath = ytDlp };
+        var options = Options();
+        options.NoPlaylist = bilibili;
+        options.IgnoreErrors = bilibili;
+        string prefix = bilibili ? "bilisearch5" : "ytsearch5";
+        string[] terms = query is not null ? [term] : bilibili ? [$"{term} OP"] : [$"{term} OP", $"{term} オープニング"];
+        // Flat bilibili search entries only contain the URL and av ID. Resolve them for display and format selection.
+        var results = await Task.WhenAll(terms.Select(keywords =>
+            downloader.RunVideoDataFetch($"{prefix}:{keywords}", token, flat: !bilibili, overrideOptions: options))).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+
+        var candidates = results.Where(result => result.Success || bilibili).SelectMany(result => result.Data?.Entries ?? [])
+            .Select(entry => ToCandidate(source, entry)).OfType<OpeningVideo>().DistinctBy(video => video.Id).ToArray();
+        if (candidates.Length == 0 && (!results.Any(result => result.Success && result.Data?.Entries is not null)
+                                       || results.Any(result => result.ErrorOutput.Any(error => error.StartsWith("ERROR:", StringComparison.Ordinal)))))
+        {
+            Trace.TraceWarning("{0} OP search: {1}", source, string.Join(Environment.NewLine, results.SelectMany(result => result.ErrorOutput)));
+            throw new IOException($"无法读取 {source} 搜索结果，请检查网络或更新 yt-dlp 后重试。");
+        }
+        if (query is null)
+        {
+            string titleKey = MatchKey(term);
+            return [.. candidates.OrderByDescending(video => Relevance(titleKey, video.Title)).Take(5)];
+        }
+        return [.. candidates.Take(5)];
+    }
+
+    private static OpeningVideo? ToCandidate(OpeningVideoSource source, VideoData? entry)
+    {
+        if (entry?.ID is not { } id || !IsVideoId(source, id) || string.IsNullOrWhiteSpace(entry.Title))
+            return null;
+
+        string duration = entry.Duration is > 0 and <= 86400 ? TimeSpan.FromSeconds(entry.Duration.Value).ToString(@"h\:mm\:ss") : "—";
+        if (source == OpeningVideoSource.YouTube)
+            return new(source, id, entry.Title, entry.Channel ?? entry.Uploader ?? "—", duration,
+                new Uri($"https://i.ytimg.com/vi/{id}/mqdefault.jpg"), NeedsFfmpeg: false);
+
+        Uri? thumbnail = Uri.TryCreate(entry.Thumbnail, UriKind.Absolute, out var url) && IsBilibiliImage(url)
+            ? new UriBuilder(url) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri : null;
+        bool hasCombinedMp4 = entry.Formats?.Any(format => format.Extension == "mp4"
+            && format.VideoCodec is { Length: > 0 } and not "none"
+            && format.AudioCodec is { Length: > 0 } and not "none") == true;
+        return new(source, id, entry.Title, entry.Uploader ?? entry.Channel ?? "—", duration, thumbnail, NeedsFfmpeg: !hasCombinedMp4);
+    }
+
+    // YoutubeDLSharp quotes each URL argument without escaping embedded quotes.
+    private static string CleanSearchTerm(string value) =>
+        string.Concat(value.Select(c => c == '"' || char.IsControl(c) ? ' ' : c)).Trim();
+
+    private static bool IsBilibiliImage(Uri uri) => ScraperHttp.IsWebAddress(uri) && uri.IsDefaultPort
+        && uri.Host is "i0.hdslb.com" or "i1.hdslb.com" or "i2.hdslb.com";
+
+    public static Task<byte[]> DownloadThumbnailAsync(OpeningVideo video, CancellationToken cancellationToken)
+    {
+        if (video.Thumbnail is not { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } thumbnail
+            || (video.Source == OpeningVideoSource.Bilibili ? !IsBilibiliImage(thumbnail) : thumbnail.Host != "i.ytimg.com"))
+            throw new ArgumentException("视频封面地址无效。", nameof(video));
+
+        return ScraperHttp.DownloadImageAsync(ScraperHttp.Client, thumbnail, original: false, cancellationToken,
+            video.Source == OpeningVideoSource.Bilibili ? address => address.Scheme == "https" && IsBilibiliImage(address) : null);
+    }
+
+    public static async Task<string> DownloadAsync(string ytDlp, string? ffmpeg, OpeningVideo video, string stagingDirectory,
+        IProgress<DownloadProgress>? progress, CancellationToken cancellationToken)
+    {
+        if (!IsVideoId(video.Source, video.Id))
+            throw new ArgumentException("视频编号无效。", nameof(video));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        var downloader = new YoutubeDL
+        {
+            YoutubeDLPath = ytDlp,
+            OutputFolder = stagingDirectory,
+            OutputFileTemplate = "opening.%(ext)s"
+        };
+        var options = Options();
+        options.NoPlaylist = true;
+        options.FfmpegLocation = ffmpeg;
+        string format = ffmpeg is null ? "b[ext=mp4]" : "bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]";
+        var result = await downloader.RunVideoDownload(video.Address, format, mergeFormat: DownloadMergeFormat.Mp4,
+            ct: timeout.Token, progress: ffmpeg is null ? progress : null, overrideOptions: options).ConfigureAwait(false);
+        timeout.Token.ThrowIfCancellationRequested();
+
+        string path = Path.Combine(stagingDirectory, "opening.mp4");
+        if (!result.Success || !File.Exists(path) || new FileInfo(path).Length == 0)
+        {
+            Trace.TraceWarning("{0} OP download: {1}", video.Source, string.Join(Environment.NewLine, result.ErrorOutput));
+            throw new IOException(video.Source == OpeningVideoSource.Bilibili
+                ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
+                : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
+        }
+        return path;
+    }
+
+    private static bool IsVideoId(OpeningVideoSource source, string id) => source == OpeningVideoSource.Bilibili
+        ? BilibiliVideoId().IsMatch(id) : VideoId().IsMatch(id);
+
+    [GeneratedRegex(@"\ABV[A-Za-z0-9]{10}(?:_p[1-9][0-9]*)?\z")]
+    private static partial Regex BilibiliVideoId();
+
+    private static string ToolFileName(string name) => OperatingSystem.IsWindows() ? $"{name}.exe" : name;
+
+    private static string? FindTool(string name)
+    {
+        string executable = ToolFileName(name);
+        string bundled = Path.Combine(AppContext.BaseDirectory, executable);
+        if (File.Exists(bundled))
+            return bundled;
+
+        foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            string directory = entry.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(directory))
+                continue;
+            string path = Path.Combine(directory, executable);
+            if (File.Exists(path))
+                return path;
+        }
+        return null;
+    }
+
+    private static OptionSet Options()
+    {
+        var options = new OptionSet { IgnoreConfig = true, SocketTimeout = 10, Retries = 1 };
+        if (FindTool("deno") is { } deno)
+            options.JsRuntimes = $"deno:{deno}";
+        else if (FindTool("node") is { } node)
+            options.JsRuntimes = $"node:{node}";
+        return options;
+    }
+
+    private static int Relevance(string titleKey, string videoTitle)
+    {
+        string normalized = videoTitle.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
+        int titleMatch = titleKey.Length > 0 && MatchKey(normalized).Contains(titleKey, StringComparison.Ordinal) ? 2 : 0;
+        return titleMatch + (OpeningTerm().IsMatch(normalized) ? 1 : 0);
+    }
+
+    private static string MatchKey(string title) =>
+        string.Concat(title.Normalize(NormalizationForm.FormKC).ToUpperInvariant().Where(char.IsLetterOrDigit));
+
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]{11}\z")]
+    private static partial Regex VideoId();
+
+    [GeneratedRegex(@"(?<![A-Z0-9])(?:OP|OPENING)(?![A-Z0-9])|オープニング|主題歌")]
+    private static partial Regex OpeningTerm();
+}
