@@ -1,9 +1,33 @@
+# .NET build and publish output
 bin/
 obj/
+/artifacts/
+/publish/
 /packages/
-riderModule.iml
+*.binlog
+*.nupkg
+*.snupkg
+
+# Test and coverage output
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+*.utdcvr
+
+# Local IDE and indexing files
+.idea/
+.vs/
+*.iml
+*.suo
+*.user
 /_ReSharper.Caches/
 .codegraph/
-/userdata/
-.idea/
-*.sln.DotSettings.user
+
+# Portable app data
+userdata/
+
+# OS metadata
+.DS_Store
+Desktop.ini
+Thumbs.db
