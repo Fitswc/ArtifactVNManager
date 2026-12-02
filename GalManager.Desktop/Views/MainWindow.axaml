@@ -741,7 +741,7 @@
                 CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
                 Background="{DynamicResource LayerFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-            <views:HomeView IsVisible="{Binding IsHomeShowcase}" />
+            <views:HomeView IsVisible="{Binding IsHomeShowcase}" OpeningVideoPath="{Binding HomeOpeningVideoPath}" />
         </Border>
         <ContentControl x:Name="GameDetailsHost" Grid.Column="1" IsVisible="{Binding HasGameDetails}"
                         Content="{Binding GameDetails}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">

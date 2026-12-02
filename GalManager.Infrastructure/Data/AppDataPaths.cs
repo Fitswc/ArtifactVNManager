@@ -16,6 +16,7 @@ public sealed class AppDataPaths
     public string RootDirectory { get; }
     public string DataDirectory => Path.Combine(RootDirectory, "data");
     public string ConfigDirectory => Path.Combine(RootDirectory, "config");
+    public string MediaDirectory => Path.Combine(RootDirectory, "media");
     public string LibraryDatabase => Path.Combine(DataDirectory, "library.db");
     public string TelemetryDatabase => Path.Combine(DataDirectory, "telemetry.db");
 

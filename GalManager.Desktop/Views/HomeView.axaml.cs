@@ -14,10 +14,20 @@ namespace GalManager.Views;
 
 public partial class HomeView : UserControl
 {
+    public static readonly StyledProperty<string?> OpeningVideoPathProperty = AvaloniaProperty.Register<HomeView, string?>(nameof(OpeningVideoPath));
+
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
     private WriteableBitmap? _frame;
     private bool _paused;
+    private bool _repeatPending;
+    private bool _openingVideoStartQueued;
+
+    public string? OpeningVideoPath
+    {
+        get => GetValue(OpeningVideoPathProperty);
+        set => SetValue(OpeningVideoPathProperty, value);
+    }
 
     public HomeView()
     {
@@ -30,28 +40,43 @@ public partial class HomeView : UserControl
     {
         if (_playback is { } playback)
             TogglePause(playback);
-        else
-            PlayVideo();
+        else if (DataContext is MainViewModel { HomeVideoPath: { } path } viewModel)
+            PlayVideo(path, viewModel);
     }
 
-    private void PlayVideo()
+    private void QueueOpeningVideo()
     {
-        if (DataContext is not MainViewModel { HomeVideoPath: { } path } viewModel)
+        if (_openingVideoStartQueued || !IsLoaded || !IsVisible || OpeningVideoPath is null)
             return;
 
+        _openingVideoStartQueued = true;
+        // Let the cover selection and navigation bindings settle before starting playback.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _openingVideoStartQueued = false;
+            if (IsLoaded && IsEffectivelyVisible && _playback is null
+                && OpeningVideoPath is { } path && DataContext is MainViewModel viewModel)
+                PlayVideo(path, viewModel);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void PlayVideo(string path, MainViewModel viewModel)
+    {
         try
         {
             if (!File.Exists(path))
                 throw new FileNotFoundException("原视频文件已移动或删除。");
 
-            var playback = new HomeVideoPlayback();
+            var playback = new HomeVideoPlayback(viewModel.IsHomeVideoMuted);
             _playback = playback;
-            playback.Finished += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, null));
-            playback.Failed += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, "无法播放这个视频，请检查文件。"));
+            playback.Finished += (_, _) => Dispatcher.UIThread.Post(() => OnVideoFinished(playback));
+            playback.Failed += (_, _) => Dispatcher.UIThread.Post(() => FailPlayback(playback, "无法播放这个视频，请检查文件。"));
+            VideoLoadingOverlay.IsVisible = true;
             if (!playback.Play(path))
                 throw new InvalidOperationException("播放器无法打开所选视频。");
 
             SetPlaybackAction("暂停", showPauseIcon: true);
+            UpdateMuteButton(viewModel.IsHomeVideoMuted);
             _frameTimer.Start();
         }
         catch (Exception error)
@@ -65,12 +90,41 @@ public partial class HomeView : UserControl
     private void TogglePause(HomeVideoPlayback playback)
     {
         _paused = !_paused;
-        playback.SetPaused(_paused);
+        if (_repeatPending)
+        {
+            if (!RestartVideo(playback))
+                return;
+        }
+        else
+        {
+            playback.SetPaused(_paused);
+        }
+
         SetPlaybackAction(_paused ? "继续" : "暂停", showPauseIcon: !_paused);
         if (_paused)
             _frameTimer.Stop();
         else
             _frameTimer.Start();
+    }
+
+    private void ToggleVideoMute(object? sender, RoutedEventArgs args)
+    {
+        if (_playback is not { } playback || DataContext is not MainViewModel viewModel)
+            return;
+
+        bool muted = !viewModel.IsHomeVideoMuted;
+        playback.SetMuted(muted);
+        viewModel.IsHomeVideoMuted = muted;
+        UpdateMuteButton(muted);
+    }
+
+    private void UpdateMuteButton(bool muted)
+    {
+        string label = muted ? "取消静音" : "静音";
+        VideoMutedIcon.IsVisible = muted;
+        VideoSoundIcon.IsVisible = !muted;
+        ToolTip.SetTip(VideoMuteButton, label);
+        AutomationProperties.SetName(VideoMuteButton, label);
     }
 
     private void SetPlaybackAction(string label, bool showPauseIcon)
@@ -95,13 +149,40 @@ public partial class HomeView : UserControl
             await window.OpenFeaturedDetailsAsync(card);
     }
 
-    private void EndPlayback(HomeVideoPlayback playback, string? error)
+    private void OnVideoFinished(HomeVideoPlayback playback)
+    {
+        if (!ReferenceEquals(_playback, playback))
+            return;
+
+        if (!playback.HasDisplayedFrame)
+        {
+            StopPlayback();
+            return;
+        }
+
+        if (_paused)
+            _repeatPending = true;
+        else
+            RestartVideo(playback);
+    }
+
+    private bool RestartVideo(HomeVideoPlayback playback)
+    {
+        _repeatPending = false;
+        if (playback.Restart())
+            return true;
+
+        FailPlayback(playback, "无法重新播放主页视频。");
+        return false;
+    }
+
+    private void FailPlayback(HomeVideoPlayback playback, string error)
     {
         if (!ReferenceEquals(_playback, playback))
             return;
 
         StopPlayback();
-        if (error is not null && DataContext is MainViewModel viewModel)
+        if (DataContext is MainViewModel viewModel)
             viewModel.Notify(error);
     }
 
@@ -111,8 +192,13 @@ public partial class HomeView : UserControl
             return;
 
         VideoSurface.Source = _frame;
-        VideoBackdrop.IsVisible = true;
         VideoSurface.InvalidateVisual();
+        if (VideoBackdrop.IsVisible)
+            return;
+
+        VideoLoadingOverlay.IsVisible = false;
+        VideoBackdrop.IsVisible = true;
+        VideoMuteButton.IsEnabled = true;
         Poster.IsVisible = false;
         Classes.Set("videoPlaying", true);
     }
@@ -125,6 +211,7 @@ public partial class HomeView : UserControl
 
         _playback = null;
         _frameTimer.Stop();
+        VideoLoadingOverlay.IsVisible = false;
         playback.Dispose();
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;
@@ -133,14 +220,32 @@ public partial class HomeView : UserControl
         _frame?.Dispose();
         _frame = null;
         _paused = false;
+        _repeatPending = false;
+        VideoMuteButton.IsEnabled = false;
         SetPlaybackAction("播放视频", showPauseIcon: false);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty && !IsVisible)
+        if (change.Property == OpeningVideoPathProperty)
+        {
             StopPlayback();
+            QueueOpeningVideo();
+        }
+        else if (change.Property == IsVisibleProperty)
+        {
+            if (IsVisible)
+                QueueOpeningVideo();
+            else
+                StopPlayback();
+        }
+    }
+
+    protected override void OnLoaded(RoutedEventArgs e)
+    {
+        base.OnLoaded(e);
+        QueueOpeningVideo();
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
