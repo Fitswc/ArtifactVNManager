@@ -19,7 +19,6 @@ public sealed partial class MainViewModel
     private readonly Dictionary<string, byte[]> _portraitBytes = [];
     private readonly HashSet<string> _queuedPortraits = [];
     private readonly Dictionary<string, Task> _portraitGameDownloads = [];
-    private readonly ImageDownloadSlots _portraitDownloads = new();
 
     internal async Task PrefetchCharacterPortraitsAsync(string gameId, string title, GameCharacter[]? characters = null)
     {
@@ -41,7 +40,8 @@ public sealed partial class MainViewModel
 
             try
             {
-                using var activity = BeginBackgroundActivity($"下载角色图像 · {title}", pending.Length, request);
+                // Shares the game's single image notification row with the VNDB artwork download.
+                using var activity = BeginGameImageActivity(gameId, title);
                 int failures = 0;
                 foreach (var (address, path) in pending)
                 {
@@ -57,7 +57,7 @@ public sealed partial class MainViewModel
                         Trace.TraceWarning($"无法下载角色图像 · {address}。{error.Message}");
                     }
 
-                    activity.Completed++;
+                    activity.ReportImage();
                 }
 
                 if (failures > 0)
@@ -125,7 +125,9 @@ public sealed partial class MainViewModel
 
     private async Task<byte[]> DownloadPortraitAsync(string gameId, Uri address, string path, CancellationToken token)
     {
-        await _portraitDownloads.WaitAsync(token);
+        // Character art and VNDB artwork share one queue, so the configured limit is the total number
+        // of image downloads in flight instead of one limit per pipeline.
+        await _imageDownloads.WaitAsync(token);
         try
         {
             byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, token);
@@ -144,7 +146,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            _portraitDownloads.Release();
+            _imageDownloads.Release();
         }
     }
 

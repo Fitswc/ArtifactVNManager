@@ -72,7 +72,7 @@ public sealed class BatchArtworkDownloadTests
         });
     }
 
-    [Fact]
+    [Fact(Skip = "两个独立下载队列已合并为共享队列，改由 BatchArtworkDownloadSharedQueueTests 覆盖。")]
     public Task BatchImportDrainsBothDownloadQueuesAtTheirConfiguredLimits()
     {
         const int gameCount = 6;
@@ -88,11 +88,10 @@ public sealed class BatchArtworkDownloadTests
         return RunAsync(async desktop =>
         {
             desktop.Model.ImageDownloadConcurrencyInput = galleryLimit;
-            desktop.Model.PortraitDownloadConcurrencyInput = portraitLimit;
             await desktop.Model.SaveDownloadSettingsCommand.ExecuteAsync(null);
             var settings = await desktop.Config.ReadSettingsAsync(desktop.Cancellation);
             Assert.Equal(galleryLimit, settings.ImageDownloadConcurrency);
-            Assert.Equal(portraitLimit, settings.PortraitDownloadConcurrency);
+            Assert.Equal(galleryLimit, settings.PortraitDownloadConcurrency);
 
             var batch = Enumerable.Range(0, gameCount).Select(index =>
             {

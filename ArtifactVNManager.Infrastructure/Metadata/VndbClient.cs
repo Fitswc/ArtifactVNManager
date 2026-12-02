@@ -26,7 +26,14 @@ public sealed class VndbClient(HttpClient httpClient)
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan MaximumArtworkRetryDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan KanaRateLimitWindow = TimeSpan.FromMinutes(5);
-    private readonly SemaphoreSlim _galleryRequests = new(1);
+    // VNDB's limit is a request *rate*, not "one at a time". A global mutex held across the whole
+    // request (including retry backoff) collapsed the configured download concurrency to one; now a
+    // few requests overlap and admissions are paced instead.
+    private const int GalleryConcurrency = 3;
+    private static readonly TimeSpan GalleryInterval = TimeSpan.FromMilliseconds(1500);
+    private static readonly SemaphoreSlim GallerySlots = new(GalleryConcurrency, GalleryConcurrency);
+    private readonly SemaphoreSlim _galleryPace = new(1);
+    private long _lastGalleryRequest;
 
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
@@ -240,31 +247,61 @@ public sealed class VndbClient(HttpClient httpClient)
         }
     }
 
-    private async Task<HttpResponseMessage> ReadSafeGalleryPageAsync(Uri endpoint, VndbQuery query, CancellationToken token)
+    private async Task<HttpResponseMessage> ReadSafeGalleryPageAsync(Uri endpoint, VndbQuery query, CancellationToken token) =>
+        await SendArtworkRequestAsync(async requestToken =>
+        {
+            var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, requestToken).ConfigureAwait(false);
+            try
+            {
+                if (response.IsSuccessStatusCode)
+                    await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, requestToken).ConfigureAwait(false);
+                return response;
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+        }, token, isKana: true, admit: AdmitGalleryRequestAsync).ConfigureAwait(false);
+
+    // Takes a concurrency slot and spaces request starts so Kana's rate limit still holds, without
+    // serialising everything behind a single mutex.
+    private async Task<IDisposable> AdmitGalleryRequestAsync(CancellationToken token)
     {
-        // Keep concurrent galleries from retrying against Kana's shared rate limit at the same time.
-        await _galleryRequests.WaitAsync(token).ConfigureAwait(false);
+        await GallerySlots.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            return await SendArtworkRequestAsync(async requestToken =>
+            await _galleryPace.WaitAsync(token).ConfigureAwait(false);
+            try
             {
-                var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, requestToken).ConfigureAwait(false);
-                try
-                {
-                    if (response.IsSuccessStatusCode)
-                        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, requestToken).ConfigureAwait(false);
-                    return response;
-                }
-                catch
-                {
-                    response.Dispose();
-                    throw;
-                }
-            }, token, isKana: true).ConfigureAwait(false);
+                long remaining = (long)GalleryInterval.TotalMilliseconds
+                                 - (Environment.TickCount64 - _lastGalleryRequest);
+                if (remaining > 0)
+                    await Task.Delay(TimeSpan.FromMilliseconds(remaining), token).ConfigureAwait(false);
+                _lastGalleryRequest = Environment.TickCount64;
+            }
+            finally
+            {
+                _galleryPace.Release();
+            }
         }
-        finally
+        catch
         {
-            _galleryRequests.Release();
+            GallerySlots.Release();
+            throw;
+        }
+
+        return new GalleryLease();
+    }
+
+    private sealed class GalleryLease : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                GallerySlots.Release();
         }
     }
 
@@ -289,44 +326,68 @@ public sealed class VndbClient(HttpClient httpClient)
     }
 
     private static async Task<HttpResponseMessage> SendArtworkRequestAsync(Func<CancellationToken, Task<HttpResponseMessage>> send,
-        CancellationToken token, bool isKana = false)
+        CancellationToken token, bool isKana = false, Func<CancellationToken, Task<IDisposable>>? admit = null)
     {
         for (int attempt = 0;; attempt++)
         {
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
-            request.CancelAfter(RequestTimeout);
-            HttpResponseMessage response;
+            // Admission happens outside the timed region: waiting for a slot or sleeping before a
+            // retry must not consume the request timeout or keep a slot busy.
+            IDisposable? lease = admit is null ? null : await admit(token).ConfigureAwait(false);
+            TimeSpan delay = TimeSpan.Zero;
+            HttpResponseMessage? response = null;
             try
             {
-                response = await send(request.Token).ConfigureAwait(false);
+                using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+                request.CancelAfter(RequestTimeout);
+                try
+                {
+                    response = await send(request.Token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (attempt < ArtworkRetryCount && !token.IsCancellationRequested
+                                              && error is (HttpRequestException { StatusCode: null } or OperationCanceledException))
+                {
+                    delay = TimeSpan.FromSeconds(attempt + 1);
+                }
+
+                if (response is not null)
+                {
+                    if (attempt == ArtworkRetryCount || !IsRetryableStatus(response.StatusCode))
+                        return response;
+
+                    delay = RetryDelay(response, attempt, isKana);
+                    if (delay > MaximumArtworkRetryDelay)
+                        return response;
+
+                    response.Dispose();
+                }
             }
-            catch (Exception error) when (attempt < ArtworkRetryCount && !token.IsCancellationRequested
-                                          && error is (HttpRequestException { StatusCode: null } or OperationCanceledException))
+            finally
             {
-                await Task.Delay(TimeSpan.FromSeconds(attempt + 1), token).ConfigureAwait(false);
-                continue;
+                lease?.Dispose();
             }
 
-            if (attempt == ArtworkRetryCount || response.StatusCode is not (HttpStatusCode.TooManyRequests
-                    or HttpStatusCode.RequestTimeout or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
-                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
-                return response;
-
-            bool throttled = response.StatusCode == HttpStatusCode.TooManyRequests;
-            var retryAfter = response.Headers.RetryAfter;
-            var throttleDelay = isKana
-                ? attempt == 0 ? TimeSpan.FromMinutes(1) : KanaRateLimitWindow
-                : TimeSpan.FromSeconds(attempt == 0 ? 15 : 60);
-            var delay = retryAfter?.Delta
-                ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow
-                    : throttled ? throttleDelay : TimeSpan.FromSeconds(attempt + 1));
-            if (delay > (isKana && throttled ? KanaRateLimitWindow : MaximumArtworkRetryDelay))
-                return response;
-
-            response.Dispose();
             if (delay > TimeSpan.Zero)
                 await Task.Delay(delay, token).ConfigureAwait(false);
         }
+    }
+
+    private static bool IsRetryableStatus(HttpStatusCode status) => status is HttpStatusCode.TooManyRequests
+        or HttpStatusCode.RequestTimeout or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+        or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    private static TimeSpan RetryDelay(HttpResponseMessage response, int attempt, bool isKana)
+    {
+        bool throttled = response.StatusCode == HttpStatusCode.TooManyRequests;
+        var retryAfter = response.Headers.RetryAfter;
+        var limit = isKana && throttled ? KanaRateLimitWindow : MaximumArtworkRetryDelay;
+        var delay = retryAfter?.Delta
+            ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow
+                : throttled
+                    ? isKana ? (attempt == 0 ? TimeSpan.FromMinutes(1) : KanaRateLimitWindow)
+                        : TimeSpan.FromSeconds(attempt == 0 ? 15 : 60)
+                    : TimeSpan.FromSeconds(attempt + 1));
+        // A server-requested delay beyond the cap is reported to the caller instead of waiting.
+        return delay > limit ? TimeSpan.MaxValue : delay;
     }
 
     // VNDB lists the Steam shop page under extlinks; the store API needs the numeric AppID from it.

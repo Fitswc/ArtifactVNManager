@@ -766,18 +766,12 @@
                             <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                                 <StackPanel Spacing="10">
                                     <TextBlock Text="图片下载并发" FontWeight="SemiBold" />
-                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24"
-                                          RowSpacing="8">
-                                        <TextBlock Text="普通图片" VerticalAlignment="Center" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" RowSpacing="8">
+                                        <TextBlock Text="图片下载（VNDB 图片与角色图像共用）" VerticalAlignment="Center" />
                                         <ComboBox Grid.Column="1" MinWidth="96"
                                                   ItemsSource="{Binding DownloadConcurrencyOptions}"
                                                   SelectedItem="{Binding ImageDownloadConcurrencyInput, Mode=TwoWay}"
-                                                  AutomationProperties.Name="普通图片并发上限" />
-                                        <TextBlock Grid.Row="1" Text="角色图片" VerticalAlignment="Center" />
-                                        <ComboBox Grid.Row="1" Grid.Column="1" MinWidth="96"
-                                                  ItemsSource="{Binding DownloadConcurrencyOptions}"
-                                                  SelectedItem="{Binding PortraitDownloadConcurrencyInput, Mode=TwoWay}"
-                                                  AutomationProperties.Name="角色图片并发上限" />
+                                                  AutomationProperties.Name="图片下载并发上限" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="secondary" Text="{Binding DownloadSettingsNotice}"

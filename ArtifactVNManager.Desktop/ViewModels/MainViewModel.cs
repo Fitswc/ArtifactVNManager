@@ -46,6 +46,8 @@ public sealed partial class MainViewModel : ViewModelBase
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _featuredVndbArtwork;
+    // A failed VNDB artwork download is retried once after the cooldown before giving up.
+    private const int ArtworkRetryAttempts = 2;
 
     // Resolved once per selection change: FindOpeningVideo walks the game directory, and the home
     // bindings used to re-query it several times per notification.
@@ -105,7 +107,6 @@ public sealed partial class MainViewModel : ViewModelBase
     public int[] DownloadConcurrencyOptions { get; } =
         [.. Enumerable.Range(ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum - ImageDownloadSlots.Minimum + 1)];
     [ObservableProperty] public partial int ImageDownloadConcurrencyInput { get; set; } = AppSettings.DefaultImageDownloadConcurrency;
-    [ObservableProperty] public partial int PortraitDownloadConcurrencyInput { get; set; } = AppSettings.DefaultImageDownloadConcurrency;
     [ObservableProperty] public partial string? DownloadSettingsNotice { get; set; }
     internal int ImageDownloadConcurrency => _imageDownloads.Limit;
 
@@ -657,6 +658,30 @@ public sealed partial class MainViewModel : ViewModelBase
             _ = PrefetchCharacterPortraitsAsync(id, title);
     }
 
+    // One notification row per game: VNDB artwork and character portraits share it.
+    private readonly Dictionary<string, GameImageActivity> _imageActivityRows = [];
+
+    internal GameImageActivity BeginGameImageActivity(string gameId, string title)
+    {
+        if (_imageActivityRows.TryGetValue(gameId, out var running))
+        {
+            running.AddReference();
+            return running;
+        }
+
+        var activity = new GameImageActivity(this, gameId, title);
+        _imageActivityRows[gameId] = activity;
+        return activity;
+    }
+
+    internal BackgroundActivity BeginImageActivityRow(string title) => BeginBackgroundActivity(title);
+
+    internal void EndImageActivityRow(GameImageActivity activity)
+    {
+        if (_imageActivityRows.TryGetValue(activity.GameId, out var current) && ReferenceEquals(current, activity))
+            _imageActivityRows.Remove(activity.GameId);
+    }
+
     internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
 
     internal async Task<string> SaveSelectedGameAsync(string title, ScraperSearchRow? row, string? targetGameId,
@@ -787,31 +812,67 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title)
     {
-        using var activity = BeginBackgroundActivity($"等待下载 VNDB 图片 · {title}");
-        var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown,
-            () => activity.Title = $"下载 VNDB 图片 · {title}");
+        using var activity = BeginGameImageActivity(id, title);
+        var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown, activity.ReportImage);
         LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
             ?.ApplyVndbArtwork(artwork);
         PresentHomeArtwork();
         return artwork;
     }
 
+    // One warning per game per window: re-imports and detail visits would otherwise repeat it.
+    private readonly Dictionary<string, long> _artworkNotified = [];
+
+    private bool ShouldReportArtworkFailure(string id)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (_artworkNotified.TryGetValue(id, out long last)
+            && Stopwatch.GetElapsedTime(last, now) < TimeSpan.FromSeconds(30))
+            return false;
+
+        _artworkNotified[id] = now;
+        return true;
+    }
+
     private async Task EnsureVndbArtworkAsync(string id, string vndbId, string title, bool notifyFailure = false)
     {
-        try
+        // A partial download starts a cooldown, so retry after it expires instead of giving up: this
+        // is what keeps a freshly imported game from sitting in the library without any artwork.
+        int attempts = notifyFailure ? ArtworkRetryAttempts : 1;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            var artwork = await ReadVndbArtworkAsync(id, vndbId, title);
-            if (notifyFailure && !artwork.IsComplete)
-                Notify($"{title} · VNDB 图片未下载完整，打开游戏详情可重试。", NotificationSeverity.Warning);
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error)
-        {
-            Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
-            if (notifyFailure)
-                Notify($"{title} · VNDB 图片下载失败：{error.Message}", NotificationSeverity.Warning);
+            try
+            {
+                var artwork = await ReadVndbArtworkAsync(id, vndbId, title);
+                if (artwork.IsComplete)
+                    return;
+
+                var remaining = _vndbArtwork.GetCooldownRemaining(id, vndbId);
+                bool last = attempt == attempts - 1;
+                if (notifyFailure && ShouldReportArtworkFailure(id))
+                {
+                    Notify(last
+                            ? $"{title} · VNDB 图片下载失败，已重试 {attempts} 次，稍后会自动再试。"
+                            : $"{title} · VNDB 图片下载失败，{(int)Math.Ceiling(Math.Max(remaining.TotalSeconds, 1))} 秒后自动重试。",
+                        NotificationSeverity.Warning);
+                }
+
+                if (last)
+                    return;
+
+                await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(5), _shutdown);
+            }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
+                if (notifyFailure)
+                    Notify($"{title} · VNDB 图片下载失败：{error.Message}", NotificationSeverity.Warning);
+                return;
+            }
         }
     }
 
@@ -1289,9 +1350,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private void ApplyDownloadSettings()
     {
         _imageDownloads.SetLimit(_settings.ImageDownloadConcurrency);
-        _portraitDownloads.SetLimit(_settings.PortraitDownloadConcurrency);
         ImageDownloadConcurrencyInput = _imageDownloads.Limit;
-        PortraitDownloadConcurrencyInput = _portraitDownloads.Limit;
     }
 
     [RelayCommand]
@@ -1299,13 +1358,14 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         DownloadSettingsNotice = null;
         int images = Math.Clamp(ImageDownloadConcurrencyInput, ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum);
-        int portraits = Math.Clamp(PortraitDownloadConcurrencyInput, ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum);
         try
         {
             await SaveSettingsAsync(settings => settings with
             {
                 ImageDownloadConcurrency = images,
-                PortraitDownloadConcurrency = portraits
+                // Character art shares the same queue now; keep the legacy field in sync so an old
+                // config file cannot disagree with the single limit shown in settings.
+                PortraitDownloadConcurrency = images
             });
             ApplyDownloadSettings();
             DownloadSettingsNotice = "下载设置已保存。";

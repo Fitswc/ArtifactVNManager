@@ -159,6 +159,10 @@ public sealed class MixedScraper(
             CoverOriginal = cover.CoverOriginal,
             Details = details with
             {
+                // Keep the ids we just matched by title. Without them the game ends up with a VNDB
+                // cover but no VNDB identity, and the artwork download silently never starts.
+                VndbId = details.VndbId ?? vn?.Id,
+                BangumiId = details.BangumiId ?? bgm?.Id,
                 AlternateCoverThumbnail = vn is not null ? bgm?.CoverThumbnail : null,
                 AlternateCoverOriginal = vn is not null ? bgm?.CoverOriginal : null
             }

@@ -50,7 +50,7 @@ public sealed class VndbArtworkTests
                     "the task ring is active during the image download");
                 Click(status);
                 await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<ProgressBar>()
-                        .Any(bar => bar.IsEffectivelyVisible && AutomationProperties.GetName(bar) == "下载 VNDB 图片 · VNDB 游戏"),
+                        .Any(bar => bar.IsEffectivelyVisible && AutomationProperties.GetName(bar) == "正在下载 VNDB 游戏 图片"),
                     "the VNDB download appears in the task flyout");
             }
             finally
@@ -289,25 +289,18 @@ public sealed class VndbArtworkTests
                 await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
                 await portraitRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
                 artworkRead = model.ReadVndbArtworkAsync(id, "v17", saved.Title);
-                var gallery = Assert.Single(model.BackgroundActivities, activity => activity.Title == $"下载 VNDB 图片 · {saved.Title}");
-                var portraits = Assert.Single(model.BackgroundActivities, activity => activity.Title == $"下载角色图像 · {saved.Title}");
-                Assert.Equal(1, portraits.Maximum);
-                Assert.Equal(0, portraits.Completed);
-                if (cancelPortraits)
-                {
-                    Assert.True(portraits.CancelCommand.CanExecute(null));
-                    portraits.CancelCommand.Execute(null);
-                }
-                else
-                    finishPortrait.TrySetResult();
-
-                await desktop.WaitUntilAsync(() => !model.BackgroundActivities.Contains(portraits), "portrait activity finished");
-                Assert.Contains(gallery, model.BackgroundActivities);
+                // Artwork and portraits share one notification row per game.
+                var images = Assert.Single(model.BackgroundActivities,
+                    activity => activity.Title == $"正在下载 {saved.Title} 图片");
+                Assert.Equal(0, images.Completed);
+                // Portrait and artwork downloads now share one row, so finishing the portraits no
+                // longer ends a separate task; the row stays until the gallery also completes.
+                finishPortrait.TrySetResult();
                 string portraitFolder = desktop.Games.CharacterPortraitDirectory(id);
-                if (cancelPortraits)
-                    Assert.False(Directory.Exists(portraitFolder));
-                else
-                    AssertPng(Assert.Single(Directory.GetFiles(portraitFolder, "*.png")));
+                await desktop.WaitUntilAsync(() => Directory.Exists(portraitFolder)
+                    && Directory.GetFiles(portraitFolder, "*.png").Length == 1, "portrait cached");
+                Assert.Contains(images, model.BackgroundActivities);
+                AssertPng(Assert.Single(Directory.GetFiles(portraitFolder, "*.png")));
                 Assert.Equal(1, Volatile.Read(ref portraitRequests));
             }
             finally

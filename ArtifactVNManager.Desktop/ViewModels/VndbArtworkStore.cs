@@ -20,14 +20,27 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
 {
     private const string HomeMarker = "home-png.txt";
     internal const string CompleteMarker = "complete-png";
+    // After a partial download the game is skipped for a while so a broken source is not hammered.
+    internal static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(1);
     private readonly ImageDownloadSlots _downloads = downloads ?? new ImageDownloadSlots();
     private readonly ConcurrentDictionary<string, long> _failedAt = new(StringComparer.Ordinal);
 
     internal LocalVndbArtwork GetLocal(string gameId, string vndbId, CancellationToken token) =>
         Read(gameId, repository.VndbArtworkDirectory(gameId, vndbId), token);
 
+    /// <summary>Time left before a failed download may be retried; zero when it is free to try again.</summary>
+    internal TimeSpan GetCooldownRemaining(string gameId, string vndbId)
+    {
+        string folder = repository.VndbArtworkDirectory(gameId, vndbId);
+        if (!_failedAt.TryGetValue(folder, out long failedAt))
+            return TimeSpan.Zero;
+
+        var remaining = FailureCooldown - Stopwatch.GetElapsedTime(failedAt);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
     internal async Task<LocalVndbArtwork> GetAsync(string gameId, string vndbId, CancellationToken cancellationToken,
-        Action? downloadStarted = null)
+        Action? imageDownloaded = null)
     {
         string folder = repository.VndbArtworkDirectory(gameId, vndbId);
         string complete = Path.Combine(folder, CompleteMarker);
@@ -38,11 +51,11 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         try
         {
             if (File.Exists(complete) || _failedAt.TryGetValue(folder, out long failedAt)
-                && Stopwatch.GetElapsedTime(failedAt) < TimeSpan.FromMinutes(1))
+                && Stopwatch.GetElapsedTime(failedAt) < FailureCooldown)
                 return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
-            downloadStarted?.Invoke();
-            return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken), cancellationToken);
+            return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken, imageDownloaded),
+                cancellationToken);
         }
         finally
         {
@@ -51,7 +64,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
     }
 
     private async Task<LocalVndbArtwork> DownloadAsync(string gameId, string vndbId, string folder, string complete,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action? imageDownloaded = null)
     {
         if (!repository.TryCreateVndbArtworkDirectory(gameId, vndbId))
             return new LocalVndbArtwork([], null, IsComplete: true);
@@ -94,6 +107,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                 incomplete = true;
                 Trace.TraceWarning($"Could not save VNDB artwork {vndbId}: {error.Message}");
             }
+
+            imageDownloaded?.Invoke();
         }
 
         if (!Directory.Exists(folder))
