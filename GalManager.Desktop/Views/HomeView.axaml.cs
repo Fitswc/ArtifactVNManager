@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -21,7 +23,7 @@ public partial class HomeView : UserControl
     private WriteableBitmap? _frame;
     private bool _paused;
     private bool _repeatPending;
-    private bool _openingVideoStartQueued;
+    private CancellationTokenSource? _openingVideoStart;
 
     public string? OpeningVideoPath
     {
@@ -55,18 +57,45 @@ public partial class HomeView : UserControl
 
     private void QueueOpeningVideo()
     {
-        if (_openingVideoStartQueued || !IsLoaded || !IsVisible || OpeningVideoPath is null)
+        CancelOpeningVideoStart();
+        if (!IsLoaded || !IsVisible)
             return;
 
-        _openingVideoStartQueued = true;
-        // Let the cover selection and navigation bindings settle before starting playback.
-        Dispatcher.UIThread.Post(() =>
+        var request = new CancellationTokenSource();
+        _openingVideoStart = request;
+        _ = StartOpeningVideoAsync(request);
+    }
+
+    // Flipping through covers used to build a LibVLC player per click; only the selection that
+    // survives the debounce window is allowed to start playback.
+    private async Task StartOpeningVideoAsync(CancellationTokenSource request)
+    {
+        try
         {
-            _openingVideoStartQueued = false;
-            if (IsLoaded && IsEffectivelyVisible && _playback is null
-                && OpeningVideoPath is { } path && DataContext is MainViewModel viewModel)
-                PlayVideo(path, viewModel);
-        }, DispatcherPriority.Loaded);
+            await Task.Delay(150, request.Token);
+            if (request.IsCancellationRequested || _playback is not null || !IsLoaded || !IsEffectivelyVisible)
+                return;
+            if (OpeningVideoPath is not { } path || DataContext is not MainViewModel viewModel)
+                return;
+
+            PlayVideo(path, viewModel);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_openingVideoStart, request))
+                _openingVideoStart = null;
+            request.Dispose();
+        }
+    }
+
+    private void CancelOpeningVideoStart()
+    {
+        var request = _openingVideoStart;
+        _openingVideoStart = null;
+        request?.Cancel();
     }
 
     private void PlayVideo(string path, MainViewModel viewModel)
@@ -148,8 +177,13 @@ public partial class HomeView : UserControl
 
     private void ChangeFeaturedGame(object? sender, SelectionChangedEventArgs e)
     {
-        if (ReferenceEquals(e.Source, FeaturedCovers))
-            StopPlayback();
+        if (!ReferenceEquals(e.Source, FeaturedCovers))
+            return;
+
+        StopPlayback();
+        // StopPlayback cancels any pending start, and this handler may run after the new path was
+        // already queued, so re-arm the debounce. The path is read when the timer expires.
+        QueueOpeningVideo();
     }
 
     private async void OpenFeaturedDetails(object? sender, RoutedEventArgs e)
@@ -214,6 +248,9 @@ public partial class HomeView : UserControl
 
     private void StopPlayback()
     {
+        // Also cancels a start that is still inside the debounce window.
+        CancelOpeningVideoStart();
+
         var playback = _playback;
         if (playback is null)
             return;

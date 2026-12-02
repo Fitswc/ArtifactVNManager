@@ -5,3 +5,5 @@ riderModule.iml
 /_ReSharper.Caches/
 .codegraph/
 /userdata/
+.idea/
+GalManager.sln.DotSettings.user

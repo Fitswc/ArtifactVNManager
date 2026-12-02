@@ -253,8 +253,16 @@
                     </StackPanel>
                 </Border>
 
-                <StackPanel Grid.ColumnSpan="2" IsVisible="{Binding !HasFeaturedGame}" MaxWidth="500"
+                <StackPanel Grid.ColumnSpan="2" MaxWidth="500"
                             Margin="24,56,24,0" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- Require the async library load to finish: until then SelectedGame is null and
+                         the empty state would flash on every launch. -->
+                    <StackPanel.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsReady" />
+                            <Binding Path="!HasFeaturedGame" />
+                        </MultiBinding>
+                    </StackPanel.IsVisible>
                     <TextBlock Text="请先添加游戏" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="27"
                                HorizontalAlignment="Center" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Static vm:MainViewModel.LibraryEmptyDescription}" TextWrapping="Wrap"
@@ -319,6 +327,12 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
             </StackPanel>
+
+            <Panel Grid.RowSpan="2" IsVisible="{Binding !IsReady}" IsHitTestVisible="False"
+                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ProgressBar Theme="{StaticResource ActivityRing}" Classes="thick" IsIndeterminate="True"
+                             Width="64" Height="64" />
+            </Panel>
         </Grid>
     </ScrollViewer>
 </UserControl>

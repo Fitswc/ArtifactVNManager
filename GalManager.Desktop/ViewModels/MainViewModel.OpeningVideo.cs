@@ -30,13 +30,17 @@ public sealed partial class MainViewModel
             staging = Directory.CreateTempSubdirectory("GalManager-OP-");
             string videoPath = await DownloadOpeningVideoAsync(video, staging.FullName, cancellation);
             string source = videoPath;
-            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), cancellation.Token)
-                && SelectedGame?.Game.Id == gameId)
+            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), cancellation.Token))
             {
-                OnPropertyChanged(nameof(HomeOpeningVideoPath));
-                OnPropertyChanged(nameof(HomeVideoPath));
-                OnPropertyChanged(nameof(HasHomeVideo));
-                OnPropertyChanged(nameof(HomeArtworkPath));
+                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), cancellation.Token);
+                if (SelectedGame?.Game.Id == gameId)
+                {
+                    _featuredOpeningVideo = stored;
+                    OnPropertyChanged(nameof(HomeOpeningVideoPath));
+                    OnPropertyChanged(nameof(HomeVideoPath));
+                    OnPropertyChanged(nameof(HasHomeVideo));
+                    OnPropertyChanged(nameof(HomeArtworkPath));
+                }
             }
 
             await RefreshLibraryAsync();

@@ -25,6 +25,18 @@
                 </Panel>
             </ControlTemplate>
         </Setter>
+        <!-- Stroke lives inside the template, so expose thickness through classes. The dash array is
+             in stroke-width units: retune it so a thick ring still shows a single rotating arc. -->
+        <Style Selector="^.thin /template/ Ellipse#ActivityTrack">
+            <Setter Property="StrokeThickness" Value="2" />
+        </Style>
+        <Style Selector="^.thick /template/ Ellipse#ActivityTrack">
+            <Setter Property="StrokeThickness" Value="4" />
+        </Style>
+        <Style Selector="^.thick /template/ Ellipse#ActivityArc">
+            <Setter Property="StrokeThickness" Value="4" />
+            <Setter Property="StrokeDashArray" Value="12,35" />
+        </Style>
         <Style Selector="^:indeterminate /template/ Ellipse#ActivityArc">
             <Style.Animations>
                 <Animation Duration="0:0:1" IterationCount="Infinite">

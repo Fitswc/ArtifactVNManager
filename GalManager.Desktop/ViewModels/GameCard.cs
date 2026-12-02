@@ -26,6 +26,9 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     }
     public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
     public bool IsNonLocal => IsNonLocalGame(Game);
+
+    /// <summary>List view shows this as a column, so the cover badge toggle is redundant there.</summary>
+    public string LocalPresence => IsNonLocal ? "非本地" : "本地";
     public bool HasMissingPath => Game.LocalStatus == "missing_path";
 
     internal static bool IsNonLocalGame(LibraryGame game) =>

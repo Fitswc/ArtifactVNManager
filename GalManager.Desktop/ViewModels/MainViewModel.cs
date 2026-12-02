@@ -45,6 +45,9 @@ public sealed partial class MainViewModel : ViewModelBase
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _featuredVndbArtwork;
+    // Resolved once per selection change: FindOpeningVideo walks the game directory, and the home
+    // bindings used to re-query it several times per notification.
+    private string? _featuredOpeningVideo;
     private string? _libraryPlayStatus;
     private string? _libraryTag;
     private double? _libraryMinimumRating;
@@ -173,7 +176,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal bool IsHomeVideoMuted { get; set; } = true;
 
-    [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
+    [ObservableProperty] public partial string Status { get; set; } = "Initializing Local storage";
     [ObservableProperty] public partial string? LibraryNotice { get; set; }
     [ObservableProperty] public partial string? FeaturedDescription { get; private set; }
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
@@ -231,15 +234,48 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool HasFeaturedPlaytime => FeaturedPlaytime is not null;
     public bool HasFeaturedRating => FeaturedRating is not null;
 
+    private CancellationTokenSource? _featuredLoad;
+
     partial void OnSelectedGameChanged(GameCard? value)
     {
         _featuredVndbArtwork = null;
+        _featuredOpeningVideo = value is null ? null : _gameRepository.FindOpeningVideo(value.Game.Id);
         FeaturedDescription = null;
-        if (value is not null)
+
+        var previous = _featuredLoad;
+        _featuredLoad = null;
+        previous?.Cancel();
+
+        if (value is null)
+            return;
+
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _featuredLoad = request;
+        _ = StartFeaturedLoadAsync(value, request);
+    }
+
+    // Rapid clicking across the cover shelf would otherwise start a full artwork load per click;
+    // only the selection that survives the debounce window gets to touch disk or the network.
+    private async Task StartFeaturedLoadAsync(GameCard card, CancellationTokenSource request)
+    {
+        try
         {
-            _ = LoadFeaturedDescriptionAsync(value);
+            await Task.Delay(100, request.Token);
+            if (request.IsCancellationRequested || SelectedGame != card)
+                return;
+
+            _ = LoadFeaturedDescriptionAsync(card);
             if (IsHome)
-                _ = LoadHomeArtworkAsync(value);
+                await LoadHomeArtworkAsync(card);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_featuredLoad, request))
+                _featuredLoad = null;
+            request.Dispose();
         }
     }
 
@@ -294,12 +330,15 @@ public sealed partial class MainViewModel : ViewModelBase
             Trace.TraceWarning($"Failed to read the home page description: {error.Message}");
         }
     }
-    public string? HomeOpeningVideoPath => IsReady && SelectedGame is { } card
-        ? _gameRepository.FindOpeningVideo(card.Game.Id) : null;
+    public string? HomeOpeningVideoPath => IsReady && SelectedGame is not null ? _featuredOpeningVideo : null;
     public string? HomeVideoPath => HomeOpeningVideoPath ?? (IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null);
 
     public bool HasHomeVideo => HomeVideoPath is not null;
-    public string? HomeArtworkPath => _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
+    // With an OP video the hero is video-only: returning null keeps LocalArtwork from decoding the
+    // full-size backdrop at all, instead of loading it and hiding it behind the player.
+    public string? HomeArtworkPath => HomeOpeningVideoPath is not null
+        ? null
+        : _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
         || _libraryPlayStatus is not null || _libraryTag is not null || _libraryMinimumRating is not null;
     internal string? LibraryPlayStatus => _libraryPlayStatus;
@@ -361,7 +400,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 PluginOptions[index].Apply(states[index].IsEnabled);
             RefreshPluginNavigation(states);
             IsReady = true;
-            Status = "本地存储就绪";
+            Status = "Local storage ready";
 #if DEBUG
             Trace.TraceInformation($"Local storage ready, {games.Count} game(s) loaded.");
 #endif
@@ -374,8 +413,8 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            Status = "初始化失败";
-            ReportError("无法初始化本地数据", error);
+            Status = "Initialize Failed";
+            ReportError("Cannot Initial Local Data", error);
         }
     }
 
@@ -943,13 +982,17 @@ public sealed partial class MainViewModel : ViewModelBase
             }
 
             string source = pending;
-            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token)
-                && SelectedGame?.Game.Id == gameId)
+            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token))
             {
-                OnPropertyChanged(nameof(HomeOpeningVideoPath));
-                OnPropertyChanged(nameof(HomeVideoPath));
-                OnPropertyChanged(nameof(HasHomeVideo));
-                OnPropertyChanged(nameof(HomeArtworkPath));
+                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), token);
+                if (SelectedGame?.Game.Id == gameId)
+                {
+                    _featuredOpeningVideo = stored;
+                    OnPropertyChanged(nameof(HomeOpeningVideoPath));
+                    OnPropertyChanged(nameof(HomeVideoPath));
+                    OnPropertyChanged(nameof(HasHomeVideo));
+                    OnPropertyChanged(nameof(HomeArtworkPath));
+                }
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

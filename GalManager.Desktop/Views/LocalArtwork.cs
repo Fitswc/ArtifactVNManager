@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -64,6 +65,10 @@ public sealed class LocalArtwork : Image
         _ = LoadAsync(inViewport ? FilePath : null);
     }
 
+    // Decoding a full-size artwork is CPU and memory heavy; rapid selection changes used to queue one
+    // decode per click. Two lanes keep the pipeline busy without starving the UI thread.
+    private static readonly SemaphoreSlim DecodeSlots = new(3);
+
     private async Task LoadAsync(string? path)
     {
         var request = ++_request;
@@ -84,11 +89,25 @@ public sealed class LocalArtwork : Image
             return;
         }
 
-        var bitmap = await Task.Run(() => Decode(path, width));
-        if (request == _request)
-            Swap(bitmap, bitmap);
-        else
-            bitmap?.Dispose();
+        await DecodeSlots.WaitAsync();
+        try
+        {
+            // Queued behind other decodes: if the selection moved on, skip the work entirely instead
+            // of decoding and throwing the bitmap away.
+            if (request != _request)
+                return;
+
+            // The artwork cache keeps a few decoded backdrops alive, so switching back is free.
+            var lease = await LocalThumbnailCache.GetArtworkAsync(path, width);
+            if (request == _request)
+                Swap(lease?.Bitmap, lease);
+            else
+                lease?.Dispose();
+        }
+        finally
+        {
+            DecodeSlots.Release();
+        }
     }
 
     private void Swap(Bitmap? next, IDisposable? owner = null)
