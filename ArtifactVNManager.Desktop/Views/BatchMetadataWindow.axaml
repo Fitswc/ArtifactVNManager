@@ -1,0 +1,165 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ArtifactVNManager.ViewModels"
+        xmlns:library="using:ArtifactVNManager.Core.Library"
+        xmlns:views="using:ArtifactVNManager.Views"
+        x:Class="ArtifactVNManager.Views.BatchMetadataWindow"
+        Title="批量匹配游戏信息" Classes="mica"
+        Width="1100" Height="620" MinWidth="820" MinHeight="460"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Styles>
+        <Style Selector="TextBlock.tableHeader">
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="ListBox.matchTable">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        </Style>
+        <Style Selector="ListBox.matchTable ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </Window.Styles>
+
+    <Grid Margin="24" RowDefinitions="Auto,*,Auto" RowSpacing="16">
+        <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Text="批量匹配游戏信息" Classes="sectionTitle" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" x:Name="SourceLabel" Text="来源" VerticalAlignment="Center" />
+                <ComboBox Grid.Column="2" x:Name="SearchSource" MinWidth="128" MaxWidth="200"
+                          AutomationProperties.LabeledBy="{Binding #SourceLabel}"
+                          SelectionChanged="ChangeSource">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="library:IMetadataScraper">
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Grid.Column="3" x:Name="SearchAllButton" Content="搜索全部" Click="SearchAllOrStop" />
+            </Grid>
+            <TextBlock x:Name="SourceWarning" Classes="secondary" IsVisible="False" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnDefinitions="*,1.5*" ColumnSpacing="16">
+            <Border Classes="surfaceCard" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+                    <TextBlock Text="待入库游戏" FontWeight="SemiBold" />
+                    <Border Grid.Row="1" Padding="10,8" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="{DynamicResource ControlCornerRadius}">
+                        <Grid ColumnDefinitions="1.35*,*" ColumnSpacing="8">
+                            <TextBlock Text="游戏 / 启动文件" Classes="tableHeader" />
+                            <TextBlock Grid.Column="1" Text="匹配状态" Classes="tableHeader" />
+                        </Grid>
+                    </Border>
+                    <ListBox Grid.Row="2" x:Name="PendingGames" Classes="matchTable"
+                             AutomationProperties.Name="待入库游戏" SelectionChanged="SelectGame">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BatchMatchRow">
+                                <Border Padding="10,8" MinHeight="48" BorderThickness="0,0,0,1"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                    <Grid ColumnDefinitions="1.35*,*" ColumnSpacing="8">
+                                        <StackPanel Spacing="3">
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding Title}" />
+                                            <TextBlock Text="{Binding ExecutablePath}" Classes="secondary"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding ExecutablePath}" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Status}" Classes="secondary"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                   ToolTip.Tip="{Binding Status}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1" Classes="surfaceCard" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="8">
+                    <TextBlock x:Name="SearchLabel" Text="搜索当前游戏" FontWeight="SemiBold" />
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="SearchTitle" PlaceholderText="输入游戏标题"
+                                 AutomationProperties.LabeledBy="{Binding #SearchLabel}"
+                                 TextChanged="ChangeQuery" KeyDown="SearchOnEnter" />
+                        <Button Grid.Column="1" x:Name="SearchButton" Click="SearchSelected"
+                                AutomationProperties.Name="搜索当前游戏">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Width="15" Height="15" Data="{DynamicResource FluentIconSearchRegular}" />
+                                <TextBlock Text="搜索" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <TextBlock Grid.Row="2" x:Name="SearchStatus" Classes="secondary" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <Border Grid.Row="3" Padding="10,8" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="{DynamicResource ControlCornerRadius}">
+                        <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8">
+                            <TextBlock Text="封面" Classes="tableHeader" TextAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="标题" Classes="tableHeader" />
+                            <TextBlock Grid.Column="2" Text="开发商" Classes="tableHeader" />
+                            <TextBlock Grid.Column="3" Text="发行日期" Classes="tableHeader" />
+                            <TextBlock Grid.Column="4" Text="评分" Classes="tableHeader" TextAlignment="Right" />
+                        </Grid>
+                    </Border>
+                    <ListBox Grid.Row="4" x:Name="SearchResults" Classes="matchTable"
+                             AutomationProperties.Name="当前游戏的搜索结果" SelectionChanged="SelectResult">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ScraperSearchRow">
+                                <Border Padding="10,4" MinHeight="60" BorderThickness="0,0,0,1"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                                    <Grid ColumnDefinitions="48,1.45*,*,86,36" ColumnSpacing="8"
+                                          ToolTip.Tip="{Binding Source}">
+                                        <Border Classes="tableCover metadataCover">
+                                            <Panel>
+                                                <PathIcon />
+                                                <views:RemoteArtworkThumbnail Loader="{Binding CoverThumbnailLoader}"
+                                                                              DecodeWidth="96" Stretch="UniformToFill" />
+                                            </Panel>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding Title}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Developer}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding Developer}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3" Text="{Binding ReleaseDate}" Classes="secondary"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="4" Text="{Binding Rating}" TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button x:Name="ClearMatchButton" Content="清除匹配" Click="ClearMatch" />
+                        <Button x:Name="ApplyMatchButton" Content="采用此条目" Click="ApplyMatch" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Spacing="8">
+            <TextBlock x:Name="Failure" Classes="error" IsVisible="False" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Assertive" />
+            <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                    <TextBlock x:Name="BatchStatus" Classes="secondary" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <ProgressBar Grid.Column="1" x:Name="BatchProgress" Width="86" Height="4" IsVisible="False"
+                                 VerticalAlignment="Center" AutomationProperties.Name="批量处理进度" />
+                </Grid>
+                <Button Grid.Column="1" x:Name="BackButton" Content="返回" IsCancel="True" Click="Back" />
+                <Button Grid.Column="2" x:Name="ImportButton" Content="添加到游戏库" Classes="accent" Click="Import" />
+            </Grid>
+        </StackPanel>
+    </Grid>
+</Window>

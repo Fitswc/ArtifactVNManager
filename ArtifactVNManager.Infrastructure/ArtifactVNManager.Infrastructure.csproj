@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <ProjectReference Include="../ArtifactVNManager.Core/ArtifactVNManager.Core.csproj"/>
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0"/>
+        <PackageReference Include="YoutubeDLSharp" Version="1.2.0"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="Data/Sql/*.sql" LogicalName="ArtifactVNManager.Sql.%(Filename)%(Extension)"/>
+    </ItemGroup>
+
+    <PropertyGroup>
+        <_ArtifactVNManagerPlatform Condition="$(RuntimeIdentifier.StartsWith('win-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))">Windows</_ArtifactVNManagerPlatform>
+        <_ArtifactVNManagerPlatform Condition="$(RuntimeIdentifier.StartsWith('linux-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Linux')))">Linux</_ArtifactVNManagerPlatform>
+        <_ArtifactVNManagerPlatform Condition="$(RuntimeIdentifier.StartsWith('osx-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('OSX')))">MacOS</_ArtifactVNManagerPlatform>
+        <DefineConstants Condition="'$(_ArtifactVNManagerPlatform)' == 'Windows'">$(DefineConstants);PLATFORM_WINDOWS</DefineConstants>
+        <DefineConstants Condition="'$(_ArtifactVNManagerPlatform)' == 'Linux'">$(DefineConstants);PLATFORM_LINUX;PLATFORM_UNIX</DefineConstants>
+        <DefineConstants Condition="'$(_ArtifactVNManagerPlatform)' == 'MacOS'">$(DefineConstants);PLATFORM_MACOS;PLATFORM_UNIX</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Remove="Platform/Windows/**/*.cs" Condition="'$(_ArtifactVNManagerPlatform)' != 'Windows'"/>
+        <Compile Remove="Platform/Unix/**/*.cs" Condition="'$(_ArtifactVNManagerPlatform)' != 'Linux' And '$(_ArtifactVNManagerPlatform)' != 'MacOS'"/>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(_ArtifactVNManagerPlatform)' == 'Windows'">
+        <PackageReference Include="Vanara.PInvoke.User32" Version="5.0.8"/>
+        <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
+        <PackageReference Include="SharpHook" Version="8.0.3" />
+    </ItemGroup>
+</Project>

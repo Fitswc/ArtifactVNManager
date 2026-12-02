@@ -1,0 +1,11 @@
+<Solution>
+    <Project Path="ArtifactVNManager.Core/ArtifactVNManager.Core.csproj"/>
+    <Project Path="ArtifactVNManager.Infrastructure/ArtifactVNManager.Infrastructure.csproj"/>
+    <Project Path="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj"/>
+    <Project Path="ArtifactVNManager.Plugin.Rss/ArtifactVNManager.Plugin.Rss.csproj"/>
+    <Project Path="ArtifactVNManager.Plugin.GitBackup/ArtifactVNManager.Plugin.GitBackup.csproj"/>
+    <Folder Name="/tests/">
+        <Project Path="tests/ArtifactVNManager.Core.Tests/ArtifactVNManager.Core.Tests.csproj"/>
+        <Project Path="tests/ArtifactVNManager.Desktop.Tests/ArtifactVNManager.Desktop.Tests.csproj"/>
+    </Folder>
+</Solution>

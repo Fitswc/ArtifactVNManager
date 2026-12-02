@@ -3,17 +3,17 @@
   <component name="AvaloniaProject">
     <option name="projectPerEditor">
       <map>
-        <entry key="GalManager.Desktop/App.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Styles/ActivityRing.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Styles/FluentIcons.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Styles/FluentStyles.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/AddGameWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/BatchMetadataWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/GameDetailsView.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/HomeView.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/LibraryScanWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/MainWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
-        <entry key="GalManager.Desktop/Views/VndbImagePreviewWindow.axaml" value="GalManager.Desktop/GalManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/App.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Styles/ActivityRing.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Styles/FluentIcons.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Styles/FluentStyles.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/AddGameWindow.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/BatchMetadataWindow.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/GameDetailsView.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/HomeView.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/LibraryScanWindow.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/MainWindow.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
+        <entry key="ArtifactVNManager.Desktop/Views/VndbImagePreviewWindow.axaml" value="ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj" />
       </map>
     </option>
   </component>
