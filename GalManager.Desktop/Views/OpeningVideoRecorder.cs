@@ -19,7 +19,7 @@ internal static class OpeningVideoRecorder
     public static async Task RecordAsync(Uri playlist, string destinationPath, IProgress<double> progress,
         CancellationToken cancellationToken)
     {
-        TimeSpan duration = await ReadDurationAsync(playlist, cancellationToken).ConfigureAwait(false);
+        TimeSpan duration = await ReadDurationAsync(Client, playlist, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
@@ -56,9 +56,9 @@ internal static class OpeningVideoRecorder
         progress.Report(1);
     }
 
-    private static async Task<TimeSpan> ReadDurationAsync(Uri playlist, CancellationToken cancellationToken)
+    internal static async Task<TimeSpan> ReadDurationAsync(HttpClient client, Uri playlist, CancellationToken cancellationToken)
     {
-        string text = await Client.GetStringAsync(playlist, cancellationToken).ConfigureAwait(false);
+        string text = await client.GetStringAsync(playlist, cancellationToken).ConfigureAwait(false);
         if (text.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal))
         {
             string[] lines = text.Split('\n');
@@ -72,7 +72,7 @@ internal static class OpeningVideoRecorder
                     if (candidate.Length == 0 || candidate[0] == '#')
                         continue;
                     if (Uri.TryCreate(playlist, candidate, out var variant))
-                        return await ReadDurationAsync(variant, cancellationToken).ConfigureAwait(false);
+                        return await ReadDurationAsync(client, variant, cancellationToken).ConfigureAwait(false);
                     break;
                 }
             }

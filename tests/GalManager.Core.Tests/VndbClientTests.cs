@@ -83,6 +83,33 @@ public sealed class VndbClientTests
         Assert.Equal(hasSteam, await new VndbClient(http).HasSteamReleaseAsync("v17", TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData("""[{"extlinks":[{"name":"steamdb","id":"999"},{"name":"steam","id":"123"}]}]""", "123")]
+    [InlineData("""[{"extlinks":[{"name":"steamdb","id":"999"},{"name":"itch","id":"45"}]}]""", null)]
+    [InlineData("""[{},{"extlinks":[{"name":"steam","id":"app-123"}]},{"extlinks":[{"name":"steam","id":"456"}]}]""", "456")]
+    [InlineData("[]", null)]
+    public async Task FindsNumericSteamAppIdAcrossReleaseLinks(string releases, string? appId)
+    {
+        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/kana/release", request.RequestUri?.AbsolutePath);
+            using var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Assert.Equal("""["vn","=",["id","=","v17"]]""", query.RootElement.GetProperty("filters").GetRawText());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"results":{{releases}}}""") };
+        }));
+
+        Assert.Equal(appId, await new VndbClient(http).FindSteamAppIdAsync("v17", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RejectsMalformedVisualNovelIdBeforeLookingUpSteamAppId()
+    {
+        using var http = new HttpClient(new TestHandler((_, _) => throw new InvalidOperationException("Unexpected HTTP request.")));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => new VndbClient(http).FindSteamAppIdAsync("r17", TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task DropsInvalidEntriesAndRetainsTraditionalChineseAndFallbackTitles()
     {

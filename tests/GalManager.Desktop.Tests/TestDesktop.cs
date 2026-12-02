@@ -50,6 +50,7 @@ internal sealed class TestDesktop : IAsyncDisposable
 
     internal MainWindow Window { get; }
     internal MainViewModel Model => _services.GetRequiredService<MainViewModel>();
+    internal MainViewModel CreateIndependentModel() => ActivatorUtilities.CreateInstance<MainViewModel>(_services);
     internal GameRepository Games => _services.GetRequiredService<GameRepository>();
     internal LocalDatabases Databases => _services.GetRequiredService<LocalDatabases>();
     internal JsonConfigStore Config => _services.GetRequiredService<JsonConfigStore>();

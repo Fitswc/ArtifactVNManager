@@ -12,6 +12,24 @@ public sealed partial class MainViewModel
 {
     private readonly SemaphoreSlim _videoToolInstall = new(1);
 
+    internal void ReportMissingHomeOpeningVideo(string path)
+    {
+        if (path != HomeOpeningVideoPath || SelectedGame is not { } game)
+            return;
+
+        UpdateHomeOpeningVideoPath(null);
+        Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning);
+    }
+
+    private void UpdateHomeOpeningVideoPath(string? path)
+    {
+        _featuredOpeningVideo = path;
+        OnPropertyChanged(nameof(HomeOpeningVideoPath));
+        OnPropertyChanged(nameof(HomeVideoPath));
+        OnPropertyChanged(nameof(HasHomeVideo));
+        OnPropertyChanged(nameof(HomeArtworkPath));
+    }
+
     internal async Task<OpeningVideo[]> SearchOpeningVideosAsync(OpeningVideoSource source, string title, string? query,
         CancellationTokenSource cancellation)
     {
@@ -34,13 +52,7 @@ public sealed partial class MainViewModel
             {
                 string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), cancellation.Token);
                 if (SelectedGame?.Game.Id == gameId)
-                {
-                    _featuredOpeningVideo = stored;
-                    OnPropertyChanged(nameof(HomeOpeningVideoPath));
-                    OnPropertyChanged(nameof(HomeVideoPath));
-                    OnPropertyChanged(nameof(HasHomeVideo));
-                    OnPropertyChanged(nameof(HomeArtworkPath));
-                }
+                    UpdateHomeOpeningVideoPath(stored);
             }
 
             await RefreshLibraryAsync();

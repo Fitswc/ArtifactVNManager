@@ -16,10 +16,12 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GalManager.Core.Library;
 using GalManager.ViewModels;
 using GalManager.Views;
+using Microsoft.Data.Sqlite;
 using Xunit;
 using static GalManager.Desktop.Tests.TestDesktop;
 
@@ -51,11 +53,72 @@ public sealed class DesktopApplicationTests
 
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
         Assert.Equal("第一款游戏", saved.Title);
+        Assert.DoesNotContain(desktop.Model.Notifications, notification => notification.Severity == NotificationSeverity.Error);
         Assert.Null(saved.ExecutablePath);
         Assert.Equal("not_installed", saved.LocalStatus);
         desktop.Model.SelectedPage = desktop.Model.Pages.Single(page => page.Id == "home");
         Assert.Equal(saved.Id, desktop.Model.SelectedGame?.Game.Id);
         await desktop.WaitUntilAsync(() => !prompt.IsEffectivelyVisible, "home media after adding a game");
+    });
+
+    [Fact]
+    public Task ManuallyRemovedOpeningVideoFallsBackToPosterAndCanBeSelectedAgain() => RunAsync(async desktop =>
+    {
+        var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+        var game = Assert.Single(desktop.Model.LibraryGames, item => item.Title == "原游戏");
+        var other = Assert.Single(desktop.Model.LibraryGames, item => item.Title == "其他游戏");
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        desktop.Model.SelectedGame = other;
+        string source = desktop.CreateFile("opening.mp4");
+        File.WriteAllBytes(source, [1, 2, 3]);
+        Assert.True(desktop.Games.TryStoreOpeningVideo(game.Game.Id, source));
+        desktop.Model.SelectedGame = game;
+        string video = Assert.IsType<string>(desktop.Model.HomeOpeningVideoPath);
+
+        Assert.False(home.IsEffectivelyVisible);
+        // Finish the watcher's initial check before deleting the file.
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+        Assert.Empty(desktop.Model.Notifications);
+        File.Delete(video);
+        await desktop.WaitUntilAsync(() => desktop.Model.ShowsWarningBadge, "OP deletion notification without playback");
+        var warning = Assert.Single(desktop.Model.Notifications);
+        Assert.Equal(NotificationSeverity.Warning, warning.Severity);
+        Assert.Equal($"《{game.Title}》的 OP 视频文件已移动或删除。", warning.Message);
+        var badge = Control<Border>(desktop.Window, "NotificationSeverityBadge");
+        Assert.True(badge.IsEffectivelyVisible);
+        Assert.Contains("warning", badge.Classes);
+
+        Assert.Null(desktop.Model.HomeOpeningVideoPath);
+        Assert.False(desktop.Model.HasHomeVideo);
+        desktop.Model.SelectedPage = desktop.Model.Pages.Single(page => page.Id == "home");
+        Assert.True(Control<Border>(home, "Poster").IsEffectivelyVisible);
+        Assert.False(Control<Border>(home, "VideoBackdrop").IsVisible);
+
+        var menu = await OpenGameMenuAsync(desktop, game.Title);
+        var search = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "搜索游戏信息"));
+        search.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        var dialog = await desktop.DialogAsync<AddGameWindow>();
+        var results = Control<ListBox>(dialog, "SearchResults");
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1 && results.IsEnabled, "metadata results");
+        results.SelectedIndex = 0;
+        var apply = Control<Button>(dialog, "AddButton");
+        await desktop.WaitUntilAsync(() => apply.IsEnabled, "apply metadata action");
+        Click(apply);
+        Assert.True(Control<Button>(dialog, "SkipOpeningVideoButton").IsVisible);
+        Assert.Equal(game.Title, desktop.Games.ReadForEdit(game.Game.Id).Title);
+        dialog.Close();
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("其他游戏"));
+        desktop.Games.AddScrapedGame(new GameDraft("原游戏"), new ScrapedGame("vndb", "v17", "原游戏"));
+    }, reply: async (request, token) =>
+    {
+        Assert.Equal("/kana/vn", request.RequestUri?.AbsolutePath);
+        using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+        return payload.RootElement.GetProperty("filters")[0].GetString() == "search"
+            ? Json("""{"results":[{"id":"v17","title":"原游戏"}]}""")
+            : Json("""{"results":[]}""");
     });
 
     [Fact]
@@ -103,7 +166,7 @@ public sealed class DesktopApplicationTests
             list => AutomationProperties.GetName(list) == "主导航");
         Assert.Equal("游戏库", desktop.Model.SelectedPage?.Title);
         Assert.Same(desktop.Model.SelectedPage, navigation.SelectedItem);
-        Assert.Equal(featured.Title, Control<TextBlock>(page, "DetailTitle").Text);
+        Assert.Equal(featured.Title, Control<SelectableTextBlock>(page, "DetailTitle").Text);
         Assert.False(home.IsEffectivelyVisible);
 
         var back = Control<Button>(page, "BackToLibrary");
@@ -301,7 +364,7 @@ public sealed class DesktopApplicationTests
 
         await desktop.WaitUntilAsync(() => estimate.IsEffectivelyVisible && rating.Bounds.Width > 0, "rating and estimate");
         Assert.Same(rating.Parent, estimate.Parent);
-        Assert.Equal("预计游玩 10 小时", estimate.Text);
+        Assert.Equal("预计时长 10 小时", estimate.Text);
         Assert.Equal("测试游戏简介", Control<SelectableTextBlock>(page, "DetailDescription").Text);
         Assert.Equal("VNDB 8 · Bangumi 7 · 月幕 Gal 9", ToolTip.GetTip(rating));
 
@@ -328,7 +391,7 @@ public sealed class DesktopApplicationTests
             var page = Assert.IsType<GameDetailsView>(details);
             Assert.False(library.IsEffectivelyVisible);
             Assert.Equal(1, Grid.GetColumn(host));
-            var title = Control<TextBlock>(page, "DetailTitle");
+            var title = Control<SelectableTextBlock>(page, "DetailTitle");
             Assert.Equal("朝露", title.Text);
             var hero = Control<Grid>(page, "DetailHero");
             var scroll = Control<ScrollViewer>(page, "DetailScroll");
@@ -477,8 +540,26 @@ public sealed class DesktopApplicationTests
         return Task.FromResult(Json("""{"results":[],"more":false}"""));
     });
 
-    [Fact]
-    public Task MixedSourceIsSelectedByDefaultAndImportsTheVndbLinkAndMergedMetadata() => RunAsync(async desktop =>
+    public enum SteamOpeningScenario
+    {
+        NoRelease,
+        NoTrailer,
+        LookupFailed,
+        SkipTrailer,
+        DownloadTrailer,
+        DownloadFailed,
+        DownloadCancelled
+    }
+
+    [Theory]
+    [InlineData(SteamOpeningScenario.NoRelease)]
+    [InlineData(SteamOpeningScenario.NoTrailer)]
+    [InlineData(SteamOpeningScenario.LookupFailed)]
+    [InlineData(SteamOpeningScenario.SkipTrailer)]
+    [InlineData(SteamOpeningScenario.DownloadTrailer)]
+    [InlineData(SteamOpeningScenario.DownloadFailed)]
+    [InlineData(SteamOpeningScenario.DownloadCancelled)]
+    public Task MixedSourceIsSelectedByDefaultAndImportsTheVndbLinkAndMergedMetadata(SteamOpeningScenario scenario) => RunAsync(async desktop =>
     {
         var wizard = await OpenAddGameAsync(desktop);
         CheckNotLocal(wizard);
@@ -505,12 +586,26 @@ public sealed class DesktopApplicationTests
         var picker = Control<ComboBox>(wizard, "OpeningVideoSourcePicker");
         var steam = Control<ComboBoxItem>(wizard, "SteamOpeningVideoSource");
         var download = Control<Button>(wizard, "DownloadOpeningVideoButton");
+        bool downloadRequested = scenario is SteamOpeningScenario.DownloadTrailer or SteamOpeningScenario.DownloadFailed
+            or SteamOpeningScenario.DownloadCancelled;
+        bool hasTrailer = downloadRequested || scenario == SteamOpeningScenario.SkipTrailer;
         await desktop.WaitUntilAsync(() => picker.SelectedItem is not null, "Steam trailer check");
         Assert.Same(steam, picker.Items[0]);
-        Assert.False(steam.IsEnabled);
-        Assert.False(download.IsEnabled);
-        Assert.True(Control<Button>(wizard, "SearchOpeningVideoButton").IsEnabled);
-        Click(skipVideo);
+        Assert.Equal(hasTrailer, steam.IsEnabled);
+        Assert.Equal(hasTrailer, download.IsEnabled);
+        var youtube = Control<ComboBoxItem>(wizard, "YouTubeOpeningVideoSource");
+        Assert.Same(hasTrailer ? steam : youtube, picker.SelectedItem);
+        var videoSearch = Control<Button>(wizard, "SearchOpeningVideoButton");
+        picker.SelectedItem = youtube;
+        Assert.True(videoSearch.IsEnabled);
+        picker.SelectedItem = Control<ComboBoxItem>(wizard, "BilibiliOpeningVideoSource");
+        Assert.True(videoSearch.IsEnabled);
+        if (hasTrailer)
+            picker.SelectedItem = steam;
+
+        // Keep the homepage player out of the test. The assertions target the saved path and its binding.
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        Click(downloadRequested ? download : skipVideo);
         await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "merged library record");
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
         Assert.Equal("小说", saved.Title);
@@ -518,6 +613,35 @@ public sealed class DesktopApplicationTests
         Assert.Equal(8, saved.Rating);
         Assert.Equal("Drama", Assert.Single(saved.Tags));
         Assert.Equal("中文简介", desktop.Games.ReadDescription(saved.Id));
+        Assert.DoesNotContain(desktop.Model.Notifications, notification => notification.Message.Contains("已在游戏库中"));
+
+        if (scenario == SteamOpeningScenario.DownloadCancelled)
+        {
+            var downloadActivity = Assert.Single(desktop.Model.BackgroundActivities, activity => activity.Title.StartsWith("下载 Steam"));
+            Assert.True(downloadActivity.CancelCommand.CanExecute(null));
+            downloadActivity.CancelCommand.Execute(null);
+        }
+
+        await desktop.WaitUntilAsync(() => desktop.Model.BackgroundActivities.All(activity => !activity.Title.StartsWith("下载 Steam")),
+            "Steam download completed or stopped");
+        string? video = desktop.Games.FindOpeningVideo(saved.Id);
+        if (scenario == SteamOpeningScenario.DownloadTrailer)
+        {
+            Assert.EndsWith("opening.webm", video);
+            Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(video!));
+            Assert.Equal(video, desktop.Model.HomeOpeningVideoPath);
+        }
+        else
+        {
+            Assert.Null(video);
+            Assert.Null(desktop.Model.HomeOpeningVideoPath);
+        }
+
+        Assert.Equal(scenario == SteamOpeningScenario.DownloadFailed,
+            desktop.Model.Notifications.Any(notification => notification.Message.StartsWith("无法下载 Steam 片头视频")));
+        string pending = Path.Combine(desktop.Databases.Paths.MediaDirectory, "pending");
+        if (Directory.Exists(pending))
+            Assert.Empty(Directory.EnumerateFiles(pending));
     }, reply: async (request, token) =>
     {
         switch (request.RequestUri?.AbsolutePath)
@@ -529,14 +653,24 @@ public sealed class DesktopApplicationTests
                     if (filters[0].GetString() == "search")
                         return Json("""{"results":[{"id":"v17","title":"Novel","rating":90,"tags":[{"name":"Drama","spoiler":0}]}]}""");
                     if (filters[0].GetString() == "and")
-                        return Json("""{"results":[{"id":"v17"}]}""");
+                        return Json(scenario == SteamOpeningScenario.NoRelease ? """{"results":[]}""" : """{"results":[{"id":"v17"}]}""");
                     Assert.Equal("v17", filters[2].GetString());
                     return Json("""{"results":[{"screenshots":[{"thumbnail":"https://t.vndb.org/sf/cover.jpg"}]}]}""");
                 }
             case "/kana/release":
                 return Json("""{"results":[{"extlinks":[{"name":"steam","id":"123"}]}]}""");
-            case "/api/appdetails":
+            case "/api/appdetails" when scenario == SteamOpeningScenario.LookupFailed:
+            case "/trailer" when scenario == SteamOpeningScenario.DownloadFailed:
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            case "/api/appdetails" when scenario == SteamOpeningScenario.NoTrailer:
                 return Json("""{"123":{"success":true,"data":{}}}""");
+            case "/api/appdetails" when scenario != SteamOpeningScenario.NoRelease:
+                return Json("""{"123":{"success":true,"data":{"movies":[{"webm":{"max":"https://cdn.steam.example/trailer"}}]}}}""");
+            case "/trailer" when scenario == SteamOpeningScenario.DownloadTrailer:
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) };
+            case "/trailer" when scenario == SteamOpeningScenario.DownloadCancelled:
+                await Task.Delay(Timeout.Infinite, token);
+                throw new InvalidOperationException("Download should have been cancelled.");
             case "/v0/search/subjects":
                 return Json("""{"total":1,"data":[{"id":13,"name":"Novel","type":4,"rating":{"score":7},"images":{"common":"https://lain.bgm.tv/cover.jpg"}}]}""");
             case "/oauth/token":
@@ -842,6 +976,20 @@ public sealed class DesktopApplicationTests
     public Task RightClickSearchWritesBackToTheOriginalGame(bool downloadSucceeds) => RunAsync(async desktop =>
     {
         var original = Assert.Single(desktop.Model.LibraryGames, game => game.Title == "库内显示名").Game;
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = desktop.Databases.Paths.LibraryDatabase,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var writes = connection.CreateCommand();
+        writes.CommandText = """
+                             CREATE TABLE test_title_writes (game_id TEXT NOT NULL);
+                             CREATE TRIGGER test_record_title_write AFTER UPDATE OF title ON games BEGIN
+                                 INSERT INTO test_title_writes (game_id) VALUES (NEW.id);
+                             END;
+                             """;
+        writes.ExecuteNonQuery();
         var menu = await OpenGameMenuAsync(desktop, "库内显示名");
         var search = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "搜索游戏信息"));
         Assert.True(search.IsEnabled);
@@ -894,6 +1042,9 @@ public sealed class DesktopApplicationTests
         var saved = desktop.Databases.ReadLibraryGames(desktop.Cancellation);
         Assert.Equal(2, saved.Count);
         var updated = Assert.Single(saved, game => game.Id == original.Id);
+        writes.CommandText = "SELECT COUNT(*) FROM test_title_writes WHERE game_id = $id;";
+        writes.Parameters.AddWithValue("$id", original.Id);
+        Assert.Equal(1L, writes.ExecuteScalar());
         Assert.Equal("匹配到的游戏", updated.Title);
         Assert.Equal("v17", updated.VndbId);
         Assert.Equal("playing", updated.Status);

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -24,6 +25,7 @@ public partial class HomeView : UserControl
     private bool _paused;
     private bool _repeatPending;
     private CancellationTokenSource? _openingVideoStart;
+    private FileSystemWatcher? _openingVideoWatcher;
 
     public string? OpeningVideoPath
     {
@@ -58,7 +60,7 @@ public partial class HomeView : UserControl
     private void QueueOpeningVideo()
     {
         CancelOpeningVideoStart();
-        if (!IsLoaded || !IsVisible)
+        if (!IsLoaded || !IsVisible || OpeningVideoPath is null)
             return;
 
         var request = new CancellationTokenSource();
@@ -98,12 +100,74 @@ public partial class HomeView : UserControl
         request?.Cancel();
     }
 
+    private void UpdateOpeningVideoWatcher()
+    {
+        StopOpeningVideoWatcher();
+        if (!IsLoaded || OpeningVideoPath is not { } path)
+            return;
+
+        try
+        {
+            var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+            {
+                NotifyFilter = NotifyFilters.FileName
+            };
+            _openingVideoWatcher = watcher;
+            watcher.Deleted += (_, _) => QueueCheck();
+            watcher.Renamed += (_, _) => QueueCheck();
+            watcher.Error += (_, _) => QueueCheck();
+            watcher.EnableRaisingEvents = true;
+
+            void QueueCheck() => Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_openingVideoWatcher, watcher))
+                    CheckOpeningVideo(path);
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or Win32Exception)
+        {
+            StopOpeningVideoWatcher();
+            Trace.TraceWarning($"无法监视 OP 视频文件：{error.Message}");
+        }
+
+        // Catch deletions between resolving the path and starting the watcher.
+        Dispatcher.UIThread.Post(() => CheckOpeningVideo(path));
+    }
+
+    private void StopOpeningVideoWatcher()
+    {
+        var watcher = _openingVideoWatcher;
+        _openingVideoWatcher = null;
+        watcher?.Dispose();
+    }
+
+    private bool CheckOpeningVideo(string path)
+    {
+        if (!this.IsAttachedToVisualTree() || OpeningVideoPath != path || DataContext is not MainViewModel viewModel)
+            return false;
+
+        try
+        {
+            _ = File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            viewModel.ReportMissingHomeOpeningVideo(path);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning($"无法检查 OP 视频文件：{error.Message}");
+            return false;
+        }
+    }
+
     private void PlayVideo(string path, MainViewModel viewModel)
     {
         try
         {
-            if (!File.Exists(path))
-                throw new FileNotFoundException("原视频文件已移动或删除。");
+            _ = File.GetAttributes(path);
 
             var playback = new HomeVideoPlayback(viewModel.IsHomeVideoMuted);
             _playback = playback;
@@ -116,6 +180,11 @@ public partial class HomeView : UserControl
             SetPlaybackAction("暂停", showPauseIcon: true);
             UpdateMuteButton(viewModel.IsHomeVideoMuted);
             _frameTimer.Start();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException
+                                      && path == viewModel.HomeOpeningVideoPath)
+        {
+            viewModel.ReportMissingHomeOpeningVideo(path);
         }
         catch (Exception error)
         {
@@ -224,6 +293,9 @@ public partial class HomeView : UserControl
         if (!ReferenceEquals(_playback, playback))
             return;
 
+        if (OpeningVideoPath is { } path && CheckOpeningVideo(path))
+            return;
+
         StopPlayback();
         if (DataContext is MainViewModel viewModel)
             viewModel.Notify(error);
@@ -277,6 +349,7 @@ public partial class HomeView : UserControl
         if (change.Property == OpeningVideoPathProperty)
         {
             StopPlayback();
+            UpdateOpeningVideoWatcher();
             QueueOpeningVideo();
         }
         else if (change.Property == IsVisibleProperty)
@@ -291,6 +364,7 @@ public partial class HomeView : UserControl
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
+        UpdateOpeningVideoWatcher();
         QueueOpeningVideo();
     }
 
@@ -305,6 +379,7 @@ public partial class HomeView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        StopOpeningVideoWatcher();
         StopPlayback();
         base.OnDetachedFromVisualTree(e);
     }

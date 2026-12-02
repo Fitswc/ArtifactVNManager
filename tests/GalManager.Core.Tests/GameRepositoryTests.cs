@@ -153,6 +153,82 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void RemovingOpeningVideosFallsBackToRemainingFilesWithoutChangingTheGame()
+    {
+        var repository = Initialize();
+        var draft = new GameDraft("片头测试");
+        string id = repository.Add(draft);
+        string game = Path.Combine(Paths.RootDirectory, "games", id);
+        string media = Directory.CreateDirectory(Path.Combine(game, "medias")).FullName;
+        string current = Path.Combine(media, "opening.mp4");
+        string oldSteam = Path.Combine(media, "00000000000000000000000000000001.ts");
+        string legacy = Path.Combine(game, "opening.mp4");
+        File.WriteAllBytes(current, [1]);
+        File.WriteAllBytes(oldSteam, [2]);
+        File.WriteAllBytes(legacy, [3]);
+
+        Assert.Equal(current, repository.FindOpeningVideo(id));
+        File.Delete(current);
+        Assert.Equal(oldSteam, repository.FindOpeningVideo(id));
+        File.Delete(oldSteam);
+        Assert.Equal(legacy, repository.FindOpeningVideo(id));
+        File.Delete(legacy);
+        Assert.Null(repository.FindOpeningVideo(id));
+        Assert.Equal(draft, repository.ReadForEdit(id));
+    }
+
+    [Theory]
+    [InlineData(".mp4")]
+    [InlineData(".webm")]
+    [InlineData(".ts")]
+    public void StoresOpeningVideoWithoutOverwritingTheExistingFile(string extension)
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("片头测试"));
+        string source = Path.Combine(Paths.RootDirectory, $"download{extension}");
+        string stored = Path.Combine(Paths.RootDirectory, "games", id, "medias", $"opening{extension}");
+        File.WriteAllBytes(source, [1, 2, 3]);
+
+        Assert.True(repository.TryStoreOpeningVideo(id, source));
+        Assert.Equal(stored, repository.FindOpeningVideo(id));
+        Assert.False(File.Exists(source));
+
+        File.WriteAllBytes(source, [4]);
+        Assert.False(repository.TryStoreOpeningVideo(id, source));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(stored));
+        Assert.True(File.Exists(source));
+    }
+
+    [Theory]
+    [InlineData(".mp4", 0)]
+    [InlineData(".mkv", 1)]
+    public void RejectsEmptyOrUnsupportedOpeningVideoWithoutChangingGameFiles(string extension, int size)
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("片头测试"));
+        string source = Path.Combine(Paths.RootDirectory, $"download{extension}");
+        File.WriteAllBytes(source, new byte[size]);
+
+        Assert.Throws<InvalidDataException>(() => repository.TryStoreOpeningVideo(id, source));
+        Assert.Null(repository.FindOpeningVideo(id));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "games", id, "medias")));
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public void LateOpeningVideoDownloadDoesNotRecreateRemovedGameDirectory()
+    {
+        var repository = Initialize();
+        string id = repository.Add(new GameDraft("片头测试"));
+        string source = Path.Combine(Paths.RootDirectory, "download.mp4");
+
+        Assert.Null(repository.Remove(id));
+        File.WriteAllBytes(source, [1]);
+        Assert.False(repository.TryStoreOpeningVideo(id, source));
+        Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "games", id)));
+    }
+
+    [Fact]
     public void FailedMetadataWriteRestoresThePreviousCoverAndLibraryRecord()
     {
         var repository = Initialize();
