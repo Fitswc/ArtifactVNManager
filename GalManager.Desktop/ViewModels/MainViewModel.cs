@@ -641,30 +641,63 @@ public sealed partial class MainViewModel : ViewModelBase
         CancellationTokenSource cancellation, bool showActivity = true) =>
         RunBackgroundAsync($"Downloading image · {scraper.Name}", token => scraper.DownloadImageAsync(address, original, token), cancellation, showActivity);
 
-    // Portrait bytes are immutable, so they survive the Image control disposing its bitmap when the
-    // details page unloads. Without this every re-entry re-downloaded all character art.
+    // Portraits are cached under games/{id}/cache/portraits so they survive restarts; the dictionary
+    // only saves the disk read within one session.
     private readonly Dictionary<string, byte[]> _portraitBytes = [];
 
-    internal async Task<Bitmap?> LoadCharacterPortraitAsync(Uri address, int width, CancellationTokenSource cancellation)
+    internal async Task<Bitmap?> LoadCharacterPortraitAsync(string gameId, Uri address, int width,
+        CancellationTokenSource cancellation)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
-        string key = address.AbsoluteUri;
+        string path = CharacterPortraitPath(gameId, address);
         byte[]? bytes;
         lock (_portraitBytes)
-            _portraitBytes.TryGetValue(key, out bytes);
+            _portraitBytes.TryGetValue(path, out bytes);
+
+        if (bytes is null)
+        {
+            try
+            {
+                bytes = await File.ReadAllBytesAsync(path, request.Token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                bytes = null;
+            }
+        }
 
         if (bytes is null)
         {
             bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, request.Token);
-            lock (_portraitBytes)
+            try
             {
-                if (_portraitBytes.Count >= 128)
-                    _portraitBytes.Clear();
-                _portraitBytes[key] = bytes;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllBytesAsync(path, bytes, request.Token);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+#if DEBUG
+                Trace.TraceWarning($"Failed to cache character portrait: {error.Message}");
+#endif
             }
         }
 
+        lock (_portraitBytes)
+        {
+            if (_portraitBytes.Count >= 128)
+                _portraitBytes.Clear();
+            _portraitBytes[path] = bytes;
+        }
+
         return await ScraperCover.DecodeAsync(bytes, width, request.Token);
+    }
+
+    private string CharacterPortraitPath(string gameId, Uri address)
+    {
+        string hash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address.AbsoluteUri)));
+        return Path.Combine(_databases.Paths.RootDirectory, "games", gameId, "cache", "portraits",
+            hash[..32] + ".img");
     }
 
     internal async Task<(byte[] Bytes, Bitmap Preview)?> LoadScraperCoverAsync(IMetadataScraper scraper, ScrapedGame game, int width,
