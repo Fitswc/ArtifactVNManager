@@ -1,0 +1,89 @@
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Threading;
+using ArtifactVNManager.ViewModels;
+
+namespace ArtifactVNManager.Views;
+
+public partial class MainWindow
+{
+    private const uint GetClientAreaAnimation = 0x1042;
+
+    // Fluent 2 durationFast and curveDecelerateMid.
+    private readonly CrossFade _pageEntrance = new(TimeSpan.FromMilliseconds(150))
+    {
+        FadeInEasing = new SplineEasing(0, 0, 0, 1),
+        FillMode = FillMode.None
+    };
+
+    private MainViewModel? _navigationModel;
+    private CancellationTokenSource? _pageTransition;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        ObserveNavigation(DataContext as MainViewModel);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ObserveNavigation(null);
+        base.OnClosed(e);
+    }
+
+    private void ObserveNavigation(MainViewModel? model)
+    {
+        if (_navigationModel is { } previous)
+            previous.PropertyChanged -= OnNavigationChanged;
+
+        _pageTransition?.Cancel();
+        _navigationModel = model;
+        if (model is not null)
+            model.PropertyChanged += OnNavigationChanged;
+    }
+
+    private void OnNavigationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!IsVisible || e.PropertyName is not (nameof(MainViewModel.SelectedPage) or nameof(MainViewModel.GameDetails)))
+            return;
+
+        _pageTransition?.Cancel();
+        var request = new CancellationTokenSource();
+        _pageTransition = request;
+        _ = AnimateIncomingPageAsync(request);
+    }
+
+    private async Task AnimateIncomingPageAsync(CancellationTokenSource request)
+    {
+        try
+        {
+            // Opening details can change both navigation properties in the same dispatcher turn.
+            await Dispatcher.Yield(DispatcherPriority.Normal);
+            if (request.IsCancellationRequested || !IsVisible || !PageAnimationsEnabled())
+                return;
+
+            await _pageEntrance.Start(null, PageContentHost, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_pageTransition, request))
+                _pageTransition = null;
+            request.Dispose();
+        }
+    }
+
+    internal static bool PageAnimationsEnabled() => !OperatingSystem.IsWindows()
+        || !SystemParametersInfoW(GetClientAreaAnimation, 0, out bool enabled, 0) || enabled;
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoW(uint action, uint parameter, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
+}

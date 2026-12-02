@@ -444,328 +444,330 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Column="1" IsVisible="{Binding ShowsStandardPage}" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
-                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-            <Grid RowDefinitions="Auto,*,Auto" Margin="0,0,0,16">
-                <TextBlock Text="{Binding PageTitle}" IsVisible="{Binding !IsLibrary}"
-                           Classes="pageTitle" VerticalAlignment="Center" Margin="24,18,24,16" TextTrimming="CharacterEllipsis" />
+        <Grid x:Name="PageContentHost" Grid.Column="1">
+            <Border IsVisible="{Binding ShowsStandardPage}" Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}"
+                    Background="{DynamicResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Grid RowDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+                    <TextBlock Text="{Binding PageTitle}" IsVisible="{Binding !IsLibrary}"
+                               Classes="pageTitle" VerticalAlignment="Center" Margin="24,18,24,16" TextTrimming="CharacterEllipsis" />
 
-                <StackPanel IsVisible="{Binding IsLibrary}">
-                    <Border MinHeight="68" Padding="24,12">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" VerticalAlignment="Center">
-                            <TextBlock Text="游戏" Classes="pageTitle" VerticalAlignment="Center" />
-                            <Border Grid.Column="1" IsEnabled="{Binding IsReady}">
-                                <WrapPanel x:Name="LibraryCommands" HorizontalAlignment="Right"
-                                           VerticalAlignment="Center">
-                                    <Grid x:Name="LibrarySearchSlot" Classes="librarySearchSlot"
-                                          ClipToBounds="True" VerticalAlignment="Center">
-                                        <Button x:Name="LibrarySearchButton" Classes="libraryAction quiet"
-                                                HorizontalAlignment="Right"
-                                                Click="OpenLibrarySearch" AutomationProperties.Name="搜索">
+                    <StackPanel IsVisible="{Binding IsLibrary}">
+                        <Border MinHeight="68" Padding="24,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" VerticalAlignment="Center">
+                                <TextBlock Text="游戏" Classes="pageTitle" VerticalAlignment="Center" />
+                                <Border Grid.Column="1" IsEnabled="{Binding IsReady}">
+                                    <WrapPanel x:Name="LibraryCommands" HorizontalAlignment="Right"
+                                               VerticalAlignment="Center">
+                                        <Grid x:Name="LibrarySearchSlot" Classes="librarySearchSlot"
+                                              ClipToBounds="True" VerticalAlignment="Center">
+                                            <Button x:Name="LibrarySearchButton" Classes="libraryAction quiet"
+                                                    HorizontalAlignment="Right"
+                                                    Click="OpenLibrarySearch" AutomationProperties.Name="搜索">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconSearchRegular}" />
+                                                    <TextBlock Text="搜索" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <TextBox x:Name="LibrarySearchBox" IsVisible="False" Opacity="0" MinHeight="34"
+                                                     IsHitTestVisible="False" IsTabStop="False"
+                                                     PlaceholderText="搜索游戏库" Text="{Binding SearchText, Mode=TwoWay}"
+                                                     KeyDown="HandleLibrarySearchKey" AutomationProperties.Name="搜索游戏库">
+                                                <TextBox.InnerRightContent>
+                                                    <Button x:Name="LibrarySearchCloseButton" Classes="quiet" Padding="5"
+                                                            Click="CloseLibrarySearch" ToolTip.Tip="关闭搜索"
+                                                            AutomationProperties.Name="关闭搜索">
+                                                        <PathIcon Data="{DynamicResource FluentIconDismissRegular}" Width="14" Height="14" />
+                                                    </Button>
+                                                </TextBox.InnerRightContent>
+                                            </TextBox>
+                                        </Grid>
+                                        <Button Classes="libraryAction quiet" Classes.libraryActive="{Binding IsLibraryFiltered}"
+                                                AutomationProperties.Name="过滤">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconSearchRegular}" />
-                                                <TextBlock Text="搜索" VerticalAlignment="Center" />
+                                                <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFilterRegular}" />
+                                                <TextBlock Text="过滤" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Button.Flyout>
+                                                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="PopulateLibraryFilters">
+                                                    <MenuItem Header="全部游戏" ToggleType="Radio" GroupName="LibraryFilter"
+                                                              Command="{Binding SetLibraryFilterCommand}"
+                                                              CommandParameter="{x:Static vm:LibraryInstallationFilter.All}"
+                                                              IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.All}}" />
+                                                    <MenuItem Header="已安装" ToggleType="Radio" GroupName="LibraryFilter"
+                                                              Command="{Binding SetLibraryFilterCommand}"
+                                                              CommandParameter="{x:Static vm:LibraryInstallationFilter.Installed}"
+                                                              IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.Installed}}" />
+                                                    <MenuItem Header="未安装" ToggleType="Radio" GroupName="LibraryFilter"
+                                                              Command="{Binding SetLibraryFilterCommand}"
+                                                              CommandParameter="{x:Static vm:LibraryInstallationFilter.NotInstalled}"
+                                                              IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.NotInstalled}}" />
+                                                    <MenuItem Header="路径失效" ToggleType="Radio" GroupName="LibraryFilter"
+                                                              Command="{Binding SetLibraryFilterCommand}"
+                                                              CommandParameter="{x:Static vm:LibraryInstallationFilter.MissingPath}"
+                                                              IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.MissingPath}}" />
+                                                    <Separator />
+                                                    <MenuItem x:Name="LibraryStatusFilter" Header="游玩状态" />
+                                                    <MenuItem x:Name="LibraryRatingFilter" Header="评分" />
+                                                    <MenuItem x:Name="LibraryTagFilter" Header="标签" />
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                        <Button Classes="libraryAction accent" AutomationProperties.Name="添加游戏" Click="AddGame">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconAddRegular}" />
+                                                <TextBlock Text="添加游戏" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
-                                        <TextBox x:Name="LibrarySearchBox" IsVisible="False" Opacity="0" MinHeight="34"
-                                                 IsHitTestVisible="False" IsTabStop="False"
-                                                 PlaceholderText="搜索游戏库" Text="{Binding SearchText, Mode=TwoWay}"
-                                                 KeyDown="HandleLibrarySearchKey" AutomationProperties.Name="搜索游戏库">
-                                            <TextBox.InnerRightContent>
-                                                <Button x:Name="LibrarySearchCloseButton" Classes="quiet" Padding="5"
-                                                        Click="CloseLibrarySearch" ToolTip.Tip="关闭搜索"
-                                                        AutomationProperties.Name="关闭搜索">
-                                                    <PathIcon Data="{DynamicResource FluentIconDismissRegular}" Width="14" Height="14" />
-                                                </Button>
-                                            </TextBox.InnerRightContent>
-                                        </TextBox>
-                                    </Grid>
-                                    <Button Classes="libraryAction quiet" Classes.libraryActive="{Binding IsLibraryFiltered}"
-                                            AutomationProperties.Name="过滤">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFilterRegular}" />
-                                            <TextBlock Text="过滤" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <Button.Flyout>
-                                            <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="PopulateLibraryFilters">
-                                                <MenuItem Header="全部游戏" ToggleType="Radio" GroupName="LibraryFilter"
-                                                          Command="{Binding SetLibraryFilterCommand}"
-                                                          CommandParameter="{x:Static vm:LibraryInstallationFilter.All}"
-                                                          IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.All}}" />
-                                                <MenuItem Header="已安装" ToggleType="Radio" GroupName="LibraryFilter"
-                                                          Command="{Binding SetLibraryFilterCommand}"
-                                                          CommandParameter="{x:Static vm:LibraryInstallationFilter.Installed}"
-                                                          IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.Installed}}" />
-                                                <MenuItem Header="未安装" ToggleType="Radio" GroupName="LibraryFilter"
-                                                          Command="{Binding SetLibraryFilterCommand}"
-                                                          CommandParameter="{x:Static vm:LibraryInstallationFilter.NotInstalled}"
-                                                          IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.NotInstalled}}" />
-                                                <MenuItem Header="路径失效" ToggleType="Radio" GroupName="LibraryFilter"
-                                                          Command="{Binding SetLibraryFilterCommand}"
-                                                          CommandParameter="{x:Static vm:LibraryInstallationFilter.MissingPath}"
-                                                          IsChecked="{Binding LibraryFilter, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibraryInstallationFilter.MissingPath}}" />
-                                                <Separator />
-                                                <MenuItem x:Name="LibraryStatusFilter" Header="游玩状态" />
-                                                <MenuItem x:Name="LibraryRatingFilter" Header="评分" />
-                                                <MenuItem x:Name="LibraryTagFilter" Header="标签" />
-                                            </MenuFlyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                    <Button Classes="libraryAction accent" AutomationProperties.Name="添加游戏" Click="AddGame">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconAddRegular}" />
-                                            <TextBlock Text="添加游戏" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Classes="libraryAction quiet" Classes.libraryActive="{Binding IsLibrarySorted}"
-                                            AutomationProperties.Name="排序">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconArrowSortRegular}" />
-                                            <TextBlock Text="排序" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <Button.Flyout>
-                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                                <MenuItem Header="最近活动" ToggleType="Radio" GroupName="LibrarySort"
-                                                          Command="{Binding SetLibrarySortCommand}"
-                                                          CommandParameter="{x:Static vm:LibrarySortOrder.Recent}"
-                                                          IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Recent}}" />
-                                                <MenuItem Header="名称" ToggleType="Radio" GroupName="LibrarySort"
-                                                          Command="{Binding SetLibrarySortCommand}"
-                                                          CommandParameter="{x:Static vm:LibrarySortOrder.Title}"
-                                                          IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Title}}" />
-                                                <MenuItem Header="最近添加" ToggleType="Radio" GroupName="LibrarySort"
-                                                          Command="{Binding SetLibrarySortCommand}"
-                                                          CommandParameter="{x:Static vm:LibrarySortOrder.Added}"
-                                                          IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Added}}" />
-                                                <MenuItem Header="评分从高到低" ToggleType="Radio" GroupName="LibrarySort"
-                                                          Command="{Binding SetLibrarySortCommand}"
-                                                          CommandParameter="{x:Static vm:LibrarySortOrder.Rating}"
-                                                          IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Rating}}" />
-                                            </MenuFlyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                    <Button Classes="libraryAction quiet" AutomationProperties.Name="更多操作" ToolTip.Tip="更多操作">
-                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconMoreHorizontalRegular}" />
-                                        <Button.Flyout>
-                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                                <MenuItem Header="批量扫描游戏…" Click="ScanLibrary">
-                                                    <MenuItem.Icon>
-                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFolderOpenRegular}"
-                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
-                                                    </MenuItem.Icon>
-                                                </MenuItem>
-                                                <MenuItem Header="刷新游戏库" Click="RefreshLibrary" />
-                                                <MenuItem Header="批量管理" Click="BeginLibraryBatch">
-                                                    <MenuItem.Icon>
-                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconTaskListSquareLtrRegular}"
-                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
-                                                    </MenuItem.Icon>
-                                                </MenuItem>
-                                                <Separator />
-                                                <MenuItem Header="列表视图" ToggleType="CheckBox"
-                                                          IsChecked="{Binding IsLibraryListView, Mode=OneWay}"
-                                                          Command="{Binding ToggleLibraryListViewCommand}" />
-                                                <MenuItem Header="显示游玩状态" ToggleType="CheckBox"
-                                                          IsChecked="{Binding ShowLibraryPlayStatus, Mode=TwoWay}"
-                                                          IsEnabled="{Binding !IsLibraryListView}">
-                                                    <MenuItem.Icon>
-                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconEyeRegular}"
-                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
-                                                    </MenuItem.Icon>
-                                                </MenuItem>
-                                                <MenuItem Header="显示非本地游戏标记" ToggleType="CheckBox"
-                                                          IsChecked="{Binding DistinguishNonLocalGames, Mode=TwoWay}"
-                                                          IsEnabled="{Binding !IsLibraryListView}">
-                                                    <MenuItem.Icon>
-                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconCloudRegular}"
-                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
-                                                    </MenuItem.Icon>
-                                                </MenuItem>
-                                                <MenuItem Header="显示非本地游戏" ToggleType="CheckBox"
-                                                          IsChecked="{Binding ShowNonLocalGames, Mode=TwoWay}">
-                                                    <MenuItem.Icon>
-                                                        <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFilterRegular}"
-                                                                  Foreground="{Binding $parent[MenuItem].Foreground}" />
-                                                    </MenuItem.Icon>
-                                                </MenuItem>
-                                            </MenuFlyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                </WrapPanel>
-                            </Border>
-                        </Grid>
-                    </Border>
-                    <StackPanel x:Name="LibraryBatchActions" IsVisible="{Binding IsLibraryBatchMode}"
-                                Margin="24,8,24,0"
-                                Orientation="Horizontal" Spacing="10">
-                        <TextBlock x:Name="LibraryBatchCount" VerticalAlignment="Center" Text="已选 0 项"
-                                   AutomationProperties.LiveSetting="Polite" />
-                        <Button x:Name="LibraryBatchSelectAll" Classes="libraryAction" Content="全选"
-                                Click="SelectAllLibraryGames" />
-                        <Button x:Name="LibraryBatchSelectNone" Classes="libraryAction" Content="全不选"
-                                Click="ClearLibrarySelection" IsEnabled="False" />
-                        <Button x:Name="LibraryBatchEdit" Classes="libraryAction" Content="修改游戏信息"
-                                Click="EditSelectedGame" IsEnabled="False" />
-                        <Button x:Name="LibraryBatchRemove" Classes="libraryAction danger" Content="从库中移除"
-                                Click="RemoveSelectedGames" IsEnabled="False" />
-                        <Button Classes="libraryAction" Content="完成" Click="EndLibraryBatch" />
-                    </StackPanel>
-                </StackPanel>
-
-                <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}" Margin="24,12,24,0" RowDefinitions="Auto,*">
-                    <Border Grid.Row="1" VerticalAlignment="Top"
-                            MinHeight="196" Classes="surfaceCard" Padding="24">
-                        <!-- Same as the home page: don't show "empty" until the library has loaded. -->
-                        <Border.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="IsReady" />
-                                <Binding Path="!HasDisplayedGames" />
-                            </MultiBinding>
-                        </Border.IsVisible>
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                            <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="24" Height="24"
-                                      HorizontalAlignment="Center"
-                                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <TextBlock Text="{Binding EmptyTitle}" Classes="sectionTitle" TextWrapping="Wrap" TextAlignment="Center" />
-                            <TextBlock Text="{Binding EmptyDescription}" Classes="secondary" TextWrapping="Wrap"
-                                       TextAlignment="Center" />
+                                        <Button Classes="libraryAction quiet" Classes.libraryActive="{Binding IsLibrarySorted}"
+                                                AutomationProperties.Name="排序">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconArrowSortRegular}" />
+                                                <TextBlock Text="排序" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Button.Flyout>
+                                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                    <MenuItem Header="最近活动" ToggleType="Radio" GroupName="LibrarySort"
+                                                              Command="{Binding SetLibrarySortCommand}"
+                                                              CommandParameter="{x:Static vm:LibrarySortOrder.Recent}"
+                                                              IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Recent}}" />
+                                                    <MenuItem Header="名称" ToggleType="Radio" GroupName="LibrarySort"
+                                                              Command="{Binding SetLibrarySortCommand}"
+                                                              CommandParameter="{x:Static vm:LibrarySortOrder.Title}"
+                                                              IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Title}}" />
+                                                    <MenuItem Header="最近添加" ToggleType="Radio" GroupName="LibrarySort"
+                                                              Command="{Binding SetLibrarySortCommand}"
+                                                              CommandParameter="{x:Static vm:LibrarySortOrder.Added}"
+                                                              IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Added}}" />
+                                                    <MenuItem Header="评分从高到低" ToggleType="Radio" GroupName="LibrarySort"
+                                                              Command="{Binding SetLibrarySortCommand}"
+                                                              CommandParameter="{x:Static vm:LibrarySortOrder.Rating}"
+                                                              IsChecked="{Binding LibrarySort, Mode=OneWay, Converter={StaticResource LibraryChoiceIsSelected}, ConverterParameter={x:Static vm:LibrarySortOrder.Rating}}" />
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                        <Button Classes="libraryAction quiet" AutomationProperties.Name="更多操作" ToolTip.Tip="更多操作">
+                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconMoreHorizontalRegular}" />
+                                            <Button.Flyout>
+                                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                    <MenuItem Header="批量扫描游戏…" Click="ScanLibrary">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFolderOpenRegular}"
+                                                                      Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="刷新游戏库" Click="RefreshLibrary" />
+                                                    <MenuItem Header="批量管理" Click="BeginLibraryBatch">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconTaskListSquareLtrRegular}"
+                                                                      Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <Separator />
+                                                    <MenuItem Header="列表视图" ToggleType="CheckBox"
+                                                              IsChecked="{Binding IsLibraryListView, Mode=OneWay}"
+                                                              Command="{Binding ToggleLibraryListViewCommand}" />
+                                                    <MenuItem Header="显示游玩状态" ToggleType="CheckBox"
+                                                              IsChecked="{Binding ShowLibraryPlayStatus, Mode=TwoWay}"
+                                                              IsEnabled="{Binding !IsLibraryListView}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconEyeRegular}"
+                                                                      Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="显示非本地游戏标记" ToggleType="CheckBox"
+                                                              IsChecked="{Binding DistinguishNonLocalGames, Mode=TwoWay}"
+                                                              IsEnabled="{Binding !IsLibraryListView}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconCloudRegular}"
+                                                                      Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="显示非本地游戏" ToggleType="CheckBox"
+                                                              IsChecked="{Binding ShowNonLocalGames, Mode=TwoWay}">
+                                                        <MenuItem.Icon>
+                                                            <PathIcon Classes="actionIcon" Data="{DynamicResource FluentIconFilterRegular}"
+                                                                      Foreground="{Binding $parent[MenuItem].Foreground}" />
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </WrapPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <StackPanel x:Name="LibraryBatchActions" IsVisible="{Binding IsLibraryBatchMode}"
+                                    Margin="24,8,24,0"
+                                    Orientation="Horizontal" Spacing="10">
+                            <TextBlock x:Name="LibraryBatchCount" VerticalAlignment="Center" Text="已选 0 项"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <Button x:Name="LibraryBatchSelectAll" Classes="libraryAction" Content="全选"
+                                    Click="SelectAllLibraryGames" />
+                            <Button x:Name="LibraryBatchSelectNone" Classes="libraryAction" Content="全不选"
+                                    Click="ClearLibrarySelection" IsEnabled="False" />
+                            <Button x:Name="LibraryBatchEdit" Classes="libraryAction" Content="修改游戏信息"
+                                    Click="EditSelectedGame" IsEnabled="False" />
+                            <Button x:Name="LibraryBatchRemove" Classes="libraryAction danger" Content="从库中移除"
+                                    Click="RemoveSelectedGames" IsEnabled="False" />
+                            <Button Classes="libraryAction" Content="完成" Click="EndLibraryBatch" />
                         </StackPanel>
-                    </Border>
-                    <Panel IsVisible="{Binding HasDisplayedGames}">
-                        <Border x:Name="LibraryListHeader" IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4"
-                                Classes.batchMode="{Binding IsLibraryBatchMode}"
-                                Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
-                            <Grid ColumnDefinitions="34,1.7*,*,68,70,56,84" ColumnSpacing="10">
-                                <TextBlock Text="封面" Classes="secondary" TextAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="游戏" Classes="secondary" />
-                                <TextBlock Grid.Column="2" Text="开发商" Classes="secondary" />
-                                <TextBlock Grid.Column="3" Text="游玩状态" Classes="secondary" />
-                                <TextBlock Grid.Column="4" Text="安装状态" Classes="secondary" />
-                                <TextBlock Grid.Column="5" Text="评分" Classes="secondary" TextAlignment="Right" />
-                                <TextBlock Grid.Column="6" Text="是否在本地" Classes="secondary" TextAlignment="Right" />
-                            </Grid>
-                        </Border>
-                    </Panel>
-                    <ListBox Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
-                             Tapped="OpenGameDetailsFromPointer" KeyDown="OpenGameDetailsFromKeyboard"
-                             IsVisible="{Binding HasDisplayedGames}"
-                             ItemContainerTheme="{StaticResource LibraryCoverItem}"
-                             Classes.listView="{Binding IsLibraryListView}"
-                             Classes.batchMode="{Binding IsLibraryBatchMode}"
-                             SelectedItem="{Binding SelectedLibraryGame, Mode=TwoWay}"
-                             SelectionChanged="UpdateLibraryBatchActions" ContextRequested="OpenGameContextMenu"
-                             Background="Transparent" BorderThickness="0" Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="游戏库">
-                        <ListBox.Styles>
-                            <Style Selector="ListBoxItem:pointerover Border.coverOutline">
-                                <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-                            </Style>
-                            <Style Selector="ListBoxItem:focus-visible Border.coverOutline">
-                                <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                            </Style>
-                            <Style Selector="ListBoxItem:pointerover Border.libraryListRow">
-                                <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                            </Style>
-                            <Style Selector="ListBoxItem:focus-visible Border.libraryListRow">
-                                <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                            </Style>
-                        </ListBox.Styles>
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <views:LibraryItemsPanel
-                                    IsListView="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).IsLibraryListView}" />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                    </ListBox>
-                </Grid>
+                    </StackPanel>
 
-                <TextBlock Grid.Row="1" Text="{Binding PageMessage}" Classes="secondary"
-                           IsVisible="{Binding IsOtherPage}"
-                           TextWrapping="Wrap" Margin="24,0,24,0" />
-                <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettings}" HorizontalScrollBarVisibility="Disabled"
-                              Margin="24,0,24,0">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Left" Spacing="20" Margin="0,0,0,12">
-                        <Border Classes="surfaceCard" Padding="16">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
-                                <TextBlock Text="界面主题" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <ComboBox Grid.Column="1" MinWidth="136" ItemsSource="{Binding ThemeOptions}"
-                                          SelectedItem="{Binding SelectedTheme}" IsEnabled="{Binding CanChooseTheme}"
-                                          AutomationProperties.Name="界面主题">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:ThemeOption">
-                                            <TextBlock Text="{Binding Label}" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                            </Grid>
-                        </Border>
-                        <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
-                                    <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Content="打开来源配置"
-                                            Command="{Binding OpenScrapersConfigCommand}" />
-                                </Grid>
-                                <TextBlock Text="VNDB API Token" FontWeight="SemiBold" />
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                    <TextBox Text="{Binding VndbTokenInput, Mode=TwoWay}" PasswordChar="●"
-                                             PlaceholderText="输入带有 listread 权限的 Token"
-                                             AutomationProperties.Name="VNDB API Token" />
-                                    <Button Grid.Column="1" Content="保存" Command="{Binding SaveVndbTokenCommand}" />
-                                </Grid>
-                                <TextBlock Classes="secondary" TextWrapping="Wrap"
-                                           Text="用于从 VNDB 下载游玩状态和个人评分。留空保存可移除 Token。" />
-                                <TextBlock Classes="secondary" Text="{Binding VndbTokenNotice}"
-                                           AutomationProperties.LiveSetting="Polite" />
+                    <Grid Grid.Row="1" IsVisible="{Binding IsLibrary}" Margin="24,12,24,0" RowDefinitions="Auto,*">
+                        <Border Grid.Row="1" VerticalAlignment="Top"
+                                MinHeight="196" Classes="surfaceCard" Padding="24">
+                            <!-- Same as the home page: don't show "empty" until the library has loaded. -->
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="IsReady" />
+                                    <Binding Path="!HasDisplayedGames" />
+                                </MultiBinding>
+                            </Border.IsVisible>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                                <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="24" Height="24"
+                                          HorizontalAlignment="Center"
+                                          Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{Binding EmptyTitle}" Classes="sectionTitle" TextWrapping="Wrap" TextAlignment="Center" />
+                                <TextBlock Text="{Binding EmptyDescription}" Classes="secondary" TextWrapping="Wrap"
+                                           TextAlignment="Center" />
                             </StackPanel>
                         </Border>
-                        <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
-                            <TextBlock Text="插件管理" Classes="sectionTitle" />
-                            <ItemsControl ItemsSource="{Binding PluginOptions}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:PluginOption">
-                                        <Border Classes="surfaceCard" Padding="16" Margin="0,0,0,8">
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                                                <StackPanel Spacing="4" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{Binding Info.Description}" Classes="secondary"
-                                                               TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <ToggleSwitch Grid.Column="1"
-                                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                                              IsEnabled="{Binding !IsChanging}" OnContent=""
-                                                              OffContent=""
-                                                              AutomationProperties.Name="{Binding Info.Name}" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
+                        <Panel IsVisible="{Binding HasDisplayedGames}">
+                            <Border x:Name="LibraryListHeader" IsVisible="{Binding IsLibraryListView}" Margin="0,0,0,4"
+                                    Classes.batchMode="{Binding IsLibraryBatchMode}"
+                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}" CornerRadius="4">
+                                <Grid ColumnDefinitions="34,1.7*,*,68,70,56,84" ColumnSpacing="10">
+                                    <TextBlock Text="封面" Classes="secondary" TextAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="游戏" Classes="secondary" />
+                                    <TextBlock Grid.Column="2" Text="开发商" Classes="secondary" />
+                                    <TextBlock Grid.Column="3" Text="游玩状态" Classes="secondary" />
+                                    <TextBlock Grid.Column="4" Text="安装状态" Classes="secondary" />
+                                    <TextBlock Grid.Column="5" Text="评分" Classes="secondary" TextAlignment="Right" />
+                                    <TextBlock Grid.Column="6" Text="是否在本地" Classes="secondary" TextAlignment="Right" />
+                                </Grid>
+                            </Border>
+                        </Panel>
+                        <ListBox Grid.Row="1" x:Name="LibraryGrid" ItemsSource="{Binding DisplayedGames}"
+                                 Tapped="OpenGameDetailsFromPointer" KeyDown="OpenGameDetailsFromKeyboard"
+                                 IsVisible="{Binding HasDisplayedGames}"
+                                 ItemContainerTheme="{StaticResource LibraryCoverItem}"
+                                 Classes.listView="{Binding IsLibraryListView}"
+                                 Classes.batchMode="{Binding IsLibraryBatchMode}"
+                                 SelectedItem="{Binding SelectedLibraryGame, Mode=TwoWay}"
+                                 SelectionChanged="UpdateLibraryBatchActions" ContextRequested="OpenGameContextMenu"
+                                 Background="Transparent" BorderThickness="0" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="游戏库">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem:pointerover Border.coverOutline">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+                                </Style>
+                                <Style Selector="ListBoxItem:focus-visible Border.coverOutline">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Style>
+                                <Style Selector="ListBoxItem:pointerover Border.libraryListRow">
+                                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                </Style>
+                                <Style Selector="ListBoxItem:focus-visible Border.libraryListRow">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <views:LibraryItemsPanel
+                                        IsListView="{Binding $parent[ListBox].((vm:MainViewModel)DataContext).IsLibraryListView}" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                        </ListBox>
+                    </Grid>
 
-                <StackPanel Grid.Row="2" Spacing="4" Margin="24,0,24,0">
-                    <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
-                    <TextBlock Text="{Binding LibraryNotice}" Classes="secondary" IsVisible="{Binding IsLibrary}"
-                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-            </Grid>
-        </Border>
-        <Border Grid.Column="1" IsVisible="{Binding IsHomeShowcase}" Margin="0,8,8,8"
-                CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
-                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-            <views:HomeView IsVisible="{Binding IsHomeShowcase}" OpeningVideoPath="{Binding HomeOpeningVideoPath}" />
-        </Border>
-        <ContentControl x:Name="GameDetailsHost" Grid.Column="1" IsVisible="{Binding HasGameDetails}"
-                        Content="{Binding GameDetails}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-            <ContentControl.ContentTemplate>
-                <DataTemplate x:DataType="vm:GameDetailsViewModel">
-                    <views:GameDetailsView />
-                </DataTemplate>
-            </ContentControl.ContentTemplate>
-        </ContentControl>
+                    <TextBlock Grid.Row="1" Text="{Binding PageMessage}" Classes="secondary"
+                               IsVisible="{Binding IsOtherPage}"
+                               TextWrapping="Wrap" Margin="24,0,24,0" />
+                    <ScrollViewer Grid.Row="1" IsVisible="{Binding IsSettings}" HorizontalScrollBarVisibility="Disabled"
+                                  Margin="24,0,24,0">
+                        <StackPanel MaxWidth="680" HorizontalAlignment="Left" Spacing="20" Margin="0,0,0,12">
+                            <Border Classes="surfaceCard" Padding="16">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                    <TextBlock Text="界面主题" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" MinWidth="136" ItemsSource="{Binding ThemeOptions}"
+                                              SelectedItem="{Binding SelectedTheme}" IsEnabled="{Binding CanChooseTheme}"
+                                              AutomationProperties.Name="界面主题">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ThemeOption">
+                                                <TextBlock Text="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+                            <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                        <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Content="打开来源配置"
+                                                Command="{Binding OpenScrapersConfigCommand}" />
+                                    </Grid>
+                                    <TextBlock Text="VNDB API Token" FontWeight="SemiBold" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBox Text="{Binding VndbTokenInput, Mode=TwoWay}" PasswordChar="●"
+                                                 PlaceholderText="输入带有 listread 权限的 Token"
+                                                 AutomationProperties.Name="VNDB API Token" />
+                                        <Button Grid.Column="1" Content="保存" Command="{Binding SaveVndbTokenCommand}" />
+                                    </Grid>
+                                    <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                               Text="用于从 VNDB 下载游玩状态和个人评分。留空保存可移除 Token。" />
+                                    <TextBlock Classes="secondary" Text="{Binding VndbTokenNotice}"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                            </Border>
+                            <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
+                                <TextBlock Text="插件管理" Classes="sectionTitle" />
+                                <ItemsControl ItemsSource="{Binding PluginOptions}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PluginOption">
+                                            <Border Classes="surfaceCard" Padding="16" Margin="0,0,0,8">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding Info.Description}" Classes="secondary"
+                                                                   TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch Grid.Column="1"
+                                                                  IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                  IsEnabled="{Binding !IsChanging}" OnContent=""
+                                                                  OffContent=""
+                                                                  AutomationProperties.Name="{Binding Info.Name}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Row="2" Spacing="4" Margin="24,0,24,0">
+                        <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
+                        <TextBlock Text="{Binding LibraryNotice}" Classes="secondary" IsVisible="{Binding IsLibrary}"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Border IsVisible="{Binding IsHomeShowcase}" Margin="0,8,8,8"
+                    CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+                    Background="{DynamicResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <views:HomeView IsVisible="{Binding IsHomeShowcase}" OpeningVideoPath="{Binding HomeOpeningVideoPath}" />
+            </Border>
+            <ContentControl x:Name="GameDetailsHost" IsVisible="{Binding HasGameDetails}"
+                            Content="{Binding GameDetails}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                <ContentControl.ContentTemplate>
+                    <DataTemplate x:DataType="vm:GameDetailsViewModel">
+                        <views:GameDetailsView />
+                    </DataTemplate>
+                </ContentControl.ContentTemplate>
+            </ContentControl>
+        </Grid>
     </Grid>
 </Window>

@@ -390,7 +390,9 @@ public sealed class DesktopApplicationTests
                 "game details page");
             var page = Assert.IsType<GameDetailsView>(details);
             Assert.False(library.IsEffectivelyVisible);
-            Assert.Equal(1, Grid.GetColumn(host));
+            var pageHost = Control<Grid>(desktop.Window, "PageContentHost");
+            Assert.Same(pageHost, host.Parent);
+            Assert.Equal(1, Grid.GetColumn(pageHost));
             var title = Control<SelectableTextBlock>(page, "DetailTitle");
             Assert.Equal("朝露", title.Text);
             var hero = Control<Grid>(page, "DetailHero");
