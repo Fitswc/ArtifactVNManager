@@ -17,6 +17,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using GalManager.Core.Library;
 using GalManager.ViewModels;
+using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.Views;
 
@@ -24,7 +25,6 @@ public partial class AddGameWindow : Window
 {
     private readonly MainViewModel? _library;
     private readonly string? _targetGameId;
-    private readonly bool _targetHasLocalGame;
     private readonly bool _targetHasOpeningVideo;
     private bool IsUpdating => _targetGameId is not null;
     internal string? SavedGameId { get; private set; }
@@ -64,7 +64,8 @@ public partial class AddGameWindow : Window
             ClearDetails();
             ClearCover();
             ClearGallery();
-            _openingVideoSearch?.Cancel();
+            CancelOpeningVideoSearch();
+            CancelSteamTrailerCheck();
         };
     }
 
@@ -73,7 +74,6 @@ public partial class AddGameWindow : Window
     {
         _library = library;
         _targetGameId = target?.Game.Id;
-        _targetHasLocalGame = target?.Game is { InstallDirectory: not null } or { ExecutablePath: not null };
         _targetHasOpeningVideo = _targetGameId is not null && library.HasOpeningVideo(_targetGameId);
         SourceWarning.Text = sourceWarning;
         SourceWarning.IsVisible = sourceWarning is not null;
@@ -613,7 +613,7 @@ public partial class AddGameWindow : Window
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
         AddButton.IsEnabled = ready && _detailsRequest is null && selected is not null && existing is null;
         bool needsVideo = selected is not null && NeedsOpeningVideoStep(selected);
-        AddButton.Content = needsVideo ? "下一步：片头视频" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
+        AddButton.Content = needsVideo ? "下一步" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
         if (SearchStep.IsVisible)
             StepNumber.Text = needsVideo ? "2 / 3" : "2 / 2";
         SearchResults.IsEnabled = ready;
@@ -633,7 +633,8 @@ public partial class AddGameWindow : Window
 
     private async void AddManual(object? sender, RoutedEventArgs e) => await SaveAsync(CurrentTitle, null);
 
-    private async Task SaveAsync(string title, ScraperSearchRow? row)
+    private async Task SaveAsync(string title, ScraperSearchRow? row,
+        SteamStoreClient.SteamTrailer? steamTrailer = null, OpeningVideo? pickedVideo = null)
     {
         if (_library is null || _saving || _searchRequest is not null || title.Length == 0 || (IsUpdating && row is null))
             return;
@@ -645,40 +646,11 @@ public partial class AddGameWindow : Window
         try
         {
             SavedGameId = await _library.SaveSelectedGameAsync(title, row, _targetGameId, _executablePath, _coverBytes, request);
-            var previewed = row?.Metadata;
-            var metadata = row is null ? null : row.LoadedDetails ?? await _library.ReadScraperDetailsAsync(row, request);
-
-            // Kick the trailer off now so it downloads alongside the cover art instead of after it.
-            Task<MainViewModel.PendingOpeningVideo?>? opening = metadata is null
-                ? null
-                : _library.PrepareOpeningVideoAsync(metadata.Title, metadata.VndbId, metadata.Details?.SteamAppId);
-            byte[]? cover = null;
-            if (row is not null && metadata is not null)
-            {
-                if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
-                    cover = _coverBytes;
-                cover ??= await _library.ReadCoverForImportAsync(row.Scraper, metadata, request);
-            }
-            request.Token.ThrowIfCancellationRequested();
-            bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
-            if (_targetGameId is { } target && metadata is not null)
-            {
-                await _library.ApplyScrapedMetadataAsync(target, metadata, cover);
-                SavedGameId = target;
-                _library.Notify(coverUnavailable ? "游戏信息已更新，封面暂不可用。" : "游戏信息已更新。",
-                    coverUnavailable ? NotificationSeverity.Warning : NotificationSeverity.Information);
-            }
-            else
-            {
-                var draft = GameDraft.ForImport(title, metadata,
-                    _executablePath is null ? null : Path.GetDirectoryName(_executablePath), _executablePath);
-                SavedGameId = await _library.AddGameAsync(draft, metadata, cover);
-                if (coverUnavailable)
-                    _library.LibraryNotice = "游戏已添加，封面暂不可用。";
-            }
-
-            if (opening is not null && SavedGameId is { Length: > 0 } savedGameId)
-                _ = CommitOpeningAsync(savedGameId, opening);
+            if (pickedVideo is not null)
+                _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, pickedVideo, title);
+            else if ((row?.LoadedDetails ?? row?.Metadata) is { } metadata && !_targetHasOpeningVideo
+                && (steamTrailer is not null || !OpeningVideoStep.IsVisible))
+                _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, metadata, steamTrailer);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -696,20 +668,6 @@ public partial class AddGameWindow : Window
 
         if (SavedGameId is not null)
             Close();
-    }
-
-    // Save must not wait for a multi-hundred-megabyte download, so the rename happens in the
-    // background once the pending file is ready.
-    private async Task CommitOpeningAsync(string gameId, Task<MainViewModel.PendingOpeningVideo?> opening)
-    {
-        try
-        {
-            _library?.CommitOpeningVideo(gameId, await opening);
-        }
-        catch (Exception error)
-        {
-            Trace.TraceWarning($"Opening video download failed for {gameId}: {error.Message}");
-        }
     }
 
     private static void ShowError(TextBlock control, string message)

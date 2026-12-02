@@ -95,11 +95,41 @@ public sealed class GameRepository(AppDataPaths paths)
         if (File.Exists(path))
             return path;
 
+        string media = Path.GetDirectoryName(path)!;
+        if (Directory.Exists(media))
+        {
+            string? video = Directory.EnumerateFiles(media)
+                .Where(file => Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".webm" or ".ts")
+                .OrderBy(file => file, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (video is not null)
+                return video;
+        }
+
         string legacyPath = Path.Combine(directory, "opening.mp4");
         return File.Exists(legacyPath) ? legacyPath : null;
     }
 
     private static string OpeningVideoPath(string gameDirectory) => Path.Combine(gameDirectory, "medias", "opening.mp4");
+
+    public bool TryStoreOpeningVideo(string id, string source) => WriteLibraryFiles((connection, transaction, created) =>
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        command.Parameters.AddWithValue("$id", id);
+        if (command.ExecuteScalar() is null || FindOpeningVideo(id) is not null)
+            return false;
+
+        string extension = Path.GetExtension(source).ToLowerInvariant();
+        if (extension is not (".mp4" or ".webm" or ".ts") || new FileInfo(source).Length == 0)
+            throw new InvalidDataException("下载的片头视频无效。");
+        string destination = Path.ChangeExtension(OpeningVideoPath(GameDataDirectory(id)), extension);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Move(source, destination);
+        created.Add(destination);
+        return true;
+    });
 
     public string? ReadDescription(string id)
     {

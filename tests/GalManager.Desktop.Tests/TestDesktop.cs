@@ -37,6 +37,7 @@ internal sealed class TestDesktop : IAsyncDisposable
         _services = new ServiceCollection()
             .AddGalManagerInfrastructure(new AppDataPaths(_directory.FullName))
             .AddSingleton(new VndbClient(_http))
+            .AddSingleton(new SteamStoreClient(_http))
             .AddSingleton(new BangumiScraper(_http))
             .AddSingleton(new YmgalScraper(_http))
             .AddSingleton(provider => new ScraperManager(provider.GetRequiredService<JsonConfigStore>(),

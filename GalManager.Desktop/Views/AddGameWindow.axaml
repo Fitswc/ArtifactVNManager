@@ -265,10 +265,11 @@
             <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="12">
                 <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                        <ComboBox x:Name="OpeningVideoSourcePicker" MinWidth="106" SelectedIndex="0"
+                        <ComboBox x:Name="OpeningVideoSourcePicker" MinWidth="106"
                                   SelectionChanged="ChangeOpeningVideoSource" AutomationProperties.Name="视频来源">
-                            <ComboBoxItem Content="YouTube" />
-                            <ComboBoxItem Content="bilibili" />
+                            <ComboBoxItem x:Name="SteamOpeningVideoSource" Content="Steam" IsEnabled="False" />
+                            <ComboBoxItem x:Name="YouTubeOpeningVideoSource" Content="YouTube" />
+                            <ComboBoxItem x:Name="BilibiliOpeningVideoSource" Content="Bilibili" />
                         </ComboBox>
                         <TextBox x:Name="OpeningVideoQuery" Grid.Column="1" PlaceholderText="输入 YouTube 搜索词"
                                  AutomationProperties.Name="视频搜索词" TextChanged="ChangeOpeningVideoQuery"
@@ -277,12 +278,11 @@
                                 Click="SubmitOpeningVideoSearch"
                                 IsEnabled="False" AutomationProperties.Name="搜索视频" />
                     </Grid>
-                    <CheckBox x:Name="PackedOpeningVideo" Content="本地 OP 已封包" Click="SubmitOpeningVideoSearch" />
                     <TextBlock x:Name="OpeningVideoStatus" Classes="secondary" TextWrapping="Wrap"
                                AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
                 <DataGrid x:Name="OpeningVideoResults" Grid.Row="1" IsVisible="False"
-                          AutomationProperties.Name="片头视频候选" AutoGenerateColumns="False"
+                          AutomationProperties.Name="OP候选" AutoGenerateColumns="False"
                           IsReadOnly="True" SelectionMode="Single" CanUserSortColumns="False"
                           GridLinesVisibility="Horizontal" SelectionChanged="SelectOpeningVideo">
                     <DataGrid.Columns>
@@ -294,7 +294,7 @@
                 <Button x:Name="PreviewOpeningVideoButton" Grid.Row="2" Content="在 YouTube 查看"
                         Click="PreviewOpeningVideo"
                         IsVisible="False" />
-                <Button x:Name="OpenBilibiliSearchButton" Grid.Row="2" Content="在 bilibili 网页搜索"
+                <Button x:Name="OpenBilibiliSearchButton" Grid.Row="2" Content="在 Bilibili 网页搜索"
                         Click="OpenBilibiliSearch" IsVisible="False" />
             </Grid>
         </Grid>
@@ -313,9 +313,9 @@
                     <Button x:Name="NextButton" Content="下一步" Click="Next" IsDefault="True" Classes="accent" />
                     <Button x:Name="AddButton" Content="添加到游戏库" Click="AddSelected" IsVisible="False" IsEnabled="False"
                             Classes="accent" />
-                    <Button x:Name="SkipOpeningVideoButton" Content="跳过视频并保存" Click="SkipOpeningVideo"
+                    <Button x:Name="SkipOpeningVideoButton" Content="跳过并保存" Click="SkipOpeningVideo"
                             IsVisible="False" />
-                    <Button x:Name="DownloadOpeningVideoButton" Content="下载并保存" Click="DownloadOpeningVideo"
+                    <Button x:Name="DownloadOpeningVideoButton" Content="保存" Click="DownloadOpeningVideo"
                             IsVisible="False" IsEnabled="False" Classes="accent" />
                 </StackPanel>
             </Grid>

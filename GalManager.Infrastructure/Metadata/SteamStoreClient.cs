@@ -32,7 +32,10 @@ public sealed class SteamStoreClient
 
     public SteamStoreClient(HttpClient httpClient) => _httpClient = httpClient;
 
-    public sealed record SteamTrailer(Uri Address, bool IsStream);
+    public sealed record SteamTrailer(Uri Address, string Extension)
+    {
+        public bool IsStream => Extension == ".ts";
+    }
 
     public async Task<SteamTrailer?> ReadOpeningMovieAsync(string appId, CancellationToken cancellationToken)
     {
@@ -58,10 +61,12 @@ public sealed class SteamStoreClient
         foreach (var movie in movies.EnumerateArray())
         {
             // mp4/webm play everywhere LibVLC runs; newer payloads only ship HLS/DASH manifests.
-            if ((BestQuality(movie, "mp4") ?? BestQuality(movie, "webm")) is { } file)
-                return new SteamTrailer(file, IsStream: false);
+            if (BestQuality(movie, "mp4") is { } mp4)
+                return new SteamTrailer(mp4, ".mp4");
+            if (BestQuality(movie, "webm") is { } webm)
+                return new SteamTrailer(webm, ".webm");
             if (DirectUrl(movie, "hls_h264") is { } hls)
-                return new SteamTrailer(hls, IsStream: true);
+                return new SteamTrailer(hls, ".ts");
         }
 
         return null;

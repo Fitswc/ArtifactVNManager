@@ -19,32 +19,73 @@ public partial class AddGameWindow
 {
     private ScraperSearchRow? _openingVideoRow;
     private CancellationTokenSource? _openingVideoSearch;
-    private bool? _hasSteamRelease;
+    private CancellationTokenSource? _steamTrailerCheck;
+    private SteamStoreClient.SteamTrailer? _steamTrailer;
     private string? _blockedBilibiliQuery;
 
     private bool NeedsOpeningVideoStep(ScraperSearchRow row) => row.Metadata.VndbId is not null && !_targetHasOpeningVideo;
 
     private async Task EnterOpeningVideoStepAsync(ScraperSearchRow row)
     {
+        if (_library is null)
+            return;
+
         _openingVideoRow = row;
         OpeningVideoQuery.Text = $"{row.Metadata.OriginalTitle ?? row.Metadata.Title} OP";
+        OpeningVideoSourcePicker.SelectedItem = null;
         SearchStep.IsVisible = ManualButton.IsVisible = AddButton.IsVisible = false;
         OpeningVideoStep.IsVisible = BackButton.IsVisible = true;
         StepHeading.Text = "选择片头视频";
         StepNumber.Text = "3 / 3";
-        PackedOpeningVideo.IsVisible = _executablePath is not null || _targetHasLocalGame;
-        PackedOpeningVideo.IsChecked = false;
         SaveError.IsVisible = false;
-        var search = SearchOpeningVideosAsync();
+        OpeningVideoStatus.Text = "正在检查 Steam 片头视频…";
+        UpdateOpeningVideoActions();
         SkipOpeningVideoButton.Focus();
-        await search;
+
+        using var request = new CancellationTokenSource();
+        _steamTrailerCheck = request;
+        SteamStoreClient.SteamTrailer? trailer = null;
+        string unavailable = "Steam 没有可用的片头视频。可搜索 YouTube 或 bilibili。";
+        try
+        {
+            trailer = await _library.FindSteamOpeningVideoAsync(row.LoadedDetails ?? row.Metadata, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or JsonException
+                                          or OperationCanceledException or ArgumentException or InvalidOperationException)
+        {
+            unavailable = "暂时无法检查 Steam 片头视频。可搜索 YouTube 或 bilibili。";
+            Trace.TraceWarning("Steam opening video lookup failed: {0}", error.Message);
+        }
+        finally
+        {
+            if (_steamTrailerCheck == request)
+                _steamTrailerCheck = null;
+        }
+
+        if (_closed || request.IsCancellationRequested || !OpeningVideoStep.IsVisible)
+            return;
+
+        _steamTrailer = trailer;
+        SteamOpeningVideoSource.IsEnabled = trailer is not null;
+        if (OpeningVideoSourcePicker.SelectedItem is null)
+        {
+            OpeningVideoSourcePicker.SelectedItem = trailer is null ? YouTubeOpeningVideoSource : SteamOpeningVideoSource;
+            if (trailer is null)
+                OpeningVideoStatus.Text = unavailable;
+        }
     }
 
     private void LeaveOpeningVideoStep()
     {
         CancelOpeningVideoSearch();
+        CancelSteamTrailerCheck();
         _openingVideoRow = null;
-        _hasSteamRelease = null;
+        _steamTrailer = null;
+        SteamOpeningVideoSource.IsEnabled = false;
         _blockedBilibiliQuery = null;
         OpeningVideoStep.IsVisible = false;
         OpeningVideoResults.ItemsSource = null;
@@ -63,6 +104,8 @@ public partial class AddGameWindow
         _openingVideoSearch = null;
         search?.Cancel();
     }
+
+    private void CancelSteamTrailerCheck() => _steamTrailerCheck?.Cancel();
 
     private void ChangeOpeningVideoQuery(object? sender, TextChangedEventArgs e)
     {
@@ -87,21 +130,31 @@ public partial class AddGameWindow
             await SearchOpeningVideosAsync();
     }
 
-    private async void ChangeOpeningVideoSource(object? sender, SelectionChangedEventArgs e)
+    private void ChangeOpeningVideoSource(object? sender, SelectionChangedEventArgs e)
     {
-        if (_openingVideoRow is not null && OpeningVideoStep.IsVisible)
-            await SearchOpeningVideosAsync();
+        if (!ReferenceEquals(e.Source, OpeningVideoSourcePicker) || !OpeningVideoStep.IsVisible)
+            return;
+
+        CancelOpeningVideoSearch();
+        _blockedBilibiliQuery = null;
+        OpeningVideoResults.ItemsSource = null;
+        OpeningVideoResults.IsVisible = false;
+        SaveError.IsVisible = false;
+        OpeningVideoStatus.Text = ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, SteamOpeningVideoSource) && _steamTrailer is not null
+            ? "Steam 预告片可用。" : "";
+        UpdateOpeningVideoActions();
     }
 
     private async void SubmitOpeningVideoSearch(object? sender, RoutedEventArgs e) => await SearchOpeningVideosAsync();
 
     private async Task SearchOpeningVideosAsync()
     {
-        if (_closed || _saving || _library is null
-            || _openingVideoRow?.Metadata is not { VndbId: { } vndbId } metadata)
+        if (_closed || _saving || _library is null || _openingVideoRow?.Metadata is not { } metadata
+            || OpeningVideoSourcePicker.SelectedItem is null || ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, SteamOpeningVideoSource))
             return;
 
-        var source = OpeningVideoSourcePicker.SelectedIndex == 1 ? OpeningVideoSource.Bilibili : OpeningVideoSource.YouTube;
+        var source = ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, BilibiliOpeningVideoSource)
+            ? OpeningVideoSource.Bilibili : OpeningVideoSource.YouTube;
         string title = metadata.OriginalTitle ?? metadata.Title;
         string? query = OpeningVideoQuery.Text?.Trim();
         bool useDefaultQuery = string.Equals(query, $"{title} OP", StringComparison.Ordinal);
@@ -115,22 +168,6 @@ public partial class AddGameWindow
         UpdateOpeningVideoActions();
         try
         {
-            if (PackedOpeningVideo.IsChecked != true)
-            {
-                OpeningVideoStatus.Text = "正在检查 VNDB 记录的 Steam 发行版…";
-                bool hasSteam = _hasSteamRelease ?? await _library.HasSteamReleaseAsync(vndbId, request.Token);
-                if (_openingVideoSearch != request || _closed)
-                    return;
-                _hasSteamRelease = hasSteam;
-                if (hasSteam)
-                {
-                    OpeningVideoStatus.Text = "VNDB 已记录 Steam 版。若本地 OP 已封包，勾选上方选项即可搜索视频。";
-                    if (!PackedOpeningVideo.IsVisible)
-                        OpeningVideoStatus.Text = "VNDB 已记录 Steam 版，可以直接保存游戏信息。";
-                    return;
-                }
-            }
-
             if (string.IsNullOrWhiteSpace(query))
             {
                 OpeningVideoStatus.Text = "请输入视频搜索词。";
@@ -164,12 +201,8 @@ public partial class AddGameWindow
                                           or JsonException or Win32Exception or InvalidOperationException or UnauthorizedAccessException)
         {
             if (_openingVideoSearch == request && !_closed)
-                OpeningVideoStatus.Text = error switch
-                {
-                    OperationCanceledException => "查询超时，可以重试或跳过视频。",
-                    HttpRequestException or JsonException or InvalidDataException => "无法确认 VNDB 的 Steam 发行版，可以重试或跳过视频。",
-                    _ => error.Message
-                };
+                OpeningVideoStatus.Text = error is OperationCanceledException
+                    ? "查询超时，可以重试或跳过视频。" : error.Message;
         }
         finally
         {
@@ -201,15 +234,15 @@ public partial class AddGameWindow
 
         bool ready = !_saving;
         bool canSelect = ready && _openingVideoSearch is null;
-        bool selected = OpeningVideoResults.SelectedItem is OpeningVideo;
-        bool sourceAvailable = _hasSteamRelease != true || PackedOpeningVideo.IsChecked == true;
-        OpeningVideoSourcePicker.IsEnabled = ready && sourceAvailable;
-        bool canSearch = canSelect && sourceAvailable;
+        bool steam = ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, SteamOpeningVideoSource);
+        bool selected = steam ? _steamTrailer is not null : OpeningVideoResults.SelectedItem is OpeningVideo;
+        OpeningVideoSourcePicker.IsEnabled = ready;
+        bool canSearch = canSelect && !steam && OpeningVideoSourcePicker.SelectedItem is not null;
         OpeningVideoQuery.IsEnabled = canSearch;
-        OpeningVideoQuery.PlaceholderText = OpeningVideoSourcePicker.SelectedIndex == 1 ? "输入关键词、BV 号或视频链接" : "输入 YouTube 搜索词";
+        OpeningVideoQuery.PlaceholderText = ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, BilibiliOpeningVideoSource)
+            ? "输入关键词、BV 号或视频链接" : "输入 YouTube 搜索词";
         SearchOpeningVideoButton.IsEnabled = canSearch && !string.IsNullOrWhiteSpace(OpeningVideoQuery.Text);
         OpeningVideoResults.IsEnabled = canSelect;
-        PackedOpeningVideo.IsEnabled = ready;
         PreviewOpeningVideoButton.IsVisible = OpeningVideoResults.IsVisible;
         PreviewOpeningVideoButton.IsEnabled = canSelect && selected;
         OpenBilibiliSearchButton.IsVisible = canSelect && _blockedBilibiliQuery is not null;
@@ -251,14 +284,20 @@ public partial class AddGameWindow
         await SaveAsync(row.Title, row);
     }
 
-    private void DownloadOpeningVideo(object? sender, RoutedEventArgs e)
+    private async void DownloadOpeningVideo(object? sender, RoutedEventArgs e)
     {
-        if (_library is null || !DownloadOpeningVideoButton.IsEnabled || _openingVideoRow is not { } row
-            || OpeningVideoResults.SelectedItem is not OpeningVideo video)
+        if (_library is null || !DownloadOpeningVideoButton.IsEnabled || _openingVideoRow is not { } row)
             return;
 
-        byte[]? cover = _coverBytes;
-        Close();
-        _ = _library.DownloadAndSaveOpeningVideoAsync(video, row, _targetGameId, _executablePath, cover);
+        if (ReferenceEquals(OpeningVideoSourcePicker.SelectedItem, SteamOpeningVideoSource) && _steamTrailer is { } trailer)
+        {
+            await SaveAsync(row.Title, row, trailer);
+            return;
+        }
+        if (OpeningVideoResults.SelectedItem is not OpeningVideo video)
+            return;
+
+        // Import first and fetch the OP afterwards, so both sources share the same order.
+        await SaveAsync(row.Title, row, pickedVideo: video);
     }
 }

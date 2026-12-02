@@ -36,6 +36,15 @@ public partial class HomeView : UserControl
         _frameTimer.Stop();
     }
 
+    // Launching hands the machine to the game, so stop the showcase audio competing with it.
+    private void MuteFeaturedVideo(object? sender, RoutedEventArgs args)
+    {
+        _playback?.SetMuted(true);
+        if (DataContext is MainViewModel viewModel)
+            viewModel.IsHomeVideoMuted = true;
+        UpdateMuteButton(true);
+    }
+
     private void ToggleVideoPlayback(object? sender, RoutedEventArgs args)
     {
         if (_playback is { } playback)

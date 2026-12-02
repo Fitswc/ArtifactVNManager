@@ -20,31 +20,40 @@ public sealed partial class MainViewModel
             token => OpeningVideos.SearchAsync(ytDlp, source, title, query, token), cancellation);
     }
 
-    internal async Task DownloadAndSaveOpeningVideoAsync(OpeningVideo video, ScraperSearchRow row,
-        string? targetGameId, string? executablePath, byte[]? previewCover)
+    // The game is already in the library by the time this runs, so the OP is attached afterwards.
+    internal async Task DownloadPickedOpeningVideoAsync(string gameId, OpeningVideo video, string title)
     {
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
         DirectoryInfo? staging = null;
         try
         {
             staging = Directory.CreateTempSubdirectory("GalManager-OP-");
-            string videoPath = await DownloadOpeningVideoAsync(video, staging.FullName, request);
-            await SaveSelectedGameAsync(row.Title, row, targetGameId, executablePath, previewCover, request, videoPath);
+            string videoPath = await DownloadOpeningVideoAsync(video, staging.FullName, cancellation);
+            string source = videoPath;
+            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), cancellation.Token)
+                && SelectedGame?.Game.Id == gameId)
+            {
+                OnPropertyChanged(nameof(HomeOpeningVideoPath));
+                OnPropertyChanged(nameof(HomeVideoPath));
+                OnPropertyChanged(nameof(HasHomeVideo));
+                OnPropertyChanged(nameof(HomeArtworkPath));
+            }
+
             await RefreshLibraryAsync();
-            Notify($"片头视频已保存 · {row.Title}", NotificationSeverity.Information);
+            Notify($"片头视频已保存 · {title}", NotificationSeverity.Information);
         }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (!_shutdown.IsCancellationRequested)
-                Notify($"片头视频下载已取消 · {row.Title}", NotificationSeverity.Information);
+                Notify($"片头视频下载已取消 · {title}", NotificationSeverity.Information);
         }
         catch (OperationCanceledException)
         {
-            Notify($"片头视频下载超时 · {row.Title}");
+            Notify($"片头视频下载超时 · {title}");
         }
         catch (Exception error)
         {
-            Notify($"未能保存片头视频 · {row.Title}。{error.Message}");
+            Notify($"未能保存片头视频 · {title}。{error.Message}");
         }
         finally
         {

@@ -502,9 +502,14 @@ public sealed class DesktopApplicationTests
         var skipVideo = Control<Button>(wizard, "SkipOpeningVideoButton");
         Assert.True(skipVideo.IsVisible);
         Assert.Empty(desktop.Model.LibraryGames);
-        var videoStatus = Control<TextBlock>(wizard, "OpeningVideoStatus");
-        await desktop.WaitUntilAsync(() => videoStatus.Text?.Contains("已记录 Steam 版") == true, "Steam release check");
-        Assert.False(Control<Button>(wizard, "DownloadOpeningVideoButton").IsEnabled);
+        var picker = Control<ComboBox>(wizard, "OpeningVideoSourcePicker");
+        var steam = Control<ComboBoxItem>(wizard, "SteamOpeningVideoSource");
+        var download = Control<Button>(wizard, "DownloadOpeningVideoButton");
+        await desktop.WaitUntilAsync(() => picker.SelectedItem is not null, "Steam trailer check");
+        Assert.Same(steam, picker.Items[0]);
+        Assert.False(steam.IsEnabled);
+        Assert.False(download.IsEnabled);
+        Assert.True(Control<Button>(wizard, "SearchOpeningVideoButton").IsEnabled);
         Click(skipVideo);
         await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "merged library record");
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
@@ -529,7 +534,9 @@ public sealed class DesktopApplicationTests
                     return Json("""{"results":[{"screenshots":[{"thumbnail":"https://t.vndb.org/sf/cover.jpg"}]}]}""");
                 }
             case "/kana/release":
-                return Json("""{"results":[]}""");
+                return Json("""{"results":[{"extlinks":[{"name":"steam","id":"123"}]}]}""");
+            case "/api/appdetails":
+                return Json("""{"123":{"success":true,"data":{}}}""");
             case "/v0/search/subjects":
                 return Json("""{"total":1,"data":[{"id":13,"name":"Novel","type":4,"rating":{"score":7},"images":{"common":"https://lain.bgm.tv/cover.jpg"}}]}""");
             case "/oauth/token":
@@ -916,6 +923,8 @@ public sealed class DesktopApplicationTests
         var filters = query.RootElement.GetProperty("filters");
         if (filters[0].GetString() == "search")
             Assert.Equal("库内显示名", filters[2].GetString());
+        else if (filters[0].GetString() == "and")
+            return Json("""{"results":[]}""");
         return Json("""{"results":[{"id":"v17","title":"匹配到的游戏","description":"条目简介","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}""");
     });
 
