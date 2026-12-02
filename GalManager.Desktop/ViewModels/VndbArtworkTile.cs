@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
 using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.ViewModels;
@@ -21,5 +22,6 @@ public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationT
         _ => "发行版图片"
     };
 
-    public Func<CancellationTokenSource, Task<byte[]>> ThumbnailLoader { get; } = cancellation => download(artwork.Thumbnail, cancellation);
+    public Func<int, CancellationTokenSource, Task<Bitmap?>> ThumbnailLoader { get; } = async (width, cancellation) =>
+        await ScraperCover.DecodeAsync(await download(artwork.Thumbnail, cancellation), width, cancellation.Token);
 }

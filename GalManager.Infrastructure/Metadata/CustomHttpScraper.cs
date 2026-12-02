@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -72,10 +73,15 @@ internal sealed class CustomHttpScraper : IMetadataScraper
             var date = ReadText(result, _fields.ReleaseDate);
             double? rating = double.TryParse(ReadText(result, _fields.Rating, allowNumber: true), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out double score) && score is >= 0 and <= 10 ? score : null;
+            var tagValues = string.IsNullOrEmpty(_fields.Tags) ? default : At(result, _fields.Tags);
+            var tags = tagValues.ValueKind == JsonValueKind.Array
+                ? GameTags.Combine(tagValues.EnumerateArray().Select(tag => tag.ValueKind == JsonValueKind.String ? tag.GetString() : null))
+                : [];
             games.Add(new ScrapedGame(Id, id, name, ReadText(result, _fields.OriginalTitle),
                 ReadText(result, _fields.ChineseTitle), ReadText(result, _fields.Developer),
                 GameReleaseDate.GetYear(date) is not null ? date : null, rating, ReadText(result, _fields.Description),
-                ReadImage(result, _fields.CoverThumbnail, address), ReadImage(result, _fields.CoverOriginal, address)));
+                ReadImage(result, _fields.CoverThumbnail, address), ReadImage(result, _fields.CoverOriginal, address),
+                tags.Length > 0 ? new ScrapedGameDetails(Tags: tags) : null));
         }
         return new ScraperSearchResult(games);
     }

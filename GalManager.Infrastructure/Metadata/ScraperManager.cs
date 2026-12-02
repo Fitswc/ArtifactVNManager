@@ -10,9 +10,15 @@ using GalManager.Infrastructure.Data;
 
 namespace GalManager.Infrastructure.Metadata;
 
-public sealed class ScraperManager(JsonConfigStore config, VndbScraper vndb, BangumiScraper bangumi, HttpClient? customClient = null)
+public sealed class ScraperManager(
+    JsonConfigStore config,
+    VndbScraper vndb,
+    BangumiScraper bangumi,
+    YmgalScraper ymgal,
+    HttpClient? customClient = null)
 {
-    public IReadOnlyList<IMetadataScraper> BuiltInSources => [vndb, bangumi];
+    private readonly MixedScraper _mixed = new(vndb, ymgal, bangumi);
+    public IReadOnlyList<IMetadataScraper> BuiltInSources => [_mixed, vndb, bangumi, ymgal];
 
     public async Task<IReadOnlyList<IMetadataScraper>> GetSourcesAsync(CancellationToken cancellationToken = default)
     {
@@ -29,10 +35,17 @@ public sealed class ScraperManager(JsonConfigStore config, VndbScraper vndb, Ban
         }
 
         var sources = new List<(IMetadataScraper Scraper, int Priority)>();
+        options.Remove(_mixed.Id, out var mixedOption);
         AddBuiltIn(vndb, 0);
         AddBuiltIn(bangumi, 10);
-        foreach (var source in options.Values.Where(source => source.Enabled))
-            sources.Add((new CustomHttpScraper(source, customClient), source.Priority ?? 100));
+        AddBuiltIn(ymgal, 20);
+        var customSources = options.Values.Where(source => source.Enabled)
+            .Select(source => (Scraper: (IMetadataScraper)new CustomHttpScraper(source, customClient), Priority: source.Priority ?? 100))
+            .ToArray();
+        if (mixedOption?.Enabled != false)
+            sources.Insert(0, (customSources.Length == 0 ? _mixed : new MixedScraper(vndb, ymgal, bangumi,
+                [.. customSources.Select(source => source.Scraper)]), mixedOption?.Priority ?? -100));
+        sources.AddRange(customSources);
 
         return sources.OrderBy(source => source.Priority).Select(source => source.Scraper).ToArray();
 
@@ -73,4 +86,5 @@ internal sealed record ScraperFieldMappings
     public string? Description { get; init; } = "description";
     public string? CoverThumbnail { get; init; } = "coverThumbnail";
     public string? CoverOriginal { get; init; } = "coverOriginal";
+    public string? Tags { get; init; } = "tags";
 }

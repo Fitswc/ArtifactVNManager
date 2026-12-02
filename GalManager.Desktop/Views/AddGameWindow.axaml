@@ -183,8 +183,9 @@
                                     <TextBlock Text="简介" Classes="fieldLabel" />
                                     <TextBlock x:Name="GameDescription" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
-                                <StackPanel Spacing="8">
+                                <Border x:Name="GallerySeparator" IsVisible="False" Height="1"
+                                        Background="{DynamicResource CardStrokeColorDefaultBrush}" />
+                                <StackPanel x:Name="GalleryPanel" IsVisible="False" Spacing="8">
                                     <TextBlock Text="图片" Classes="fieldLabel" />
                                     <TextBlock x:Name="GalleryStatus" Classes="secondary" TextWrapping="Wrap"
                                                AutomationProperties.LiveSetting="Polite" />
@@ -248,7 +249,7 @@
                     <Button x:Name="ManualButton" Content="手动添加" Click="AddManual" IsVisible="False" IsEnabled="False" />
                     <Button x:Name="NextButton" Content="下一步" Click="Next" IsDefault="True" Classes="accent" />
                     <Button x:Name="AddButton" Content="添加到游戏库" Click="AddSelected" IsVisible="False" IsEnabled="False"
-                            Classes="accent" />
+                            Classes="accent" TextOptions.TextRenderingMode="Antialias" />
                 </StackPanel>
             </Grid>
         </StackPanel>

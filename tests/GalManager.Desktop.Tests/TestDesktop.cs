@@ -38,8 +38,10 @@ internal sealed class TestDesktop : IAsyncDisposable
             .AddGalManagerInfrastructure(new AppDataPaths(_directory.FullName))
             .AddSingleton(new VndbClient(_http))
             .AddSingleton(new BangumiScraper(_http))
+            .AddSingleton(new YmgalScraper(_http))
             .AddSingleton(provider => new ScraperManager(provider.GetRequiredService<JsonConfigStore>(),
-                provider.GetRequiredService<VndbScraper>(), provider.GetRequiredService<BangumiScraper>(), _http))
+                provider.GetRequiredService<VndbScraper>(), provider.GetRequiredService<BangumiScraper>(),
+                provider.GetRequiredService<YmgalScraper>(), _http))
             .AddSingleton<MainViewModel>()
             .BuildServiceProvider();
         Window = new MainWindow { DataContext = Model };

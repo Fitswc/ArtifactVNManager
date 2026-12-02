@@ -30,6 +30,12 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
+    private void OnNotificationFlyoutOpened(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel model)
+            model.MarkNotificationsRead();
+    }
+
     private async void OpenLibrarySearch(object? sender, RoutedEventArgs e) => await SetLibrarySearchOpenAsync(true);
 
     private async void CloseLibrarySearch(object? sender, RoutedEventArgs e) => await SetLibrarySearchOpenAsync(false);

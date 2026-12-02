@@ -27,6 +27,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
     private readonly VndbScraper _vndbScraper;
+    private readonly YmgalScraper _ymgalScraper;
     private readonly VndbArtworkStore _vndbArtwork;
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
     private readonly ScraperManager _scrapers;
@@ -47,11 +48,12 @@ public sealed partial class MainViewModel : ViewModelBase
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper)
+        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper)
     {
         _databases = databases;
         _gameRepository = gameRepository;
         _vndbScraper = vndbScraper;
+        _ymgalScraper = ymgalScraper;
         _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper);
         _scrapers = scrapers;
         _config = config;
@@ -112,25 +114,26 @@ public sealed partial class MainViewModel : ViewModelBase
         if (GameDetails?.Card.Game.Id == card.Game.Id)
             return;
 
-        var details = new GameDetailsViewModel(this, card, edit, search);
+        var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
+        if (details.ReturnToHome)
+            SelectedPage = _library;
+
         GameDetails = details;
         await details.RefreshAsync(card);
     }
 
     [RelayCommand]
-    private void CloseGameDetails()
+    private void BackFromGameDetails()
     {
-        if (GameDetails is null)
-            return;
-
-        GameDetails = null;
-        if (IsHome && SelectedGame is { } card)
-            _ = LoadHomeArtworkAsync(card);
+        if (GameDetails is { ReturnToHome: true })
+            SelectedPage = _home;
+        else
+            GameDetails = null;
     }
 
     partial void OnSelectedPageChanged(NavigationPage? value)
     {
-        CloseGameDetails();
+        GameDetails = null;
         if (value == _home && SelectedGame is { } card)
             _ = LoadHomeArtworkAsync(card);
     }
@@ -176,21 +179,28 @@ public sealed partial class MainViewModel : ViewModelBase
     public partial bool IsSavingTheme { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty))]
+    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty), nameof(ShowsActivityRing))]
     public partial bool IsBackgroundActivityRunning { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNotifications), nameof(ShowsWarningBadge), nameof(IsNotificationCenterEmpty),
-        nameof(BackgroundStatusLabel))]
-    public partial NotificationSeverity? HighestNotificationSeverity { get; private set; }
+    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty))]
+    public partial bool HasNotifications { get; private set; }
 
-    public bool HasNotifications => HighestNotificationSeverity is not null;
-    public bool ShowsWarningBadge => HighestNotificationSeverity == NotificationSeverity.Warning;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnreadNotifications), nameof(ShowsWarningBadge), nameof(ShowsInformationBadge),
+        nameof(ShowsActivityRing), nameof(BackgroundStatusLabel))]
+    public partial NotificationSeverity? HighestUnreadNotificationSeverity { get; private set; }
+
+    public bool HasUnreadNotifications => HighestUnreadNotificationSeverity is not null;
+    public bool ShowsInformationBadge => HighestUnreadNotificationSeverity == NotificationSeverity.Information;
+    public bool ShowsWarningBadge => HighestUnreadNotificationSeverity == NotificationSeverity.Warning;
+    public bool ShowsActivityRing => !HasUnreadNotifications || IsBackgroundActivityRunning;
     public bool IsNotificationCenterEmpty => !HasNotifications && !IsBackgroundActivityRunning;
-    public string BackgroundStatusLabel => HighestNotificationSeverity switch
+    public string BackgroundStatusLabel => HighestUnreadNotificationSeverity switch
     {
         NotificationSeverity.Error => "通知 · 有错误",
         NotificationSeverity.Warning => "通知 · 有警告",
+        NotificationSeverity.Information => "通知 · 有新消息",
         _ => "通知"
     };
 
@@ -480,7 +490,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             var card = LibraryGames.FirstOrDefault(item => item.Game.Id == details.Card.Game.Id);
             if (card is null)
-                CloseGameDetails();
+                BackFromGameDetails();
             else
                 _ = details.RefreshAsync(card);
         }
@@ -523,22 +533,23 @@ public sealed partial class MainViewModel : ViewModelBase
         return [.. imported.Select(game => game.Id)];
     }
 
-    internal Task<string?> ReadDescriptionAsync(string id) => RunLibraryIoAsync("读取游戏简介", () => _gameRepository.ReadDescription(id));
+    internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(string id) =>
+        RunLibraryIoAsync("读取游戏资料", () => _gameRepository.ReadScrapedDetails(id));
 
     internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover)
     {
         string id = await RunLibraryIoAsync("添加游戏",
             () => metadata is null ? _gameRepository.Add(game) : _gameRepository.AddScrapedGame(game, metadata, cover));
-        if (metadata is { SourceId: "vndb" })
-            _ = DownloadSavedVndbArtworkAsync(id, metadata.Id, game.Title.Trim());
+        if (metadata?.VndbId is { } vndbId)
+            _ = DownloadSavedVndbArtworkAsync(id, vndbId, game.Title.Trim());
         return id;
     }
 
     internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover)
     {
         string title = await RunLibraryIoAsync("更新刮削资料", () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover));
-        if (metadata is { SourceId: "vndb" })
-            _ = DownloadSavedVndbArtworkAsync(id, metadata.Id, title);
+        if (metadata.VndbId is { } vndbId)
+            _ = DownloadSavedVndbArtworkAsync(id, vndbId, title);
     }
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
@@ -571,46 +582,50 @@ public sealed partial class MainViewModel : ViewModelBase
             return result;
         }, cancellation, showActivity);
 
+    internal Task<ScrapedGame> ReadScraperDetailsAsync(ScraperSearchRow row, CancellationTokenSource cancellation,
+        bool showActivity = true) =>
+        row.Scraper is IMetadataScraperWithDetails scraper
+            ? RunBackgroundAsync($"Reading game info · {scraper.Name} · {row.Title}",
+                token => scraper.ReadDetailsAsync(row.Game, token), cancellation, showActivity)
+            : Task.FromResult(row.Game);
+
     internal Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
         CancellationTokenSource cancellation, bool showActivity = true) =>
         RunBackgroundAsync($"Downloading image · {scraper.Name}", token => scraper.DownloadImageAsync(address, original, token), cancellation, showActivity);
 
-    internal async Task<byte[]?> ReadCoverForImportAsync(ScraperSearchRow row, CancellationTokenSource cancellation,
+    internal async Task<Bitmap?> LoadCharacterPortraitAsync(Uri address, int width, CancellationTokenSource cancellation)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
+        byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, request.Token);
+        return await ScraperCover.DecodeAsync(bytes, width, request.Token);
+    }
+
+    internal async Task<(byte[] Bytes, Bitmap Preview)?> LoadScraperCoverAsync(IMetadataScraper scraper, ScrapedGame game, int width,
+        CancellationTokenSource cancellation, bool showActivity = true, Action<Uri, string, Exception>? failed = null)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
+        using var activity = showActivity ? BeginBackgroundActivity($"Downloading cover · {scraper.Name} · {game.Title}",
+            cancellation: cancellation) : null;
+        return await ScraperCover.LoadAsync(scraper, game, width, request.Token, failed);
+    }
+
+    internal async Task<byte[]?> ReadCoverForImportAsync(IMetadataScraper scraper, ScrapedGame game, CancellationTokenSource cancellation,
         bool showActivity = true)
     {
-        if ((row.Game.CoverThumbnail ?? row.Game.CoverOriginal) is not { } address)
+        if ((game.CoverThumbnail ?? game.CoverOriginal) is null)
             return null;
 
-        try
-        {
-            byte[] bytes = await DownloadScraperImageAsync(row.Scraper, address,
-                original: row.Game.CoverThumbnail is null, cancellation, showActivity);
-            await Task.Run(() =>
-            {
-                using var stream = new MemoryStream(bytes, writable: false);
-                using var preview = Bitmap.DecodeToWidth(stream, 300);
-            }, cancellation.Token);
-            return bytes;
-        }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
-        {
-#if DEBUG
-            Trace.TraceWarning($"Cover download timed out: {row.Source} · {row.Game.Id}");
-#endif
+        var cover = await LoadScraperCoverAsync(scraper, game, 300, cancellation, showActivity,
+            (address, stage, error) => Trace.TraceWarning($"{scraper.Name} · {game.Id} 封面{stage}失败（{address.IdnHost}）。{error.Message}"));
+        if (cover is not { } result)
             return null;
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException
-                                          or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-#if DEBUG
-            Trace.TraceWarning($"Cover import failed: {row.Source} · {row.Game.Id}{Environment.NewLine}{error}");
-#endif
-            return null;
-        }
+        result.Preview.Dispose();
+        return result.Bytes;
     }
 
     internal Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationTokenSource cancellation) =>
-        RunBackgroundAsync($"Reading VNDB gallery · {game.Title}", token => _vndbScraper.GetGalleryAsync(game, token), cancellation);
+        RunBackgroundAsync($"Reading VNDB gallery · {game.Title}",
+            token => _vndbScraper.GetGalleryAsync(game with { Id = game.VndbId! }, token), cancellation);
 
     internal Task<LocalVndbArtwork> ReadLocalVndbArtworkAsync(string id, string vndbId, CancellationToken token) =>
         Task.Run(() => _vndbArtwork.GetLocal(id, vndbId), token);
@@ -899,7 +914,7 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private void OpenLibrary()
     {
-        CloseGameDetails();
+        GameDetails = null;
         SelectedPage = _library;
     }
 
@@ -1093,7 +1108,9 @@ public sealed partial class MainViewModel : ViewModelBase
     internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error)
     {
 #if DEBUG
-        if (severity == NotificationSeverity.Warning)
+        if (severity == NotificationSeverity.Information)
+            Trace.TraceInformation(message);
+        else if (severity == NotificationSeverity.Warning)
             Trace.TraceWarning(message);
         else
             Trace.TraceError(message);
@@ -1103,22 +1120,35 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void AddNotification(string message, NotificationSeverity severity)
     {
-        // Duplicates are ignored, so equality deliberately looks only at the text and level:
-        // the timestamp must not turn every repeat into a new entry.
-        if (_notifications.Any(entry => entry.Message == message && entry.Severity == severity))
+        if (_notifications.Any(entry => !entry.IsRead && entry.Message == message && entry.Severity == severity))
             return;
 
         var notification = new BackgroundNotification(message, severity, DateTime.Now);
         int index = _notifications.TakeWhile(entry => entry.Severity > severity).Count();
         _notifications.Insert(index, notification);
-        HighestNotificationSeverity = _notifications[0].Severity;
+        HasNotifications = true;
+        if (HighestUnreadNotificationSeverity is not { } highest || severity > highest)
+            HighestUnreadNotificationSeverity = severity;
+    }
+
+    internal void MarkNotificationsRead()
+    {
+        if (!HasUnreadNotifications)
+            return;
+
+        for (int index = 0; index < _notifications.Count; index++)
+            if (!_notifications[index].IsRead)
+                _notifications[index] = _notifications[index] with { IsRead = true };
+
+        HighestUnreadNotificationSeverity = null;
     }
 
     [RelayCommand]
     private void ClearNotifications()
     {
         _notifications.Clear();
-        HighestNotificationSeverity = null;
+        HasNotifications = false;
+        HighestUnreadNotificationSeverity = null;
     }
 }
 

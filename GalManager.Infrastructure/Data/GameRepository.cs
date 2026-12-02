@@ -94,6 +94,15 @@ public sealed class GameRepository(AppDataPaths paths)
         return MetadataText(document, "description");
     }
 
+    public (string? Description, ScrapedGameDetails? Details) ReadScrapedDetails(string id)
+    {
+        using var document = ReadMetadata(id);
+        var details = document?.RootElement is { ValueKind: JsonValueKind.Object } root
+            && root.TryGetProperty("details", out var value) && value.ValueKind == JsonValueKind.Object
+                ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
+        return (MetadataText(document, "description"), details);
+    }
+
     public string[] ReadScrapedCoverUrls(string id)
     {
         using var document = ReadMetadata(id);
@@ -142,8 +151,7 @@ public sealed class GameRepository(AppDataPaths paths)
         var localStatus = Validate(game, previous: null);
         return WriteLibraryFiles((connection, transaction, created) =>
         {
-            if (metadata is not null)
-                EnsureMetadataAvailable(connection, transaction, metadata);
+            EnsureGameNameAvailable(connection, transaction, game, metadata);
             return Insert(connection, transaction, created, game, localStatus, metadata, cover);
         });
     }
@@ -186,35 +194,56 @@ public sealed class GameRepository(AppDataPaths paths)
             }
 
             var imported = new List<(string Id, string Title, string? VndbId)>(newGames.Count);
+            var names = ReadGameNames(connection, transaction);
             foreach (var (game, localStatus, import) in newGames)
             {
                 var metadata = import.Metadata;
-                if (metadata is not null && FindGameWithMetadata(connection, transaction, metadata) is not null)
+                var keys = NameKeys(game, metadata);
+                if (keys.Any(names.ContainsKey))
                     continue;
 
                 string id = Insert(connection, transaction, created, game, localStatus, metadata, import.Cover);
-                imported.Add((id, game.Title, metadata is { SourceId: "vndb" } ? metadata.Id : null));
+                imported.Add((id, game.Title, metadata?.VndbId));
+                foreach (string key in keys)
+                    names.TryAdd(key, game.Title);
             }
             return imported;
         });
 
-    private static string? FindGameWithMetadata(SqliteConnection connection, SqliteTransaction transaction,
-        ScrapedGame metadata, string? excludeId = null)
+    private static Dictionary<string, string> ReadGameNames(SqliteConnection connection, SqliteTransaction transaction,
+        string? excludeId = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("find-game-with-metadata.sql");
-        command.Parameters.AddWithValue("$source", metadata.SourceId);
-        command.Parameters.AddWithValue("$id", metadata.Id);
+        command.CommandText = LocalDatabases.ReadSql("read-library-game-names.sql");
         command.Parameters.AddWithValue("$exclude", (object?)excludeId ?? DBNull.Value);
-        return command.ExecuteScalar() as string;
+        using var rows = command.ExecuteReader();
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        while (rows.Read())
+        {
+            string title = rows.GetString(0);
+            foreach (string key in GameNames.Keys(title, rows.IsDBNull(1) ? null : rows.GetString(1),
+                         rows.IsDBNull(2) ? null : rows.GetString(2)))
+                names.TryAdd(key, title);
+        }
+        return names;
     }
 
-    private static void EnsureMetadataAvailable(SqliteConnection connection, SqliteTransaction transaction,
-        ScrapedGame metadata, string? excludeId = null)
+    private static HashSet<string> NameKeys(GameDraft game, ScrapedGame? metadata)
     {
-        if (FindGameWithMetadata(connection, transaction, metadata, excludeId) is { } title)
-            throw new InvalidOperationException($"「{title}」已在游戏库中。");
+        var keys = GameNames.Keys(game.Title, game.OriginalTitle, game.TranslatedTitle);
+        if (metadata is not null)
+            keys.UnionWith(GameNames.Keys(metadata));
+        return keys;
+    }
+
+    private static void EnsureGameNameAvailable(SqliteConnection connection, SqliteTransaction transaction,
+        GameDraft game, ScrapedGame? metadata = null, string? excludeId = null)
+    {
+        var names = ReadGameNames(connection, transaction, excludeId);
+        foreach (string key in NameKeys(game, metadata))
+            if (names.TryGetValue(key, out string? title))
+                throw new InvalidOperationException($"「{title}」已在游戏库中。");
     }
 
     private static void ValidateMetadataIdentity(ScrapedGame metadata)
@@ -311,6 +340,7 @@ public sealed class GameRepository(AppDataPaths paths)
         Bind(command, id, game, localStatus);
         BindMetadataIdentity(command, metadata);
         command.ExecuteNonQuery();
+        AddScrapedTags(connection, transaction, id, metadata);
 
         CreateFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"),
             SerializeMetadata(metadata), created);
@@ -327,6 +357,8 @@ public sealed class GameRepository(AppDataPaths paths)
                 throw new InvalidOperationException("这条游戏记录已更改，请重新打开编辑窗口。");
 
             var game = Normalize(draft, original);
+            if (!NameKeys(game, null).SetEquals(NameKeys(original, null)))
+                EnsureGameNameAvailable(connection, transaction, game, excludeId: id);
             var localStatus = Validate(game, previous);
             if (game.CoverPath != original.CoverPath)
                 game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replacements) };
@@ -349,7 +381,6 @@ public sealed class GameRepository(AppDataPaths paths)
         return WriteLibraryFiles((connection, transaction, created) =>
         {
             var previous = Find(connection, transaction, id);
-            EnsureMetadataAvailable(connection, transaction, metadata, excludeId: id);
             var match = GameDraft.ForImport(previous.Game.Title, metadata, null, null);
             var game = Normalize(previous.Game with
             {
@@ -360,6 +391,7 @@ public sealed class GameRepository(AppDataPaths paths)
                 ReleaseDate = match.ReleaseDate ?? previous.Game.ReleaseDate,
                 Rating = match.Rating ?? previous.Game.Rating
             }, previous.Game);
+            EnsureGameNameAvailable(connection, transaction, game, metadata, excludeId: id);
             Validate(game, previous);
 
             if (cover is { Length: > 0 })
@@ -375,6 +407,7 @@ public sealed class GameRepository(AppDataPaths paths)
             BindScrapedFields(command, id, game);
             BindMetadataIdentity(command, metadata);
             ExecuteForGame(command);
+            AddScrapedTags(connection, transaction, id, metadata);
 
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
                 created, replacements);
@@ -395,9 +428,25 @@ public sealed class GameRepository(AppDataPaths paths)
 
     private static void BindMetadataIdentity(SqliteCommand command, ScrapedGame? metadata)
     {
-        command.Parameters.AddWithValue("$vndb_id", metadata is { SourceId: "vndb" } ? metadata.Id : DBNull.Value);
+        command.Parameters.AddWithValue("$vndb_id", (object?)metadata?.VndbId ?? DBNull.Value);
         command.Parameters.AddWithValue("$external_source", (object?)metadata?.SourceId ?? DBNull.Value);
         command.Parameters.AddWithValue("$external_id", (object?)metadata?.Id ?? DBNull.Value);
+    }
+
+    private static void AddScrapedTags(SqliteConnection connection, SqliteTransaction transaction, string id, ScrapedGame? metadata)
+    {
+        if (metadata?.Details?.Tags is not { Length: > 0 } tags)
+            return;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = LocalDatabases.ReadSql("add-scraped-tag.sql");
+        command.Parameters.AddWithValue("$id", id);
+        var name = command.Parameters.Add("$name", SqliteType.Text);
+        foreach (string tag in tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).Distinct())
+        {
+            name.Value = tag;
+            command.ExecuteNonQuery();
+        }
     }
 
     public void SetPlayStatus(string id, string status)

@@ -13,7 +13,9 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using GalManager.Core.Library;
 using GalManager.ViewModels;
@@ -80,6 +82,43 @@ public sealed class DesktopApplicationTests
         desktop.Games.Add(new GameDraft("甲"));
         desktop.Games.Add(new GameDraft("乙"));
         desktop.Games.Add(new GameDraft("丙"));
+    });
+
+    [Fact]
+    public Task HomeDetailsOpensTheFeaturedGameInTheLibraryAndReturnsToHome() => RunAsync(async desktop =>
+    {
+        var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
+        Click(Control<Button>(home, "NextGameButton"));
+        var featured = Assert.IsType<GameCard>(desktop.Model.SelectedGame);
+        desktop.Model.SearchText = "筛选不到";
+        Assert.Empty(desktop.Model.DisplayedGames);
+
+        var detailsButton = Assert.Single(home.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "查看详情"));
+        Click(detailsButton);
+
+        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "featured game details");
+        var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
+        var navigation = Assert.Single(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
+            list => AutomationProperties.GetName(list) == "主导航");
+        Assert.Equal("游戏库", desktop.Model.SelectedPage?.Title);
+        Assert.Same(desktop.Model.SelectedPage, navigation.SelectedItem);
+        Assert.Equal(featured.Title, Control<TextBlock>(page, "DetailTitle").Text);
+        Assert.False(home.IsEffectivelyVisible);
+
+        var back = Control<Button>(page, "BackToLibrary");
+        Assert.Equal("返回主页", AutomationProperties.GetName(back));
+        Click(back);
+
+        await desktop.WaitUntilAsync(() => home.IsEffectivelyVisible && !host.IsEffectivelyVisible, "return to home");
+        Assert.Equal("主页", desktop.Model.SelectedPage?.Title);
+        Assert.Same(desktop.Model.SelectedPage, navigation.SelectedItem);
+        Assert.Same(featured, desktop.Model.SelectedGame);
+        Assert.Equal("筛选不到", desktop.Model.SearchText);
+    }, seed: desktop =>
+    {
+        desktop.Games.Add(new GameDraft("甲"));
+        desktop.Games.Add(new GameDraft("乙"));
     });
 
     [Fact]
@@ -188,6 +227,92 @@ public sealed class DesktopApplicationTests
     });
 
     [Fact]
+    public Task DetailsShowsCharacterPortraitsWithThemeAwareCaptions() => RunAsync(async desktop =>
+    {
+        var game = Assert.Single(desktop.Model.LibraryGames);
+        await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
+        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");
+        var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
+        var tags = Control<Expander>(page, "DetailTagsExpander");
+        Assert.True(tags.IsEffectivelyVisible);
+        Assert.False(tags.IsExpanded);
+        var tagHeader = Assert.Single(tags.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>());
+        Assert.All(tagHeader.GetVisualDescendants().OfType<Border>(), border => Assert.Equal(default, border.BorderThickness));
+        tags.IsExpanded = true;
+        Assert.Equal(new[] { "剧情", "Drama" }, Control<ItemsControl>(page, "DetailTags").Items.OfType<string>());
+        tags.IsExpanded = false;
+        var section = Control<StackPanel>(page, "CharacterSection");
+        var cards = Control<ItemsControl>(page, "CharacterCards");
+        await desktop.WaitUntilAsync(() => section.IsEffectivelyVisible && cards.Items.Count == 2
+            && cards.GetVisualDescendants().OfType<RemoteArtworkThumbnail>().Any(image => image.Source is Bitmap),
+            "two character cards with a decoded portrait");
+
+        var portrait = Assert.Single(cards.GetVisualDescendants().OfType<RemoteArtworkThumbnail>(), image => image.Source is Bitmap);
+        var name = Assert.Single(cards.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "角色甲");
+        var voice = Assert.Single(cards.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "声优甲");
+        Assert.True(portrait.TranslatePoint(default, cards)!.Value.Y < name.TranslatePoint(default, cards)!.Value.Y);
+        Assert.True(name.TranslatePoint(default, cards)!.Value.Y < voice.TranslatePoint(default, cards)!.Value.Y);
+        var card = name.GetVisualAncestors().OfType<Border>().First();
+        var palettes = new[]
+        {
+            (ThemeVariant.Dark, "#232C3A", "#F6F8FC", "#C9D2DE"),
+            (ThemeVariant.Light, "#FAFBFD", "#000000", "#4A5566")
+        };
+        foreach (var (theme, background, nameColor, voiceColor) in palettes)
+        {
+            desktop.Model.Theme = theme;
+            await desktop.WaitUntilAsync(() => page.ActualThemeVariant == theme, "details theme");
+            Assert.Equal(Color.Parse(background), Assert.IsAssignableFrom<ISolidColorBrush>(card.Background).Color);
+            Assert.Equal(Color.Parse(nameColor), Assert.IsAssignableFrom<ISolidColorBrush>(name.Foreground).Color);
+            Assert.Equal(Color.Parse(voiceColor), Assert.IsAssignableFrom<ISolidColorBrush>(voice.Foreground).Color);
+        }
+        Assert.Contains(cards.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "暂无图片" && text.IsEffectivelyVisible);
+        Assert.DoesNotContain("角色甲", Control<SelectableTextBlock>(page, "DetailDescription").Text);
+    }, seed: desktop =>
+    {
+        var details = new ScrapedGameDetails(Tags: ["Drama", "剧情"], Characters:
+        [
+            new GameCharacter("角色甲", "声优甲", Image: new Uri("https://cdn.ymgal.games/character.webp")),
+            new GameCharacter("角色乙", null)
+        ]);
+        desktop.Games.AddScrapedGame(new GameDraft("角色页面"), new ScrapedGame("ymgal", "44", "角色页面",
+            Description: "简介", Details: details));
+    }, reply: (request, _) =>
+    {
+        Assert.Equal(new Uri("https://cdn.ymgal.games/character.webp"), request.RequestUri);
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(Convert.FromBase64String(
+                "UklGRjoAAABXRUJQVlA4IC4AAADQAQCdASoEAAYAAUAmJaACdLoB+AADsAD+771X/sHf0rH0rH7JH/zYEDND50AA"))
+        });
+    });
+
+    [Fact]
+    public Task DetailsShowsRatingSourcesOnHoverAndEstimatedPlaytimeInHeader() => RunAsync(async desktop =>
+    {
+        var game = Assert.Single(desktop.Model.LibraryGames);
+        await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
+        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");
+        var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
+        var rating = Control<StackPanel>(page, "DetailRating");
+        var estimate = Control<TextBlock>(page, "DetailEstimatedPlaytime");
+
+        await desktop.WaitUntilAsync(() => estimate.IsEffectivelyVisible && rating.Bounds.Width > 0, "rating and estimate");
+        Assert.Same(rating.Parent, estimate.Parent);
+        Assert.Equal("预计游玩 10 小时", estimate.Text);
+        Assert.Equal("测试游戏简介", Control<SelectableTextBlock>(page, "DetailDescription").Text);
+        Assert.Equal("VNDB 8 · Bangumi 7 · 月幕 Gal 9", ToolTip.GetTip(rating));
+
+        var pointer = rating.TranslatePoint(new Point(7, rating.Bounds.Height / 2), desktop.Window);
+        desktop.Window.MouseMove(Assert.IsType<Point>(pointer));
+        await desktop.WaitUntilAsync(() => ToolTip.GetIsOpen(rating), "rating sources tooltip");
+    }, seed: desktop => desktop.Games.AddScrapedGame(new GameDraft("测试游戏", Rating: 8),
+        new ScrapedGame("bangumi", "44", "测试游戏", Rating: 8, Description: "测试游戏简介",
+            Details: new ScrapedGameDetails(LengthMinutes: 600, VndbRating: 8, BangumiRating: 7, YmgalRating: 9))));
+
+    [Fact]
     public Task GameDetailsFillsTheLibraryPaneAndShowsMetadata() => RunAsync(async desktop =>
         {
             desktop.Model.OpenLibraryCommand.Execute(null);
@@ -236,7 +361,9 @@ public sealed class DesktopApplicationTests
             await desktop.WaitUntilAsync(() => description.Text == "测试游戏简介", "stored description");
             Assert.DoesNotContain(page.GetVisualDescendants().OfType<TextBox>(), box => AutomationProperties.GetName(box) == "游戏笔记");
 
-            Click(Control<Button>(page, "BackToLibrary"));
+            var back = Control<Button>(page, "BackToLibrary");
+            Assert.Equal("返回游戏库", AutomationProperties.GetName(back));
+            Click(back);
             Assert.True(library.IsEffectivelyVisible);
             Assert.Equal("朝露", desktop.Model.SearchText);
         }, seed: desktop => desktop.Games.Add(new GameDraft("朝露", OriginalTitle: "Daybreak"),
@@ -329,6 +456,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task InvalidLocalPathStaysOnStepOneAndValidPathUsesTheFileName() => RunAsync(async desktop =>
     {
+        File.WriteAllText(desktop.Config.ScrapersPath, """{"sources":[{"id":"mixed","enabled":false}]}""");
         var wizard = await OpenAddGameAsync(desktop);
         var input = Control<TextBox>(wizard, "GamePath");
         var next = Control<Button>(wizard, "NextButton");
@@ -350,6 +478,70 @@ public sealed class DesktopApplicationTests
     });
 
     [Fact]
+    public Task MixedSourceIsSelectedByDefaultAndImportsTheVndbLinkAndMergedMetadata() => RunAsync(async desktop =>
+    {
+        var wizard = await OpenAddGameAsync(desktop);
+        CheckNotLocal(wizard);
+        Click(Control<Button>(wizard, "NextButton"));
+        var sources = Control<ComboBox>(wizard, "SearchSource");
+        Assert.Equal("mixed", Assert.IsAssignableFrom<IMetadataScraper>(sources.SelectedItem).Id);
+        Control<TextBox>(wizard, "SearchTitle").Text = "Novel";
+        var search = Control<Button>(wizard, "SearchButton");
+        await desktop.WaitUntilAsync(() => search.IsEnabled, "mixed source search action");
+        Click(search);
+
+        var results = Control<ListBox>(wizard, "SearchResults");
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1 && results.IsEnabled, "one merged result");
+        results.SelectedIndex = 0;
+        var description = Control<TextBlock>(wizard, "GameDescription");
+        var gallery = Control<ItemsControl>(wizard, "GalleryImages");
+        var add = Control<Button>(wizard, "AddButton");
+        await desktop.WaitUntilAsync(() => description.Text?.Contains("中文简介") == true && gallery.Items.Count == 1 && add.IsEnabled,
+            "monthly archive and VNDB gallery on the merged result");
+        Click(add);
+        await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "merged library record");
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("小说", saved.Title);
+        Assert.Equal("v17", saved.VndbId);
+        Assert.Equal(8, saved.Rating);
+        Assert.Equal("Drama", Assert.Single(saved.Tags));
+        Assert.Equal("中文简介", desktop.Games.ReadDescription(saved.Id));
+    }, reply: async (request, token) =>
+    {
+        switch (request.RequestUri?.AbsolutePath)
+        {
+            case "/kana/vn":
+                using (var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                {
+                    var filters = payload.RootElement.GetProperty("filters");
+                    if (filters[0].GetString() == "search")
+                        return Json("""{"results":[{"id":"v17","title":"Novel","rating":90,"tags":[{"name":"Drama","spoiler":0}]}]}""");
+                    Assert.Equal("v17", filters[2].GetString());
+                    return Json("""{"results":[{"screenshots":[{"thumbnail":"https://t.vndb.org/sf/cover.jpg"}]}]}""");
+                }
+            case "/kana/release":
+                return Json("""{"results":[]}""");
+            case "/v0/search/subjects":
+                return Json("""{"total":1,"data":[{"id":13,"name":"Novel","type":4,"rating":{"score":7},"images":{"common":"https://lain.bgm.tv/cover.jpg"}}]}""");
+            case "/oauth/token":
+                return Json("""{"access_token":"test"}""");
+            case "/open/archive/search-game":
+                return Json("""{"success":true,"data":{"result":[{"id":44,"name":"Novel","chineseName":"小说"}]}}""");
+            case "/open/archive":
+                return Json("""{"success":true,"data":{"game":{"gid":44,"introduction":"中文简介"}}}""");
+            case "/sf/cover.jpg":
+            case "/cover.jpg":
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(Convert.FromBase64String(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
+                };
+            default:
+                throw new InvalidOperationException($"Unexpected HTTP request: {request.RequestUri}");
+        }
+    });
+
+    [Fact]
     public Task SwitchingMetadataSourcesClearsTheOldChoiceAndImportsACachedCover() => RunAsync(async desktop =>
     {
         await File.WriteAllTextAsync(desktop.Config.ScrapersPath, """
@@ -362,17 +554,17 @@ public sealed class DesktopApplicationTests
         var search = Control<Button>(wizard, "SearchButton");
         var results = Control<ListBox>(wizard, "SearchResults");
         var add = Control<Button>(wizard, "AddButton");
-        Assert.Equal(new[] { "vndb", "bangumi", "catalog" }, sources.Items.OfType<IMetadataScraper>().Select(source => source.Id));
+        Assert.Equal(new[] { "mixed", "vndb", "bangumi", "ymgal", "catalog" }, sources.Items.OfType<IMetadataScraper>().Select(source => source.Id));
 
         Control<TextBox>(wizard, "SearchTitle").Text = "海";
-        sources.SelectedIndex = 1;
+        sources.SelectedItem = sources.Items.OfType<IMetadataScraper>().Single(source => source.Id == "bangumi");
         await desktop.WaitUntilAsync(() => search.IsEnabled, "Bangumi search action");
         Click(search);
         await desktop.WaitUntilAsync(() => results.Items.Count == 1, "Bangumi result");
         results.SelectedIndex = 0;
         await desktop.WaitUntilAsync(() => add.IsEnabled, "Bangumi selection");
 
-        sources.SelectedIndex = 2;
+        sources.SelectedItem = sources.Items.OfType<IMetadataScraper>().Single(source => source.Id == "catalog");
         Assert.Empty(results.Items);
         Assert.False(add.IsEnabled);
         Click(search);
@@ -410,6 +602,7 @@ public sealed class DesktopApplicationTests
         var response = (address.IdnHost, address.AbsolutePath) switch
         {
             ("api.bgm.tv", "/v0/search/subjects") => Json("""{"total":1,"data":[{"id":13,"type":4,"name":"Bangumi 条目"}]}"""),
+            ("api.bgm.tv", "/v0/subjects/13/image") => new HttpResponseMessage(HttpStatusCode.NotFound),
             ("catalog.example", "/") => Json("""[{"id":42,"title":"海边站台","coverThumbnail":"/cover.png"}]"""),
             ("catalog.example", "/cover.png") => new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -421,8 +614,126 @@ public sealed class DesktopApplicationTests
         return Task.FromResult(response);
     });
 
-    [Fact]
-    public Task BatchScanShowsDuplicatesAndImportsOnlyTheSelectedGame() => RunAsync(async desktop =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task YmgalSelectionPreviewsAndSavesTheGameDescriptionAndWebpCover(bool searchHasCover) => RunAsync(async desktop =>
+    {
+        var wizard = await OpenAddGameAsync(desktop);
+        CheckNotLocal(wizard);
+        Click(Control<Button>(wizard, "NextButton"));
+        var sources = Control<ComboBox>(wizard, "SearchSource");
+        sources.SelectedItem = sources.Items.OfType<IMetadataScraper>().Single(source => source.Id == "ymgal");
+        Control<TextBox>(wizard, "SearchTitle").Text = "近月少女的礼仪";
+        var search = Control<Button>(wizard, "SearchButton");
+        await desktop.WaitUntilAsync(() => search.IsEnabled, "月幕Gal search action");
+        Click(search);
+        var results = Control<ListBox>(wizard, "SearchResults");
+        await desktop.WaitUntilAsync(() => results.Items.Count == 1, "月幕Gal search result");
+        if (searchHasCover)
+            await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+                .Any(thumbnail => thumbnail.Source is Bitmap), "月幕Gal search result WebP thumbnail");
+
+        results.SelectedIndex = 0;
+        var description = Control<TextBlock>(wizard, "GameDescription");
+        var preview = Control<Image>(wizard, "CoverPreview");
+        var add = Control<Button>(wizard, "AddButton");
+        await desktop.WaitUntilAsync(() => description.Text == "游戏简介" && preview.Source is Bitmap && add.IsEnabled,
+            "月幕Gal description and cover");
+        await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+            .Any(thumbnail => thumbnail.Source is Bitmap), "月幕Gal search result reflects the archive cover");
+        Click(Control<Button>(wizard, "CoverEnlargeButton"));
+        await desktop.WaitUntilAsync(() => wizard.OwnedWindows.OfType<VndbImagePreviewWindow>().Any(window => window.IsVisible),
+            "月幕Gal full-size preview window");
+        var enlarged = Assert.Single(wizard.OwnedWindows.OfType<VndbImagePreviewWindow>());
+        var original = Control<Image>(enlarged, "FullImage");
+        await desktop.WaitUntilAsync(() => original.Source is Bitmap { PixelSize: { Width: 4, Height: 6 } }, "月幕Gal full-size WebP");
+        enlarged.Close();
+
+        Click(add);
+
+        await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "月幕Gal import");
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("近月少女的礼仪", saved.Title);
+        Assert.Equal("ymgal", saved.ExternalSource);
+        Assert.Equal("31147", saved.ExternalId);
+        Assert.Equal("游戏简介", desktop.Games.ReadDescription(saved.Id));
+        Assert.True(File.Exists(saved.CoverPath));
+    }, reply: (request, _) =>
+    {
+        var address = request.RequestUri!;
+        return Task.FromResult((address.IdnHost, address.AbsolutePath) switch
+        {
+            ("www.ymgal.games", "/oauth/token") => Json("""{"access_token":"public-token"}"""),
+            ("www.ymgal.games", "/open/archive/search-game") => Json(searchHasCover
+                ? """{"success":true,"code":0,"data":{"result":[{"id":31147,"name":"月に寄りそう乙女の作法","chineseName":"近月少女的礼仪","mainImg":"https://cdn.ymgal.games/archive/main/cover.webp"}]}}"""
+                : """{"success":true,"code":0,"data":{"result":[{"id":31147,"name":"月に寄りそう乙女の作法","chineseName":"近月少女的礼仪"}]}}"""),
+            ("www.ymgal.games", "/open/archive") => Json("""
+                                                         {"success":true,"code":0,"data":{"game":{"gid":31147,"introduction":"游戏简介","mainImg":"http://store.dev-ymgal.com/archive/main/cover.webp"}}}
+                                                         """),
+            ("cdn.ymgal.games", "/archive/main/cover.webp") => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(
+                        "UklGRjoAAABXRUJQVlA4IC4AAADQAQCdASoEAAYAAUAmJaACdLoB+AADsAD+771X/sHf0rH0rH7JH/zYEDND50AA"))
+                    { Headers = { ContentType = new("image/webp") } }
+            },
+            _ => throw new InvalidOperationException($"Unexpected HTTP request: {address}")
+        });
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task BangumiUsesTheOriginalWhenSearchCoverIsMissingOrThumbnailIsUnreadable(bool missingImages) => RunAsync(async desktop =>
+    {
+        var wizard = await OpenAddGameAsync(desktop);
+        CheckNotLocal(wizard);
+        Click(Control<Button>(wizard, "NextButton"));
+        var sources = Control<ComboBox>(wizard, "SearchSource");
+        sources.SelectedItem = sources.Items.OfType<IMetadataScraper>().Single(source => source.Id == "bangumi");
+        Control<TextBox>(wizard, "SearchTitle").Text = "CLANNAD";
+        var search = Control<Button>(wizard, "SearchButton");
+        await desktop.WaitUntilAsync(() => search.IsEnabled, "Bangumi search action");
+        Click(search);
+
+        var results = Control<ListBox>(wizard, "SearchResults");
+        await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+            .Any(thumbnail => thumbnail.Source is Bitmap), "Bangumi search result cover");
+        results.SelectedIndex = 0;
+        var preview = Control<Image>(wizard, "CoverPreview");
+        await desktop.WaitUntilAsync(() => preview.Source is Bitmap, "Bangumi selected cover");
+
+        Click(Control<Button>(wizard, "AddButton"));
+        await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "Bangumi import");
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("bangumi", saved.ExternalSource);
+        Assert.True(File.Exists(saved.CoverPath));
+    }, reply: (request, _) =>
+    {
+        var address = request.RequestUri!;
+        return Task.FromResult((address.IdnHost, address.AbsolutePath) switch
+        {
+            ("api.bgm.tv", "/v0/search/subjects") => Json(missingImages
+                ? """{"total":1,"data":[{"id":13,"type":4,"name":"CLANNAD"}]}"""
+                : """{"total":1,"data":[{"id":13,"type":4,"name":"CLANNAD","images":{"common":"https://lain.bgm.tv/bad-thumb.jpg","large":"https://lain.bgm.tv/original.jpg"}}]}"""),
+            ("api.bgm.tv", "/v0/subjects/13/image") => new HttpResponseMessage(HttpStatusCode.Found)
+            {
+                Headers = { Location = new("https://lain.bgm.tv/original.jpg") }
+            },
+            ("lain.bgm.tv", "/bad-thumb.jpg") => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) },
+            ("lain.bgm.tv", "/original.jpg") => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
+            },
+            _ => throw new InvalidOperationException($"Unexpected HTTP request: {address}")
+        });
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task BatchScanShowsDuplicatesAndImportsOnlyTheSelectedGame(bool matchYmgal) => RunAsync(async desktop =>
     {
         string existing = desktop.CreateFile(Path.Combine("scan", "Existing", "Existing.exe"));
         string candidate = desktop.CreateFile(Path.Combine("scan", "Novel", "Novel.exe"));
@@ -458,25 +769,48 @@ public sealed class DesktopApplicationTests
         Assert.False(matching.IsDialog);
         var pending = Assert.Single(Control<ListBox>(matching, "PendingGames").Items.OfType<BatchMatchRow>());
         Assert.Equal(candidate, pending.ExecutablePath);
+        var sources = Control<ComboBox>(matching, "SearchSource");
+        sources.SelectedItem = sources.Items.OfType<IMetadataScraper>().Single(source => source.Id == (matchYmgal ? "ymgal" : "vndb"));
         var search = Control<Button>(matching, "SearchButton");
         await desktop.WaitUntilAsync(() => search.IsEnabled, "batch metadata search action");
         Click(search);
         var matches = Control<ListBox>(matching, "SearchResults");
-        await desktop.WaitUntilAsync(() => matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
-            .Any(thumbnail => thumbnail is { IsEffectivelyVisible: true, Source: Bitmap }), "cover in the batch search results");
-        var matchCover = Assert.Single(matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>());
-        var matchCoverFrame = Assert.IsType<Border>(matchCover.FindAncestorOfType<Border>());
-        Assert.Equal(0, Grid.GetColumn(matchCoverFrame));
-        Assert.Equal(new Size(40, 52), matchCoverFrame.Bounds.Size);
+        if (matchYmgal)
+        {
+            await desktop.WaitUntilAsync(() => matches.Items.Count == 1, "月幕Gal batch result");
+            matches.SelectedIndex = 0;
+            Click(Control<Button>(matching, "ApplyMatchButton"));
+        }
+        else
+        {
+            await desktop.WaitUntilAsync(() => matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+                .Any(thumbnail => thumbnail is { IsEffectivelyVisible: true, Source: Bitmap }), "cover in the batch search results");
+            var matchCover = Assert.Single(matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>());
+            var matchCoverFrame = Assert.IsType<Border>(matchCover.FindAncestorOfType<Border>());
+            Assert.Equal(0, Grid.GetColumn(matchCoverFrame));
+            Assert.Equal(new Size(40, 52), matchCoverFrame.Bounds.Size);
+        }
         Click(Control<Button>(matching, "ImportButton"));
         await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Count == 2, "batch import");
-        Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
+        if (matchYmgal)
+        {
+            Assert.Equal("ymgal", saved.ExternalSource);
+            Assert.Equal("31147", saved.ExternalId);
+            Assert.Equal("批量匹配的简介", desktop.Games.ReadDescription(saved.Id));
+            Assert.True(File.Exists(saved.CoverPath));
+        }
     }, reply: (request, _) =>
     {
         var response = request.RequestUri?.AbsolutePath switch
         {
             "/kana/vn" => Json("""{"results":[{"id":"v17","title":"Novel","image":{"thumbnail":"https://t.vndb.org/cv/17/17.jpg"}}]}"""),
-            "/cv/17/17.jpg" => new HttpResponseMessage(HttpStatusCode.OK)
+            "/oauth/token" => Json("""{"access_token":"public-token"}"""),
+            "/open/archive/search-game" => Json("""{"success":true,"code":0,"data":{"result":[{"id":31147,"name":"Novel"}]}}"""),
+            "/open/archive" => Json("""
+                                    {"success":true,"code":0,"data":{"game":{"gid":31147,"introduction":"批量匹配的简介","mainImg":"https://cdn.ymgal.games/archive/main/cover.png"}}}
+                                    """),
+            "/cv/17/17.jpg" or "/archive/main/cover.png" => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(Convert.FromBase64String(
                     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
@@ -548,8 +882,13 @@ public sealed class DesktopApplicationTests
         Assert.Equal("playing", updated.Status);
         Assert.Equal(original.CoverPath, updated.CoverPath);
         Assert.Equal("其他游戏", desktop.Model.SelectedLibraryGame?.Title);
+        Assert.Null(desktop.Model.LibraryNotice);
+        Assert.Contains(desktop.Model.Notifications, notification => notification is
+            { Severity: NotificationSeverity.Warning, Message: "游戏信息已更新，封面暂不可用。" });
     }, seed: desktop =>
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(desktop.Config.ScrapersPath)!);
+        File.WriteAllText(desktop.Config.ScrapersPath, """{"sources":[{"id":"mixed","enabled":false}]}""");
         desktop.Games.Add(new GameDraft("其他游戏"));
         desktop.Games.Add(new GameDraft("库内显示名", OriginalTitle: "原始游戏名", Status: "playing",
             CoverPath: desktop.CreateFile("original-cover.jpg")));
@@ -666,20 +1005,69 @@ public sealed class DesktopApplicationTests
             .Any(bar => AutomationProperties.GetName(bar) == "下载封面" && bar.IsIndeterminate), "indeterminate progress");
         flyout.Hide();
 
-        desktop.Model.Notify("需要配置 Token", NotificationSeverity.Warning);
+        desktop.Model.Notify("游戏信息已更新。", NotificationSeverity.Information);
         var badge = Control<Border>(desktop.Window, "NotificationSeverityBadge");
+        var dot = Control<Avalonia.Controls.Shapes.Ellipse>(desktop.Window, "NotificationInformationDot");
+        Assert.True(badge.IsVisible);
+        Assert.Contains("information", badge.Classes);
+        Assert.True(dot.IsEffectivelyVisible);
+        Assert.Equal(badge.BorderBrush, dot.Fill);
+        Assert.True(ring.IsEffectivelyVisible);
+        Assert.True(ring.IsIndeterminate);
+        Assert.Equal(badge.BorderBrush, ring.Foreground);
+        var arc = Assert.Single(ring.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), ellipse => ellipse.Name == "ActivityArc");
+        var track = Assert.Single(ring.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), ellipse => ellipse.Name == "ActivityTrack");
+        Assert.True(track.IsEffectivelyVisible);
+        Assert.True(arc.IsEffectivelyVisible);
+        Assert.Equal(default, badge.BorderThickness);
+        Assert.Equal(badge.Width, ring.Width);
+        Assert.Equal(badge.BorderBrush, arc.Stroke);
+        var angle = Assert.IsType<Avalonia.Media.RotateTransform>(arc.RenderTransform);
+        double before = angle.Angle;
+        await desktop.WaitUntilAsync(() => Math.Abs(angle.Angle - before) > 1, "outer ring rotation while notification is visible");
+        Assert.Equal(badge.BorderBrush, dot.Fill);
+        desktop.Model.Notify("需要配置 Token", NotificationSeverity.Warning);
         Assert.True(badge.IsVisible);
         Assert.Contains("warning", badge.Classes);
         var warningBorder = badge.BorderBrush;
         Assert.NotNull(warningBorder);
         desktop.Model.Notify("网络连接中断");
         desktop.Model.Notify("另一条警告", NotificationSeverity.Warning);
-        Assert.Equal(NotificationSeverity.Error, desktop.Model.HighestNotificationSeverity);
+        Assert.Equal(NotificationSeverity.Error, desktop.Model.HighestUnreadNotificationSeverity);
         Assert.DoesNotContain("warning", badge.Classes);
         Assert.NotEqual(warningBorder, badge.BorderBrush);
+        var symbol = Assert.Single(badge.GetVisualDescendants().OfType<TextBlock>());
+        Assert.Equal(badge.BorderBrush, arc.Stroke);
+        Assert.Equal(arc.Stroke, symbol.Foreground);
+        Assert.True(symbol.IsEffectivelyVisible);
+        download.Dispose();
+        activity.Dispose();
+        Assert.False(ring.IsEffectivelyVisible);
+        Assert.Equal(new Thickness(2), badge.BorderThickness);
+        Assert.Equal(symbol.Foreground, badge.BorderBrush);
         Click(button);
         await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<TextBlock>()
-            .Count(text => text.Text is "网络连接中断" or "需要配置 Token" or "另一条警告") == 3, "notification cards");
+            .Count(text => text.Text is "网络连接中断" or "需要配置 Token" or "另一条警告" or "游戏信息已更新。") == 4, "notification cards");
+        Assert.All(desktop.Model.Notifications, notification => Assert.True(notification.IsRead));
+        Assert.False(badge.IsVisible);
+        Assert.True(ring.IsEffectivelyVisible);
+        Assert.False(ring.IsIndeterminate);
+
+        flyout.Hide();
+        desktop.Model.Notify("游戏信息已更新。", NotificationSeverity.Information);
+        Assert.Equal(5, desktop.Model.Notifications.Count);
+        Assert.Equal(NotificationSeverity.Information, desktop.Model.HighestUnreadNotificationSeverity);
+        Assert.True(dot.IsEffectivelyVisible);
+        using var nextActivity = desktop.Model.BeginBackgroundActivity("读取游戏资料");
+        Click(button);
+        await desktop.WaitUntilAsync(() => !desktop.Model.HasUnreadNotifications, "read while working");
+        Assert.All(desktop.Model.Notifications, notification => Assert.True(notification.IsRead));
+        Assert.False(badge.IsVisible);
+        Assert.True(ring.IsEffectivelyVisible);
+        Assert.True(ring.IsIndeterminate);
+        Assert.DoesNotContain("withNotification", ring.Classes);
+        await desktop.WaitUntilAsync(() => content.GetVisualDescendants().OfType<TextBlock>()
+            .Count(text => text.Text == "游戏信息已更新。") == 2, "read notification history on reopening");
         Click(Assert.Single(content.GetVisualDescendants().OfType<Button>(), control => Equals(control.Content, "清除通知")));
         Assert.Empty(desktop.Model.Notifications);
         Assert.True(ring.IsEffectivelyVisible);

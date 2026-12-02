@@ -1,13 +1,25 @@
 # 游戏信息来源
 
-在“设置”中选择“打开来源配置”编辑 `config/scrapers.json`。下次打开“添加游戏”时，应用会重新读取配置。VNDB 和 Bangumi
-默认启用，数值越小的 `priority` 越靠前，列表首项是默认搜索来源。
+「智能混合源」默认排在首位，VNDB、Bangumi 和月幕 Gal 仍可独立选择。混合源只合并名称能唯一对应的条目。
+月幕 Gal 提供中文名、简介、角色和声优。VNDB 提供原名、封面、图集、厂商、发售日期、标签和预计时长，Bangumi 提供备用封面。
+标签合并 VNDB 的非剧透标签、Bangumi 的社区与分类标签、月幕 Gal 的游戏类型以及启用的自定义来源标签。
+详情页默认折叠标签，展开时优先显示中文。自定义来源的 `fields.tags` 指向字符串数组，默认读取 `tags`。
+VNDB 和 Bangumi 的有效评分折算到十分制后取平均，只有一家有分时直接采用该分，两家均缺失时可采用月幕 Gal 的有效评分。
+入库按标题、原名和译名检查重复，比较时忽略大小写和多余空白，并统一全角、半角字符。
+月幕游戏资料来自[月幕 Galgame 开放 API](https://www.ymgal.games/developer)，使用公开客户端凭证。
+
+月幕 Gal 和 Bangumi 的游戏接口提供封面。选中条目后可放大预览，入库时会保存可用的封面。已入库的游戏可用“搜索游戏信息”重新
+应用来源条目来补抓封面。截图和发行版图片由 VNDB 提供。
+
+在“设置”中选择“打开来源配置”编辑 `config/scrapers.json`。应用在打开来源选择窗口时重新读取配置。数值越小的
+`priority` 越靠前，列表首项是默认搜索来源。月幕Gal 的来源 ID 为 `ymgal`，默认优先级为 `20`。
 
 ```json
 {
   "sources": [
     { "id": "vndb", "enabled": true, "priority": 10 },
     { "id": "bangumi", "enabled": true, "priority": 0 },
+    { "id": "ymgal", "enabled": true, "priority": 20 },
     {
       "id": "catalog",
       "name": "自选目录",

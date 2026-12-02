@@ -12,6 +12,8 @@
                     <SolidColorBrush x:Key="DetailSecondaryText" Color="#C9D2DE" />
                     <SolidColorBrush x:Key="DetailChipBackground" Color="#394555" />
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
+                    <SolidColorBrush x:Key="CharacterCaptionSurface" Color="#232C3A" />
+                    <SolidColorBrush x:Key="CharacterNameText" Color="#F6F8FC" />
                     <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
                         <GradientStop Color="#E6000000" Offset="0" />
                         <GradientStop Color="#A6000000" Offset="0.62" />
@@ -30,6 +32,8 @@
                     <SolidColorBrush x:Key="DetailSecondaryText" Color="#4A5566" />
                     <SolidColorBrush x:Key="DetailChipBackground" Color="#E4EAF3" />
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#E9EEF6" />
+                    <SolidColorBrush x:Key="CharacterCaptionSurface" Color="#FAFBFD" />
+                    <SolidColorBrush x:Key="CharacterNameText" Color="#000000" />
                     <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
                         <GradientStop Color="#E6FFFFFF" Offset="0" />
                         <GradientStop Color="#A6FFFFFF" Offset="0.62" />
@@ -98,9 +102,9 @@
             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
         <ScrollViewer x:Name="DetailScroll" HorizontalScrollBarVisibility="Disabled"
                       Background="{DynamicResource DetailSurface}">
-            <Grid x:Name="DetailHero" RowDefinitions="Auto,*,Auto"
+            <Grid x:Name="DetailHero" RowDefinitions="Auto,Auto,Auto,*"
                   MinHeight="{Binding #DetailScroll.Bounds.Height}" ClipToBounds="True">
-                <Canvas Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
+                <Canvas Grid.RowSpan="4" IsHitTestVisible="False" ClipToBounds="True">
                     <Panel Width="{Binding #DetailHero.Bounds.Width}" Height="{Binding #DetailScroll.Bounds.Height}">
                         <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
                                             RenderOptions.BitmapInterpolationMode="HighQuality" />
@@ -114,7 +118,7 @@
                 <Button x:Name="BackToLibrary" Content="{Binding BackLabel, StringFormat='‹  {0}'}"
                         Margin="28,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                         Theme="{StaticResource DetailAction}"
-                        Command="{Binding Library.CloseGameDetailsCommand}" AutomationProperties.Name="{Binding BackLabel}" />
+                        Command="{Binding Library.BackFromGameDetailsCommand}" AutomationProperties.Name="{Binding BackLabel}" />
 
                 <Grid Grid.Row="1" Margin="28,16,36,14" ColumnDefinitions="Auto,*" VerticalAlignment="Top">
                     <Border Width="288" Height="432" CornerRadius="10" ClipToBounds="True"
@@ -134,8 +138,9 @@
                         </StackPanel>
 
                         <WrapPanel ItemSpacing="16" LineSpacing="7">
-                            <StackPanel IsVisible="{Binding Card.Rating, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                        Orientation="Horizontal" Spacing="5">
+                            <StackPanel x:Name="DetailRating" IsVisible="{Binding Card.Rating, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                        Orientation="Horizontal" Spacing="5" Background="Transparent"
+                                        ToolTip.Tip="{Binding RatingSources}" AutomationProperties.HelpText="{Binding RatingSources}">
                                 <PathIcon Width="14" Height="14" Foreground="#FFCC83" VerticalAlignment="Center"
                                           Data="{DynamicResource FluentIconStarRegular}" />
                                 <TextBlock Text="{Binding Card.Rating}" Foreground="{DynamicResource DetailText}" />
@@ -143,6 +148,9 @@
                             <TextBlock Text="{Binding Card.Metadata}" TextWrapping="Wrap" Foreground="{DynamicResource DetailSecondaryText}" />
                             <TextBlock Text="{Binding Card.PlayStatus}" Foreground="{DynamicResource DetailSecondaryText}" />
                             <TextBlock Text="{Binding Card.Installation}" Foreground="{DynamicResource DetailSecondaryText}" />
+                            <TextBlock x:Name="DetailEstimatedPlaytime" Text="{Binding EstimatedPlaytime, StringFormat='预计游玩 {0}'}"
+                                       Foreground="{DynamicResource DetailSecondaryText}"
+                                       IsVisible="{Binding EstimatedPlaytime, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"
                                        Foreground="{DynamicResource DetailSecondaryText}"
                                        IsVisible="{Binding Card.Playtime, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -171,26 +179,80 @@
                                              FontSize="15" LineHeight="24" TextWrapping="Wrap" MaxWidth="780"
                                              Foreground="{DynamicResource DetailText}" />
 
-                        <ItemsControl ItemsSource="{Binding Card.Game.Tags}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel ItemSpacing="7" LineSpacing="7" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <Border CornerRadius="11" Padding="9,3" Background="{DynamicResource DetailChipBackground}">
-                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource DetailText}" />
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <Expander x:Name="DetailTagsExpander" Header="标签" IsExpanded="False"
+                                  IsVisible="{Binding HasTags}" HorizontalAlignment="Left"
+                                  Foreground="{DynamicResource DetailText}">
+                            <Expander.Resources>
+                                <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+                            </Expander.Resources>
+                            <ItemsControl x:Name="DetailTags" ItemsSource="{Binding Card.Game.Tags}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel ItemSpacing="7" LineSpacing="7" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Border CornerRadius="11" Padding="9,3" Background="{DynamicResource DetailChipBackground}">
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Foreground="{DynamicResource DetailText}" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
 
                         <TextBlock Text="{Binding ActionMessage}" Foreground="{DynamicResource DetailSecondaryText}"
                                    IsVisible="{Binding ActionMessage, Converter={x:Static ObjectConverters.IsNotNull}}"
                                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Grid>
+
+                <StackPanel x:Name="CharacterSection" Grid.Row="2" Margin="28,16,28,32" Spacing="12"
+                            IsVisible="{Binding HasCharacters}">
+                    <TextBlock Text="角色" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource DetailText}"
+                               AutomationProperties.HeadingLevel="2" />
+                    <ItemsControl x:Name="CharacterCards" ItemsSource="{Binding Characters}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel ItemSpacing="12" LineSpacing="12" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:CharacterCard">
+                                <Border Width="136" CornerRadius="10" ClipToBounds="True"
+                                        Background="{DynamicResource CharacterCaptionSurface}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Grid RowDefinitions="136,*">
+                                        <Panel Background="{DynamicResource DetailPosterPlaceholder}"
+                                               ClipToBounds="True">
+                                            <views:RemoteArtworkThumbnail x:Name="Portrait"
+                                                                          Loader="{Binding PortraitLoader}"
+                                                                          DecodeWidth="272" Stretch="Uniform"
+                                                                          AutomationProperties.Name="{Binding Name}" />
+                                            <TextBlock Text="暂无图片" HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource DetailSecondaryText}" FontSize="12">
+                                                <TextBlock.IsVisible>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                        <Binding Path="#Portrait.Loader" Converter="{x:Static ObjectConverters.IsNull}" />
+                                                        <Binding Path="#Portrait.HasFailed" />
+                                                    </MultiBinding>
+                                                </TextBlock.IsVisible>
+                                            </TextBlock>
+                                        </Panel>
+                                        <StackPanel Grid.Row="1" Spacing="4" Margin="10,8,10,10" MinHeight="38">
+                                            <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource CharacterNameText}" />
+                                            <TextBlock Text="{Binding VoiceActor}" FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource DetailSecondaryText}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
             </Grid>
         </ScrollViewer>
     </Border>

@@ -75,6 +75,25 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void DeduplicatesByNameAcrossSourcesAndPersistsMixedDetailsAndVndbLink()
+    {
+        var repository = Initialize();
+        var metadata = new ScrapedGame("mixed", "vndb:v17", "The Novel", OriginalTitle: "Ｔｈｅ  Novel",
+            ChineseTitle: "小说", Details: new ScrapedGameDetails(Tags: ["Drama"], LengthMinutes: 600, VndbId: "v17"));
+        string id = repository.AddScrapedGame(GameDraft.ForImport("小说", metadata, null, null), metadata);
+        Assert.Throws<InvalidOperationException>(() => repository.AddScrapedGame(new GameDraft("the novel"),
+            new ScrapedGame("bangumi", "70", "the novel")));
+        Assert.Throws<InvalidOperationException>(() => repository.Add(new GameDraft("小说")));
+        var item = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(TestContext.Current.CancellationToken));
+        Assert.Equal("v17", item.VndbId);
+        Assert.Equal("Drama", Assert.Single(item.Tags));
+        Assert.Equal(600, repository.ReadScrapedDetails(id).Details?.LengthMinutes);
+
+        // Identifiers still identify provider records and do not decide whether names are duplicates.
+        repository.AddScrapedGame(new GameDraft("Other Novel"), new ScrapedGame("mixed", metadata.Id, "Other Novel"));
+    }
+
+    [Fact]
     public void ApplyingScrapedMetadataUpdatesTheExistingGameAndItsFiles()
     {
         var repository = Initialize();

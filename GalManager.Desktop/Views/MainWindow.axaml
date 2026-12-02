@@ -19,12 +19,14 @@
                     <SolidColorBrush x:Key="ActivityErrorForeground" Color="#A4262C" />
                     <SolidColorBrush x:Key="ActivityWarningBackground" Color="#FFF4CC" />
                     <SolidColorBrush x:Key="ActivityWarningForeground" Color="#8B5C00" />
+                    <SolidColorBrush x:Key="ActivityInformationForeground" Color="#005FB8" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="ActivityErrorBackground" Color="#482328" />
                     <SolidColorBrush x:Key="ActivityErrorForeground" Color="#FF9A9F" />
                     <SolidColorBrush x:Key="ActivityWarningBackground" Color="#473814" />
                     <SolidColorBrush x:Key="ActivityWarningForeground" Color="#FFCF70" />
+                    <SolidColorBrush x:Key="ActivityInformationForeground" Color="#75B9FF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <converters:EnumToBoolConverter x:Key="LibraryChoiceIsSelected" />
@@ -65,13 +67,17 @@
                 <Setter Property="Width" Value="26" />
                 <Setter Property="Height" Value="26" />
                 <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                 <Setter Property="Template">
                     <ControlTemplate>
                         <Panel Background="Transparent">
-                            <Ellipse Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="2" />
+                            <Ellipse x:Name="ActivityTrack"
+                                     Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                     StrokeThickness="2" />
                             <Border x:Name="PART_Indicator" MinWidth="{TemplateBinding Width}">
-                                <Ellipse x:Name="ActivityArc" Stroke="{DynamicResource AccentFillColorDefaultBrush}"
-                                         StrokeThickness="2" StrokeDashArray="10,34" StrokeLineCap="Round"
+                                <Ellipse x:Name="ActivityArc" Stroke="{TemplateBinding Foreground}"
+                                         StrokeThickness="2" StrokeDashArray="8,34" StrokeLineCap="Round"
                                          RenderTransformOrigin="50%,50%" IsVisible="{TemplateBinding IsIndeterminate}">
                                     <Ellipse.RenderTransform>
                                         <RotateTransform />
@@ -81,6 +87,15 @@
                         </Panel>
                     </ControlTemplate>
                 </Setter>
+                <Style Selector="^.withNotification">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityErrorForeground}" />
+                </Style>
+                <Style Selector="^.withNotification.warning">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityWarningForeground}" />
+                </Style>
+                <Style Selector="^.withNotification.information">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityInformationForeground}" />
+                </Style>
                 <Style Selector="^:indeterminate /template/ Ellipse#ActivityArc">
                     <Style.Animations>
                         <Animation Duration="0:0:1" IterationCount="Infinite">
@@ -173,6 +188,7 @@
     </Window.Resources>
     <Window.Styles>
         <Style Selector="Border.notificationBadge">
+            <Setter Property="BorderThickness" Value="2" />
             <Setter Property="Background" Value="{DynamicResource ActivityErrorBackground}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ActivityErrorForeground}" />
         </Style>
@@ -180,11 +196,22 @@
             <Setter Property="Background" Value="{DynamicResource ActivityWarningBackground}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ActivityWarningForeground}" />
         </Style>
+        <Style Selector="Border.notificationBadge.information">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityInformationForeground}" />
+        </Style>
+        <Style Selector="Border.notificationBadge.working">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
         <Style Selector="TextBlock.notificationLevel">
             <Setter Property="Foreground" Value="{DynamicResource ActivityErrorForeground}" />
         </Style>
         <Style Selector="Border.warning TextBlock.notificationLevel">
             <Setter Property="Foreground" Value="{DynamicResource ActivityWarningForeground}" />
+        </Style>
+        <Style Selector="Border.information TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityInformationForeground}" />
         </Style>
         <Style Selector="Border.notificationCard">
             <Setter Property="Padding" Value="12" />
@@ -302,18 +329,34 @@
                         VerticalContentAlignment="Center"
                         ToolTip.Tip="{Binding BackgroundStatusLabel}"
                         AutomationProperties.Name="{Binding BackgroundStatusLabel}">
-                    <Panel IsHitTestVisible="False">
+                    <Panel Width="34" Height="34" IsHitTestVisible="False">
                         <ProgressBar x:Name="BackgroundActivityRing" Theme="{StaticResource SidebarActivityRing}"
-                                     IsVisible="{Binding !HasNotifications}" IsIndeterminate="{Binding IsBackgroundActivityRunning}" />
+                                     Classes.withNotification="{Binding HasUnreadNotifications}"
+                                     Classes.warning="{Binding ShowsWarningBadge}"
+                                     Classes.information="{Binding ShowsInformationBadge}"
+                                     IsVisible="{Binding ShowsActivityRing}"
+                                     IsIndeterminate="{Binding IsBackgroundActivityRunning}" />
                         <Border x:Name="NotificationSeverityBadge" Classes="notificationBadge"
-                                Classes.warning="{Binding ShowsWarningBadge}" Width="26" Height="26"
-                                CornerRadius="13" BorderThickness="2" IsVisible="{Binding HasNotifications}">
-                            <TextBlock Text="!" Classes="notificationLevel" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                Classes.warning="{Binding ShowsWarningBadge}"
+                                Classes.information="{Binding ShowsInformationBadge}"
+                                Classes.working="{Binding IsBackgroundActivityRunning}"
+                                Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                CornerRadius="13" IsVisible="{Binding HasUnreadNotifications}">
+                            <Panel>
+                                <Ellipse x:Name="NotificationInformationDot" Width="6" Height="6"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         Fill="{DynamicResource ActivityInformationForeground}"
+                                         IsVisible="{Binding ShowsInformationBadge}" />
+                                <TextBlock Text="!" Classes="notificationLevel" FontWeight="Bold" FontSize="14"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           IsVisible="{Binding !ShowsInformationBadge}" />
+                            </Panel>
                         </Border>
                     </Panel>
                     <Button.Flyout>
-                        <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True">
+                        <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
+                                Opened="OnNotificationFlyoutOpened">
                             <Grid Width="320" RowDefinitions="Auto,*" RowSpacing="8">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -333,7 +376,8 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:BackgroundNotification">
-                                                    <Border Classes="notificationCard" Classes.warning="{Binding IsWarning}">
+                                                    <Border Classes="notificationCard" Classes.warning="{Binding IsWarning}"
+                                                            Classes.information="{Binding IsInformation}">
                                                         <StackPanel Spacing="4">
                                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                                                 <TextBlock Text="{Binding Level}" Classes="notificationLevel" FontWeight="SemiBold" />

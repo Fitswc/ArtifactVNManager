@@ -246,11 +246,13 @@ public partial class BatchMetadataWindow : Window
                     token.ThrowIfCancellationRequested();
                     BatchStatus.Text = $"正在准备入库 {imports.Count + 1} / {_rows.Length} · {row.Title}";
                     var match = row.Match;
+                    var metadata = match is null ? null
+                        : await _library.ReadScraperDetailsAsync(match, request, showActivity: false);
                     byte[]? cover = null;
-                    if (match is not null && (match.Game.CoverThumbnail ?? match.Game.CoverOriginal) is not null)
+                    if (match is not null && metadata is not null && (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null)
                     {
                         if (remainingCoverBytes > 0)
-                            cover = await _library.ReadCoverForImportAsync(match, request, showActivity: false);
+                            cover = await _library.ReadCoverForImportAsync(match.Scraper, metadata, request, showActivity: false);
                         if (cover is null || cover.Length > remainingCoverBytes)
                         {
                             cover = null;
@@ -261,7 +263,7 @@ public partial class BatchMetadataWindow : Window
                             remainingCoverBytes -= cover.Length;
                         }
                     }
-                    imports.Add(new ScannedGameImport(row.Candidate, match?.Game, cover));
+                    imports.Add(new ScannedGameImport(row.Candidate, metadata, cover));
                     BatchProgress.Value = activity.Completed = imports.Count;
                 }
             }

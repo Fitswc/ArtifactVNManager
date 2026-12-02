@@ -39,7 +39,7 @@ public sealed class VndbClient(HttpClient httpClient)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         var query = new VndbQuery(new JsonArray("search", "=", title.Trim()),
-            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image{thumbnail,url}",
+            "title,alttitle,titles{lang,title,main},developers{name},released,rating,description,image{thumbnail,url},tags{name,spoiler},length_minutes",
             "searchrank", 30);
         using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
             .ConfigureAwait(false);
@@ -224,10 +224,14 @@ public sealed class VndbClient(HttpClient httpClient)
             .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase));
         var date = GameReleaseDate.GetYear(entry.Released) is not null ? entry.Released : null;
         var rating = entry.Rating is >= 10 and <= 100 ? entry.Rating / 10 : null;
+        var details = new ScrapedGameDetails(
+            Tags: entry.Tags?.Where(tag => tag.Spoiler == 0).Select(tag => tag.Name).OfType<string>().Distinct().ToArray(),
+            LengthMinutes: entry.LengthMinutes is > 0 ? entry.LengthMinutes : null,
+            Aliases: titles.Select(title => title.Title).Append(entry.AltTitle).OfType<string>().Distinct().ToArray());
 
         return new VndbGame(entry.Id!, entry.Title!, original, chinese,
             developer.Length == 0 ? null : developer, date, rating, entry.Description,
-            ParseImageUri(entry.Image?.Thumbnail), ParseImageUri(entry.Image?.Url));
+            ParseImageUri(entry.Image?.Thumbnail), ParseImageUri(entry.Image?.Url), details);
     }
 }
 
@@ -270,7 +274,12 @@ internal sealed record VndbEntry(
     string? Released,
     double? Rating,
     string? Description,
-    VndbImage? Image);
+    VndbImage? Image,
+    VndbTag[]? Tags,
+    [property: JsonPropertyName("length_minutes")]
+    int? LengthMinutes);
+
+internal sealed record VndbTag(string? Name, int? Spoiler);
 
 internal sealed record VndbImage(string? Thumbnail, string? Url);
 

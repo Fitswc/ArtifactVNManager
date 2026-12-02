@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GalManager.Core.Library;
+using GalManager.Infrastructure.Metadata;
 
 namespace GalManager.ViewModels;
 
@@ -12,15 +13,18 @@ public sealed partial class GameDetailsViewModel(
     MainViewModel library,
     GameCard card,
     Func<GameCard, Task> edit,
-    Func<GameCard, Task> search) : ViewModelBase
+    Func<GameCard, Task> search,
+    bool returnToHome) : ViewModelBase
 {
     private int _refreshRevision;
 
     public MainViewModel Library => library;
-    public string BackLabel => Library.IsHome ? "返回主页" : "返回游戏库";
+    internal bool ReturnToHome => returnToHome;
+    public string BackLabel => ReturnToHome ? "返回主页" : "返回游戏库";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DisplayTitle), nameof(AlternateTitle), nameof(HasAlternateTitle), nameof(HasSourcePage), nameof(TitleToggleLabel))]
+    [NotifyPropertyChangedFor(nameof(DisplayTitle), nameof(AlternateTitle), nameof(HasAlternateTitle), nameof(HasSourcePage),
+        nameof(TitleToggleLabel), nameof(HasTags))]
     public partial GameCard Card { get; private set; } = card;
 
     [ObservableProperty]
@@ -33,19 +37,36 @@ public sealed partial class GameDetailsViewModel(
     public string TitleToggleLabel => !ShowOriginalTitle ? "显示原名"
         : Card.Game.TranslatedTitle is null ? "显示库内标题" : "显示译名";
     public bool HasSourcePage => SourcePage(Card.Game) is not null;
+    public bool HasTags => Card.Game.Tags.Length > 0;
 
     [ObservableProperty] public partial string? Description { get; private set; }
+    [ObservableProperty] public partial string? RatingSources { get; private set; }
+    [ObservableProperty] public partial string? EstimatedPlaytime { get; private set; }
     [ObservableProperty] public partial string? ActionMessage { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCharacters))]
+    public partial CharacterCard[] Characters { get; private set; } = [];
+
+    public bool HasCharacters => Characters.Length > 0;
+
     internal async Task RefreshAsync(GameCard current)
     {
         Card = current;
         int revision = ++_refreshRevision;
+        RatingSources = null;
+        EstimatedPlaytime = null;
+        Characters = [];
 
         try
         {
-            string? description = await library.ReadDescriptionAsync(current.Game.Id);
+            var (description, details) = await library.ReadScrapedDetailsAsync(current.Game.Id);
             if (revision == _refreshRevision)
-                Description = string.IsNullOrWhiteSpace(description) ? "暂无简介" : description;
+            {
+                Description = ScrapedDetailsText.Format(description, details, forPreview: false);
+                RatingSources = ScrapedDetailsText.FormatRatingSources(details);
+                EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
+                Characters = [.. (details?.Characters ?? []).Select(character => new CharacterCard(character, library))];
+            }
         }
         catch (Exception error)
         {
@@ -99,8 +120,16 @@ public sealed partial class GameDetailsViewModel(
     {
         if (game.VndbId is { Length: > 1 } vndb && vndb[0] == 'v' && vndb.Skip(1).All(char.IsAsciiDigit))
             return $"https://vndb.org/{vndb}";
+        if (game is { ExternalSource: "mixed", ExternalId: { } mixed })
+        {
+            var link = mixed.Split(':', 2);
+            if (link is [var source, { Length: > 0 } id] && id.All(char.IsAsciiDigit))
+                return source switch { "bangumi" => $"https://bgm.tv/subject/{id}", "ymgal" => $"https://www.ymgal.games/GA{id}", _ => null };
+        }
         if (game.ExternalSource == "bangumi" && game.ExternalId is { Length: > 0 } bangumi && bangumi.All(char.IsAsciiDigit))
             return $"https://bgm.tv/subject/{bangumi}";
+        if (game.ExternalSource == YmgalScraper.SourceId && game.ExternalId is { Length: > 0 } ymgal && ymgal.All(char.IsAsciiDigit))
+            return $"https://www.ymgal.games/GA{ymgal}";
         return null;
     }
 }

@@ -12,8 +12,8 @@ namespace GalManager.Views;
 
 public sealed class RemoteArtworkThumbnail : Image
 {
-    public static readonly StyledProperty<Func<CancellationTokenSource, Task<byte[]>>?> LoaderProperty =
-        AvaloniaProperty.Register<RemoteArtworkThumbnail, Func<CancellationTokenSource, Task<byte[]>>?>(nameof(Loader));
+    public static readonly StyledProperty<Func<int, CancellationTokenSource, Task<Bitmap?>>?> LoaderProperty =
+        AvaloniaProperty.Register<RemoteArtworkThumbnail, Func<int, CancellationTokenSource, Task<Bitmap?>>?>(nameof(Loader));
 
     public static readonly DirectProperty<RemoteArtworkThumbnail, bool> HasFailedProperty =
         AvaloniaProperty.RegisterDirect<RemoteArtworkThumbnail, bool>(nameof(HasFailed), control => control.HasFailed);
@@ -22,7 +22,7 @@ public sealed class RemoteArtworkThumbnail : Image
     private bool _inViewport;
     private bool _hasFailed;
 
-    public Func<CancellationTokenSource, Task<byte[]>>? Loader
+    public Func<int, CancellationTokenSource, Task<Bitmap?>>? Loader
     {
         get => GetValue(LoaderProperty);
         set => SetValue(LoaderProperty, value);
@@ -83,17 +83,14 @@ public sealed class RemoteArtworkThumbnail : Image
         _request = request;
         try
         {
-            var bytes = await load(request);
-            int width = DecodeWidth;
-            var image = await Task.Run(() =>
-            {
-                using var stream = new MemoryStream(bytes, writable: false);
-                return width > 0 ? Bitmap.DecodeToWidth(stream, width) : new Bitmap(stream);
-            }, request.Token);
+            var image = await load(DecodeWidth, request);
             if (_request == request)
+            {
                 Source = image;
+                HasFailed = image is null;
+            }
             else
-                image.Dispose();
+                image?.Dispose();
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

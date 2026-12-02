@@ -28,6 +28,7 @@ public partial class AddGameWindow : Window
     internal string? SavedGameId { get; private set; }
     private byte[]? _coverBytes;
     private CancellationTokenSource? _searchRequest;
+    private CancellationTokenSource? _detailsRequest;
     private CancellationTokenSource? _coverRequest;
     private CancellationTokenSource? _galleryRequest;
     private string? _executablePath;
@@ -58,6 +59,7 @@ public partial class AddGameWindow : Window
             if (_library is not null)
                 _library.PropertyChanged -= OnLibraryPropertyChanged;
             CancelSearch();
+            ClearDetails();
             ClearCover();
             ClearGallery();
         };
@@ -71,7 +73,8 @@ public partial class AddGameWindow : Window
         SourceWarning.Text = sourceWarning;
         SourceWarning.IsVisible = sourceWarning is not null;
         SearchSource.ItemsSource = sources;
-        SearchSource.SelectedIndex = sources.Count == 0 ? -1 : 0;
+        SearchSource.SelectedItem = sources.FirstOrDefault(source => source.Id == target?.Game.ExternalSource)
+            ?? (sources.Count > 0 ? sources[0] : null);
         if (target is not null)
         {
             Title = "搜索游戏信息";
@@ -330,13 +333,62 @@ public partial class AddGameWindow : Window
     {
         var row = SearchResults.SelectedItem as ScraperSearchRow;
         Details.Content = row;
-        GameDescription.Text = row?.Description;
         DetailsHint.IsVisible = row is null;
         DetailsScroll.IsVisible = row is not null;
         DetailsScroll.Offset = default;
         SaveError.IsVisible = false;
-        UpdateActions();
+        ClearDetails();
         ShowArtwork(row);
+        _ = ShowDetailsAsync(row);
+    }
+
+    private async Task ShowDetailsAsync(ScraperSearchRow? row)
+    {
+        GameDescription.Text = row is null ? null : ScrapedDetailsText.Format(row.Metadata.Description, row.Metadata.Details);
+        if (_closed || _library is null || row?.Scraper is not IMetadataScraperWithDetails || row.LoadedDetails is not null)
+        {
+            UpdateActions();
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        _detailsRequest = request;
+        GameDescription.Text = "正在读取简介…";
+        UpdateActions();
+        try
+        {
+            var metadata = await _library.ReadScraperDetailsAsync(row, request);
+            if (_detailsRequest == request)
+            {
+                GameDescription.Text = ScrapedDetailsText.Format(metadata.Description ?? row.Game.Description, metadata.Details);
+                if (row.ApplyDetails(metadata))
+                    _ = ShowCoverAsync(row);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException
+                                          or IOException or InvalidDataException or JsonException)
+        {
+            if (_detailsRequest == request)
+                GameDescription.Text = "简介暂不可用，保存游戏信息时会重试。";
+        }
+        finally
+        {
+            if (_detailsRequest == request)
+            {
+                _detailsRequest = null;
+                UpdateActions();
+            }
+        }
+    }
+
+    private void ClearDetails()
+    {
+        var request = _detailsRequest;
+        _detailsRequest = null;
+        request?.Cancel();
     }
 
     private void ArrangeDetailHeader(object? sender, SizeChangedEventArgs e)
@@ -357,11 +409,12 @@ public partial class AddGameWindow : Window
     private async Task ShowGalleryAsync(ScraperSearchRow? row)
     {
         ClearGallery();
-        if (_closed || !SearchStep.IsVisible || row?.Game.SourceId != "vndb" || _library is null)
+        if (_closed || !SearchStep.IsVisible || row?.Game.VndbId is null || _library is null)
             return;
 
         using var request = new CancellationTokenSource();
         _galleryRequest = request;
+        GallerySeparator.IsVisible = GalleryPanel.IsVisible = true;
         GalleryStatus.IsVisible = true;
         GalleryStatus.Text = "正在加载图片…";
         try
@@ -402,6 +455,7 @@ public partial class AddGameWindow : Window
         _galleryRequest = null;
         request?.Cancel();
         GalleryImages.ItemsSource = null;
+        GallerySeparator.IsVisible = GalleryPanel.IsVisible = false;
         GalleryScroll.IsVisible = false;
         GalleryScroll.Offset = default;
         GalleryStatus.IsVisible = false;
@@ -422,13 +476,16 @@ public partial class AddGameWindow : Window
             return;
 
         var images = new List<VndbPreviewImage>();
+        var metadata = row.Metadata;
         int index = -1;
-        if (row.Game.CoverThumbnail is not null || row.Game.CoverOriginal is not null)
+        if (metadata.CoverThumbnail is not null || metadata.CoverOriginal is not null)
         {
-            images.Add(new("游戏封面", row.Game.CoverThumbnail, row.Game.CoverOriginal));
+            images.Add(new("游戏封面", metadata.CoverThumbnail, metadata.CoverOriginal));
             if (selected is null)
                 index = 0;
         }
+        if (metadata.Details is { } details && (details.AlternateCoverThumbnail ?? details.AlternateCoverOriginal) is not null)
+            images.Add(new("Bangumi 封面", details.AlternateCoverThumbnail, details.AlternateCoverOriginal));
 
         foreach (var tile in GalleryImages.Items.OfType<VndbArtworkTile>())
         {
@@ -457,43 +514,42 @@ public partial class AddGameWindow : Window
         ClearCover();
         if (_closed || !SearchStep.IsVisible || row is null || _library is null)
             return;
-        if (row.Game.CoverThumbnail is null && row.Game.CoverOriginal is null)
-        {
-            LogCoverFailure(row, "缺少可用的封面地址。");
-            return;
-        }
-
+        var metadata = row.Metadata;
         CoverFrame.IsVisible = CoverStatus.IsVisible = true;
-        if (row.Game.CoverThumbnail is not { } thumbnail)
+        CoverEnlargeButton.IsEnabled = (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null;
+        if (!CoverEnlargeButton.IsEnabled)
         {
-            CoverStatus.Text = "点击查看封面";
+            CoverStatus.Text = "来源暂无封面";
             return;
         }
 
         using var request = new CancellationTokenSource();
         _coverRequest = request;
         CoverStatus.Text = "正在加载封面…";
-        string stage = "下载";
+        string? decodeError = null;
         try
         {
-            byte[] bytes = await _library.DownloadScraperImageAsync(row.Scraper, thumbnail, original: false, request);
-            stage = "解码";
-            var preview = await Task.Run(() =>
+            var cover = await _library.LoadScraperCoverAsync(row.Scraper, metadata, 360, request,
+                failed: (address, stage, error) =>
+                {
+                    if (stage == "解码")
+                        decodeError = error.Message;
+                    LogCoverFailure(row, $"{stage}失败（{address.IdnHost}）。{Environment.NewLine}{error}");
+                });
+            if (_coverRequest != request || request.IsCancellationRequested)
             {
-                using var stream = new MemoryStream(bytes, writable: false);
-                return new Bitmap(stream);
-            }, request.Token);
-
-            stage = "显示";
-            if (_coverRequest == request)
-            {
-                _coverBytes = bytes;
-                CoverPreview.Source = preview;
-                CoverStatus.IsVisible = false;
+                cover?.Preview.Dispose();
+                return;
             }
-            else
+
+            _coverBytes = cover?.Bytes;
+            CoverPreview.Source = cover?.Preview;
+            CoverStatus.IsVisible = cover is null;
+            if (cover is null)
             {
-                preview.Dispose();
+                CoverStatus.Text = "封面暂不可用";
+                if (decodeError is not null)
+                    _library.Notify($"{row.Source} 封面解码失败。{decodeError}");
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -501,16 +557,10 @@ public partial class AddGameWindow : Window
             if (_coverRequest == request)
                 CoverStatus.Text = "封面加载已取消。";
         }
-        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
-                                          or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (OperationCanceledException)
         {
             if (_coverRequest == request)
-            {
                 CoverStatus.Text = "封面暂不可用";
-                if (stage != "下载")
-                    _library.Notify($"{row.Source} 封面{stage}失败。{error.Message}");
-                LogCoverFailure(row, $"{stage}失败（{thumbnail.IdnHost}）。{Environment.NewLine}{error}");
-            }
         }
         finally
         {
@@ -541,17 +591,17 @@ public partial class AddGameWindow : Window
         bool ready = !_saving && _searchRequest is null;
         bool hasTitle = CurrentTitle.Length > 0;
         var selected = _resultsQuery == CurrentTitle ? SearchResults.SelectedItem as ScraperSearchRow : null;
-        var metadata = selected?.Game;
-        var existing = metadata is null ? null : _library?.LibraryGames.FirstOrDefault(card => card.Game.Id != _targetGameId
-            && (card.Game.ExternalSource == metadata.SourceId && card.Game.ExternalId == metadata.Id
-                || metadata.SourceId == "vndb" && card.Game.VndbId == metadata.Id));
+        var metadata = selected?.Metadata;
+        var names = metadata is null ? GameNames.Keys(CurrentTitle) : GameNames.Keys(metadata);
+        var existing = _library?.LibraryGames.FirstOrDefault(card => card.Game.Id != _targetGameId
+            && names.Overlaps(GameNames.Keys(card.Title, card.Game.OriginalTitle, card.Game.TranslatedTitle)));
         DuplicateNotice.IsVisible = existing is not null;
         DuplicateNotice.Text = existing is null ? null : $"「{existing.Title}」已在游戏库中。";
         SearchTitle.IsEnabled = ready;
         SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
-        AddButton.IsEnabled = ready && selected is not null && existing is null;
+        AddButton.IsEnabled = ready && _detailsRequest is null && selected is not null && existing is null;
         SearchResults.IsEnabled = ready;
         BackButton.IsEnabled = CancelButton.IsEnabled = !_saving;
     }
@@ -575,15 +625,23 @@ public partial class AddGameWindow : Window
         using var request = new CancellationTokenSource();
         try
         {
-            var metadata = row?.Game;
-            byte[]? cover = row is null ? null : _coverBytes ?? await _library.ReadCoverForImportAsync(row, request);
+            var previewed = row?.Metadata;
+            var metadata = row is null ? null : row.LoadedDetails ?? await _library.ReadScraperDetailsAsync(row, request);
+            byte[]? cover = null;
+            if (row is not null && metadata is not null)
+            {
+                if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
+                    cover = _coverBytes;
+                cover ??= await _library.ReadCoverForImportAsync(row.Scraper, metadata, request);
+            }
             request.Token.ThrowIfCancellationRequested();
             bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
             if (_targetGameId is { } target && metadata is not null)
             {
                 await _library.ApplyScrapedMetadataAsync(target, metadata, cover);
                 SavedGameId = target;
-                _library.LibraryNotice = coverUnavailable ? "游戏信息已更新，封面暂不可用。" : "游戏信息已更新。";
+                _library.Notify(coverUnavailable ? "游戏信息已更新，封面暂不可用。" : "游戏信息已更新。",
+                    coverUnavailable ? NotificationSeverity.Warning : NotificationSeverity.Information);
             }
             else
             {
