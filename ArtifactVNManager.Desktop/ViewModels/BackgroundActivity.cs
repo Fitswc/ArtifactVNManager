@@ -13,7 +13,7 @@ public sealed partial class BackgroundActivity(
 {
     private bool _disposed;
 
-    public string Title { get; } = title;
+    [ObservableProperty] public partial string Title { get; internal set; } = title;
     public int Maximum { get; } = Math.Max(1, total ?? 100);
     [ObservableProperty] public partial bool IsIndeterminate { get; private set; } = total is null;
 

@@ -57,8 +57,12 @@ public partial class GameDetailsView : UserControl
 
     private void OnDetailsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(GameDetailsViewModel.Card))
-            UpdateBackdrop();
+        if (e.PropertyName != nameof(GameDetailsViewModel.Card))
+            return;
+
+        if (DetailPoster.FilePath is { } path && path == _model?.Card.CoverPath)
+            DetailPoster.Reload();
+        UpdateBackdrop();
     }
 
     private void UpdateBackdrop()

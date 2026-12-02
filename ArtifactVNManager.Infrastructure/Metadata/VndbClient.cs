@@ -22,7 +22,11 @@ public sealed class VndbClient(HttpClient httpClient)
     private static readonly Uri UserList = new("https://api.vndb.org/kana/ulist");
     private const int MaxThumbnailBytes = 1024 * 1024;
     private const int MaxOriginalBytes = 16 * 1024 * 1024;
+    private const int ArtworkRetryCount = 2;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan MaximumArtworkRetryDelay = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan KanaRateLimitWindow = TimeSpan.FromMinutes(5);
+    private readonly SemaphoreSlim _galleryRequests = new(1);
 
     private static readonly HttpClient SharedClient = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
@@ -95,7 +99,8 @@ public sealed class VndbClient(HttpClient httpClient)
         return null;
     }
 
-    public async Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken)    {
+    public async Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken)
+    {
         if (!IsVisualNovelId(gameId))
             throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
         if (string.IsNullOrWhiteSpace(token) || token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
@@ -175,14 +180,12 @@ public sealed class VndbClient(HttpClient httpClient)
         if (!IsVisualNovelId(gameId))
             throw new ArgumentException("VNDB 游戏编号无效。", nameof(gameId));
 
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        request.CancelAfter(RequestTimeout);
         const string artwork = "thumbnail,url,sexual,violence,votecount";
         var novel = ReadGalleryAsync(VisualNovels, new JsonArray("id", "=", gameId),
-            $"image{{{artwork}}},screenshots{{{artwork}}}", 1, gameId, request.Token, safeOnly: true);
+            $"image{{{artwork}}},screenshots{{{artwork}}}", 1, gameId, cancellationToken, safeOnly: true);
         var releases = ReadGalleryAsync(Releases,
             new JsonArray("and", new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null)),
-            $"images{{{artwork},type,vn}}", 100, gameId, request.Token, safeOnly: true);
+            $"images{{{artwork},type,vn}}", 100, gameId, cancellationToken, safeOnly: true);
         var sources = await Task.WhenAll(novel, releases).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return new(sources.SelectMany(source => source.Images)
@@ -200,11 +203,10 @@ public sealed class VndbClient(HttpClient httpClient)
             for (int page = 1;; page++)
             {
                 var query = new VndbQuery(filters, fields, "id", pageSize, page);
-                using var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, cancellationToken)
-                    .ConfigureAwait(false);
+                using var response = safeOnly
+                    ? await ReadSafeGalleryPageAsync(endpoint, query, cancellationToken).ConfigureAwait(false)
+                    : await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, cancellationToken).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
-                if (safeOnly)
-                    await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, cancellationToken).ConfigureAwait(false);
                 var result = await response.Content.ReadFromJsonAsync(Json.VndbArtworkPage, cancellationToken).ConfigureAwait(false);
                 if (result?.Results is not { Length: > 0 } entries)
                     return new(images, result?.Results is null || result.More);
@@ -232,7 +234,37 @@ public sealed class VndbClient(HttpClient httpClient)
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or JsonException or IOException)
         {
+            if (!cancellationToken.IsCancellationRequested)
+                System.Diagnostics.Trace.TraceWarning("Could not read VNDB artwork for {0} from {1}: {2}", gameId, endpoint, error.Message);
             return new(images, true);
+        }
+    }
+
+    private async Task<HttpResponseMessage> ReadSafeGalleryPageAsync(Uri endpoint, VndbQuery query, CancellationToken token)
+    {
+        // Keep concurrent galleries from retrying against Kana's shared rate limit at the same time.
+        await _galleryRequests.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await SendArtworkRequestAsync(async requestToken =>
+            {
+                var response = await httpClient.PostAsJsonAsync(endpoint, query, Json.VndbQuery, requestToken).ConfigureAwait(false);
+                try
+                {
+                    if (response.IsSuccessStatusCode)
+                        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, requestToken).ConfigureAwait(false);
+                    return response;
+                }
+                catch
+                {
+                    response.Dispose();
+                    throw;
+                }
+            }, token, isKana: true).ConfigureAwait(false);
+        }
+        finally
+        {
+            _galleryRequests.Release();
         }
     }
 
@@ -247,13 +279,54 @@ public sealed class VndbClient(HttpClient httpClient)
         if (!IsVndbImage(address))
             throw new ArgumentException("VNDB 图片地址无效。", nameof(address));
 
+        using var response = await SendArtworkRequestAsync(
+            token => httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, token), cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
         using var download = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         download.CancelAfter(RequestTimeout);
-        using var response = await httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, download.Token)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(maxBytes, download.Token).ConfigureAwait(false);
         return await response.Content.ReadAsByteArrayAsync(download.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> SendArtworkRequestAsync(Func<CancellationToken, Task<HttpResponseMessage>> send,
+        CancellationToken token, bool isKana = false)
+    {
+        for (int attempt = 0;; attempt++)
+        {
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+            request.CancelAfter(RequestTimeout);
+            HttpResponseMessage response;
+            try
+            {
+                response = await send(request.Token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (attempt < ArtworkRetryCount && !token.IsCancellationRequested
+                                          && error is (HttpRequestException { StatusCode: null } or OperationCanceledException))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(attempt + 1), token).ConfigureAwait(false);
+                continue;
+            }
+
+            if (attempt == ArtworkRetryCount || response.StatusCode is not (HttpStatusCode.TooManyRequests
+                    or HttpStatusCode.RequestTimeout or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
+                return response;
+
+            bool throttled = response.StatusCode == HttpStatusCode.TooManyRequests;
+            var retryAfter = response.Headers.RetryAfter;
+            var throttleDelay = isKana
+                ? attempt == 0 ? TimeSpan.FromMinutes(1) : KanaRateLimitWindow
+                : TimeSpan.FromSeconds(attempt == 0 ? 15 : 60);
+            var delay = retryAfter?.Delta
+                ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow
+                    : throttled ? throttleDelay : TimeSpan.FromSeconds(attempt + 1));
+            if (delay > (isKana && throttled ? KanaRateLimitWindow : MaximumArtworkRetryDelay))
+                return response;
+
+            response.Dispose();
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay, token).ConfigureAwait(false);
+        }
     }
 
     // VNDB lists the Steam shop page under extlinks; the store API needs the numeric AppID from it.

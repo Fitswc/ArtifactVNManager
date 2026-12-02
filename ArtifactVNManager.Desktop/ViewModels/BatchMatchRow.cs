@@ -23,6 +23,14 @@ internal sealed partial class BatchMatchRow(GameScanCandidate candidate) : Obser
 
     public string Status => Match is { } match ? $"已匹配 · {match.Title}" : SearchSummary ?? "待搜索";
 
+    partial void OnMatchChanged(ScraperSearchRow? oldValue, ScraperSearchRow? newValue)
+    {
+        if (oldValue is not null)
+            oldValue.IsBatchMatch = false;
+        if (newValue is not null)
+            newValue.IsBatchMatch = true;
+    }
+
     public void ClearSearch()
     {
         Results = [];

@@ -332,8 +332,8 @@ public partial class MainWindow : Window
 
         try
         {
-            bool removed = await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
-            if (removed && viewModel.IsLibraryBatchMode)
+            await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
+            if (viewModel.IsLibraryBatchMode)
                 LibraryGrid.UnselectAll();
         }
         finally

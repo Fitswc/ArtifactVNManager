@@ -114,38 +114,42 @@ public sealed class VndbArtworkTests
     }
 
     [Fact]
-    public Task LibraryCardPrefersSafePortraitCoverOverLandscapeCoverAndPortraitScreenshot() =>
+    public Task LibraryAndDetailsUseTheSavedScraperCover() =>
         RunAsync(async desktop =>
         {
             var model = desktop.Model;
             model.OpenLibraryCommand.Execute(null);
             model.ShowNonLocalGames = true;
             var card = Assert.Single(model.DisplayedGames);
-            Assert.NotNull(card.CoverPath);
-            Assert.Equal(card.CoverPath, card.PosterPath);
-
             var artwork = await model.ReadVndbArtworkAsync(card.Game.Id, "v17", card.Title);
-            string portrait = Assert.IsType<string>(artwork.PortraitCover);
-            Assert.Equal(Convert.FromBase64String(PortraitPng), File.ReadAllBytes(portrait));
-            Assert.Equal(portrait, card.PosterPath);
-            Assert.DoesNotContain(portrait, artwork.Images);
+            Assert.StartsWith("artwork-", Path.GetFileName(Assert.Single(artwork.Images)));
 
             await model.RefreshLibraryAsync();
-            Assert.Equal(portrait, Assert.Single(model.DisplayedGames).PosterPath);
+            card = Assert.Single(model.DisplayedGames);
+            string savedCover = Assert.IsType<string>(card.CoverPath);
             var library = Control<ListBox>(desktop.Window, "LibraryGrid");
             await desktop.WaitUntilAsync(() => library.GetVisualDescendants().OfType<LocalArtwork>()
-                .Any(image => image.FilePath == portrait && image.Source is Bitmap), "library displays the VNDB portrait cover");
-        }, seed: desktop => desktop.Games.Add(new GameDraft("VNDB 游戏", CoverPath: desktop.CreateFile("cover.png")),
-            new VndbGame("v17", "VNDB 游戏", null, null, null, null, null, null)),
+                .Any(image => image.FilePath == savedCover && image.Source is Bitmap), "library renders the saved cover");
+
+            await model.OpenGameDetailsAsync(card, _ => Task.CompletedTask, _ => Task.CompletedTask);
+            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            GameDetailsView? details = null;
+            await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>()
+                .SingleOrDefault()) is not null, "details page is displayed");
+            var detailCover = Control<LocalArtwork>(details!, "DetailPoster");
+            await desktop.WaitUntilAsync(() => detailCover.FilePath == savedCover && detailCover.Source is Bitmap,
+                "details renders the same saved cover");
+        }, seed: desktop => desktop.Games.AddScrapedGame(new GameDraft("VNDB 游戏"),
+            new ScrapedGame("vndb", "v17", "VNDB 游戏"), Convert.FromBase64String(LandscapePng)),
             reply: (request, _) => Task.FromResult(request.RequestUri?.AbsolutePath switch
             {
                 "/kana/vn" => Json("""
-                    {"results":[{"image":{"url":"https://t.vndb.org/cv/01/1.png","sexual":0,"violence":0,"votecount":1},
-                    "screenshots":[{"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1}]}],"more":false}
-                    """),
+                                   {"results":[{"image":{"url":"https://t.vndb.org/cv/01/1.png","sexual":0,"violence":0,"votecount":1},
+                                   "screenshots":[{"url":"https://t.vndb.org/sf/01/1.png","sexual":0,"violence":0,"votecount":1}]}],"more":false}
+                                   """),
                 "/kana/release" => Json("""
-                    {"results":[{"images":[{"url":"https://t.vndb.org/cv/01/2.png","type":"pkgfront","sexual":0,"violence":0,"votecount":1}]}],"more":false}
-                    """),
+                                        {"results":[{"images":[{"url":"https://t.vndb.org/cv/01/2.png","type":"pkgfront","sexual":0,"violence":0,"votecount":1}]}],"more":false}
+                                        """),
                 "/cv/01/1.png" => Png(LandscapePng),
                 "/cv/01/2.png" or "/sf/01/1.png" => Png(PortraitPng),
                 _ => throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.")
@@ -266,7 +270,7 @@ public sealed class VndbArtworkTests
                         string executable = desktop.CreateFile(Path.Combine("game", "start.exe"));
                         string directory = Path.GetDirectoryName(executable)!;
                         var candidate = new GameScanCandidate(draft.Title, directory, executable, null, false, false, false);
-                        id = Assert.Single(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata)]));
+                        id = Assert.Single(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata, cover)]));
                         Assert.Empty(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata with { Id = "v99" })]));
                         break;
                     default:
@@ -279,12 +283,9 @@ public sealed class VndbArtworkTests
                 var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
                 Assert.Equal("v17", saved.VndbId);
                 Assert.Equal(operation == "add" ? draft.Title : metadata.ChineseTitle, saved.Title);
-                if (operation != "batch")
-                {
-                    string coverPath = Assert.IsType<string>(saved.CoverPath);
-                    Assert.Equal("cover.png", Path.GetFileName(coverPath));
-                    AssertPng(coverPath);
-                }
+                string coverPath = Assert.IsType<string>(saved.CoverPath);
+                Assert.Equal("cover.bmp", Path.GetFileName(coverPath));
+                Assert.Equal(cover, File.ReadAllBytes(coverPath));
                 await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
                 await portraitRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
                 artworkRead = model.ReadVndbArtworkAsync(id, "v17", saved.Title);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -15,19 +16,18 @@ using ArtifactVNManager.Views;
 
 namespace ArtifactVNManager.ViewModels;
 
-internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper scraper)
+internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper scraper, ImageDownloadSlots? downloads = null)
 {
     private const string HomeMarker = "home-png.txt";
     internal const string CompleteMarker = "complete-png";
-
-    private readonly SemaphoreSlim _downloads = new(1);
-    private readonly Dictionary<string, long> _failedAt = new(StringComparer.Ordinal);
+    private readonly ImageDownloadSlots _downloads = downloads ?? new ImageDownloadSlots();
+    private readonly ConcurrentDictionary<string, long> _failedAt = new(StringComparer.Ordinal);
 
     internal LocalVndbArtwork GetLocal(string gameId, string vndbId, CancellationToken token) =>
         Read(gameId, repository.VndbArtworkDirectory(gameId, vndbId), token);
 
     internal async Task<LocalVndbArtwork> GetAsync(string gameId, string vndbId, CancellationToken cancellationToken,
-        Func<IDisposable>? beginDownload = null)
+        Action? downloadStarted = null)
     {
         string folder = repository.VndbArtworkDirectory(gameId, vndbId);
         string complete = Path.Combine(folder, CompleteMarker);
@@ -41,7 +41,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                 && Stopwatch.GetElapsedTime(failedAt) < TimeSpan.FromMinutes(1))
                 return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
-            using var activity = beginDownload?.Invoke();
+            downloadStarted?.Invoke();
             return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken), cancellationToken);
         }
         finally
@@ -54,7 +54,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         CancellationToken cancellationToken)
     {
         if (!repository.TryCreateVndbArtworkDirectory(gameId, vndbId))
-            return new LocalVndbArtwork([], null);
+            return new LocalVndbArtwork([], null, IsComplete: true);
         var gallery = await scraper.GetSafeGalleryAsync(vndbId, cancellationToken).ConfigureAwait(false);
         bool incomplete = gallery.IsIncomplete;
         foreach (var artwork in gallery.Images)
@@ -110,7 +110,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         else
         {
             await ArtworkCacheFile.WriteAsync(complete, [], cancellationToken).ConfigureAwait(false);
-            _failedAt.Remove(folder);
+            _failedAt.TryRemove(folder, out _);
         }
         return result with { IsComplete = !incomplete };
     }
@@ -135,8 +135,6 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         }
 
         var files = new List<string>();
-        string? portraitCover = null;
-        double closestFit = double.PositiveInfinity;
         foreach (string path in Directory.EnumerateFiles(folder, "*.png").Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
@@ -145,29 +143,17 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             if (separator < 0)
                 continue;
             if (!name.StartsWith("cover-", StringComparison.Ordinal) && !coverKeys.Contains(name[(separator + 1)..]))
-            {
                 files.Add(path);
-                continue;
-            }
-
-            using var image = LocalArtwork.Decode(path, 160);
-            if (image is null || image.PixelSize.Width >= image.PixelSize.Height)
-                continue;
-            double fit = Math.Abs((double)image.PixelSize.Width / image.PixelSize.Height - 0.72);
-            if (fit >= closestFit)
-                continue;
-            closestFit = fit;
-            portraitCover = path;
         }
         string marker = Path.Combine(folder, HomeMarker);
         string? chosen = File.Exists(marker) ? File.ReadAllText(marker) : null;
         string[] landscapes = files.Where(file => Path.GetFileName(file).StartsWith("landscape-", StringComparison.Ordinal)).ToArray();
         var home = landscapes.FirstOrDefault(file => Path.GetFileName(file) == chosen)
             ?? landscapes.Order(StringComparer.Ordinal).FirstOrDefault();
-        return new LocalVndbArtwork([.. files], home, portraitCover, isComplete);
+        return new LocalVndbArtwork([.. files], home, isComplete);
     }
 
     private static string ImageKey(string url) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
 }
 
-internal sealed record LocalVndbArtwork(string[] Images, string? Home, string? PortraitCover = null, bool IsComplete = false);
+internal sealed record LocalVndbArtwork(string[] Images, string? Home, bool IsComplete = false);

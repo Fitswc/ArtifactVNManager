@@ -31,6 +31,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly YmgalScraper _ymgalScraper;
     private readonly OpeningVideos _openingVideos;
     private readonly VndbArtworkStore _vndbArtwork;
+    private readonly ImageDownloadSlots _imageDownloads = new();
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
     private readonly ScraperManager _scrapers;
     private readonly JsonConfigStore _config;
@@ -63,7 +64,7 @@ public sealed partial class MainViewModel : ViewModelBase
         _ymgalScraper = ymgalScraper;
         _openingVideos = openingVideos;
         _steamStore = steamStore;
-        _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper);
+        _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper, _imageDownloads);
         _scrapers = scrapers;
         _config = config;
         _pluginHost = pluginHost;
@@ -100,6 +101,13 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial string? VndbTokenInput { get; set; }
     [ObservableProperty] public partial string? VndbTokenNotice { get; set; }
+
+    public int[] DownloadConcurrencyOptions { get; } =
+        [.. Enumerable.Range(ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum - ImageDownloadSlots.Minimum + 1)];
+    [ObservableProperty] public partial int ImageDownloadConcurrencyInput { get; set; } = AppSettings.DefaultImageDownloadConcurrency;
+    [ObservableProperty] public partial int PortraitDownloadConcurrencyInput { get; set; } = AppSettings.DefaultImageDownloadConcurrency;
+    [ObservableProperty] public partial string? DownloadSettingsNotice { get; set; }
+    internal int ImageDownloadConcurrency => _imageDownloads.Limit;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasGames), nameof(CanBrowseGames), nameof(EmptyTitle), nameof(EmptyDescription))]
@@ -426,6 +434,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }, shutdown);
 
             _settings = settings;
+            ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
                 ? mediaPath : null;
@@ -558,7 +567,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
                 {
-                    Trace.TraceWarning($"Could not read cached VNDB cover {vndbId}: {error.Message}");
+                    Trace.TraceWarning($"Could not read cached VNDB artwork {vndbId}: {error.Message}");
                 }
             }
             cards.Add(card);
@@ -627,7 +636,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         string id = await RunLibraryIoAsync("添加游戏",
             () => metadata is null ? _gameRepository.Add(game)
-                : _gameRepository.AddScrapedGame(game, metadata, EncodeVndbCover(metadata, cover), openingVideo));
+                : _gameRepository.AddScrapedGame(game, metadata, cover, openingVideo));
         if (metadata is not null)
             StartSavedArtworkDownloads(id, metadata.VndbId, game.Title.Trim());
         return id;
@@ -636,38 +645,32 @@ public sealed partial class MainViewModel : ViewModelBase
     internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         string title = await RunLibraryIoAsync("更新刮削资料",
-            () => _gameRepository.ApplyScrapedMetadata(id, metadata, EncodeVndbCover(metadata, cover), openingVideo));
+            () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover, openingVideo));
         StartSavedArtworkDownloads(id, metadata.VndbId, title);
     }
 
     private void StartSavedArtworkDownloads(string id, string? vndbId, string title)
     {
         if (vndbId is not null && !_vndbArtworkRequests.ContainsKey((id, vndbId)))
-            _ = EnsureVndbArtworkAsync(id, vndbId, title);
+            _ = EnsureVndbArtworkAsync(id, vndbId, title, notifyFailure: true);
         else
             _ = PrefetchCharacterPortraitsAsync(id, title);
     }
-
-    private static byte[]? EncodeVndbCover(ScrapedGame metadata, byte[]? cover) =>
-        metadata.VndbId is not null && cover is { Length: > 0 } ? ArtworkCacheFile.EncodePng(cover) : cover;
 
     internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
 
     internal async Task<string> SaveSelectedGameAsync(string title, ScraperSearchRow? row, string? targetGameId,
         string? executablePath, byte[]? previewCover, CancellationTokenSource request, string? openingVideo = null)
     {
-        var previewed = row?.Metadata;
+        var selected = row?.PreviewedCover;
         var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
         byte[]? cover = null;
         if (row is not null && metadata is not null)
-        {
-            if (metadata.CoverThumbnail == previewed?.CoverThumbnail && metadata.CoverOriginal == previewed?.CoverOriginal)
-                cover = previewCover;
-            cover ??= await ReadCoverForImportAsync(row.Scraper, metadata, request);
-        }
+            cover = previewCover ?? await ReadCoverForImportAsync(row.Scraper, metadata, request, selected: selected);
 
         request.Token.ThrowIfCancellationRequested();
-        bool coverUnavailable = cover is null && (metadata?.CoverThumbnail ?? metadata?.CoverOriginal) is not null;
+        bool coverUnavailable = cover is null && metadata is not null
+            && (selected is not null || ScraperCover.HasAddress(metadata));
         if (targetGameId is { } target && metadata is not null)
         {
             await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
@@ -726,25 +729,30 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
         CancellationTokenSource cancellation, bool showActivity = true) =>
-        RunBackgroundAsync($"Downloading image · {scraper.Name}", token => scraper.DownloadImageAsync(address, original, token), cancellation, showActivity);
+        RunBackgroundAsync($"Downloading image · {scraper.Name}",
+            token => _imageDownloads.RunAsync(() => scraper.DownloadImageAsync(address, original, token), token),
+            cancellation, showActivity, notifyErrors: false);
 
-    internal async Task<(byte[] Bytes, Bitmap Preview)?> LoadScraperCoverAsync(IMetadataScraper scraper, ScrapedGame game, int width,
-        CancellationTokenSource cancellation, bool showActivity = true, Action<Uri, string, Exception>? failed = null)
+    internal async Task<(byte[] Bytes, Bitmap Preview, ScraperCoverSource Source)?> LoadScraperCoverAsync(IMetadataScraper scraper,
+        ScrapedGame game, int width, CancellationTokenSource cancellation, bool showActivity = true,
+        Action<Uri, string, Exception>? failed = null, ScraperCoverSource? selected = null)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
         using var activity = showActivity ? BeginBackgroundActivity($"Downloading cover · {scraper.Name} · {game.Title}",
             cancellation: cancellation) : null;
-        return await ScraperCover.LoadAsync(scraper, game, width, request.Token, failed);
+        return await _imageDownloads.RunAsync(
+            () => ScraperCover.LoadAsync(scraper, game, width, request.Token, failed, selected), request.Token);
     }
 
     internal async Task<byte[]?> ReadCoverForImportAsync(IMetadataScraper scraper, ScrapedGame game, CancellationTokenSource cancellation,
-        bool showActivity = true)
+        bool showActivity = true, ScraperCoverSource? selected = null)
     {
-        if ((game.CoverThumbnail ?? game.CoverOriginal) is null)
+        if (selected is null && !ScraperCover.HasAddress(game))
             return null;
 
         var cover = await LoadScraperCoverAsync(scraper, game, 300, cancellation, showActivity,
-            (address, stage, error) => Trace.TraceWarning($"{scraper.Name} · {game.Id} 封面{stage}失败（{address.IdnHost}）。{error.Message}"));
+            (address, stage, error) => Trace.TraceWarning($"{scraper.Name} · {game.Id} 封面{stage}失败（{address.IdnHost}）。{error.Message}"),
+            selected);
         if (cover is not { } result)
             return null;
         result.Preview.Dispose();
@@ -753,7 +761,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationTokenSource cancellation) =>
         RunBackgroundAsync($"Reading VNDB gallery · {game.Title}",
-            token => _vndbScraper.GetGalleryAsync(game with { Id = game.VndbId! }, token), cancellation);
+            token => _vndbScraper.GetGalleryAsync(game with { Id = game.VndbId! }, token), cancellation, notifyErrors: false);
 
     internal Task<LocalVndbArtwork> ReadLocalVndbArtworkAsync(string id, string vndbId, CancellationToken token) =>
         Task.Run(() => _vndbArtwork.GetLocal(id, vndbId, token), token);
@@ -779,19 +787,22 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title)
     {
+        using var activity = BeginBackgroundActivity($"等待下载 VNDB 图片 · {title}");
         var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown,
-            () => BeginBackgroundActivity($"下载 VNDB 图片 · {title}"));
+            () => activity.Title = $"下载 VNDB 图片 · {title}");
         LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
             ?.ApplyVndbArtwork(artwork);
         PresentHomeArtwork();
         return artwork;
     }
 
-    private async Task EnsureVndbArtworkAsync(string id, string vndbId, string title)
+    private async Task EnsureVndbArtworkAsync(string id, string vndbId, string title, bool notifyFailure = false)
     {
         try
         {
-            await ReadVndbArtworkAsync(id, vndbId, title);
+            var artwork = await ReadVndbArtworkAsync(id, vndbId, title);
+            if (notifyFailure && !artwork.IsComplete)
+                Notify($"{title} · VNDB 图片未下载完整，打开游戏详情可重试。", NotificationSeverity.Warning);
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
         {
@@ -799,6 +810,8 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error)
         {
             Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
+            if (notifyFailure)
+                Notify($"{title} · VNDB 图片下载失败：{error.Message}", NotificationSeverity.Warning);
         }
     }
 
@@ -915,13 +928,13 @@ public sealed partial class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(HasDisplayedGames));
     }
 
-    // Lets the home view release the video file it is playing before the game directory is moved.
+    // Lets the home view release the video file it is playing before the game directory is cleaned up.
     public event EventHandler? HomePlaybackStopRequested;
 
     // In-flight opening-video downloads, keyed by game, so removal can cancel them first.
     private readonly Dictionary<string, CancellationTokenSource> _openingDownloads = [];
 
-    internal async Task<bool> RemoveGamesAsync(IReadOnlyList<string> ids)
+    internal async Task RemoveGamesAsync(IReadOnlyList<string> ids)
     {
         foreach (string id in ids)
         {
@@ -929,33 +942,27 @@ public sealed partial class MainViewModel : ViewModelBase
                 download.Cancel();
         }
 
-        // Windows refuses to rename a directory while any file inside it is open; a playing OP is
-        // the usual culprit, so ask the view to stop before the repository moves the folder.
+        // A playing OP can keep its file open on Windows while the repository tries to delete it.
         HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
 
-        var restoreError = await RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
-        if (restoreError is null)
+        var deferred = await RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
+        if (deferred.Count > 0)
         {
-            if (_gameRepository.LastDeferredRemovals is { Count: > 0 } deferred)
-            {
-                Notify($"{DescribeRemovedGames(ids)}已从库中移除，但有 {deferred.Count} 个数据文件夹正被占用，将在下次启动时清理。",
-                    NotificationSeverity.Warning);
-            }
-
-            return true;
+            Notify($"{DescribeRemovedGames(ids)}已从库中移除，有 {deferred.Count} 个数据文件夹将于下次启动时重试清理。",
+                NotificationSeverity.Warning);
         }
-
-        Notify(restoreError.Message);
-        return false;
     }
 
     // The library refresh happens after this returns, so the titles are still available here.
     private string DescribeRemovedGames(IReadOnlyList<string> ids)
     {
-        string[] titles = [.. ids
-            .Select(id => LibraryGames.FirstOrDefault(card => card.Game.Id == id)?.Title)
-            .Where(title => !string.IsNullOrWhiteSpace(title))
-            .OfType<string>()];
+        string[] titles =
+        [
+            .. ids
+                .Select(id => LibraryGames.FirstOrDefault(card => card.Game.Id == id)?.Title)
+                .Where(title => !string.IsNullOrWhiteSpace(title))
+                .OfType<string>()
+        ];
 
         return titles.Length switch
         {
@@ -1054,7 +1061,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
-        CancellationTokenSource? cancellation = null, bool showActivity = true)
+        CancellationTokenSource? cancellation = null, bool showActivity = true, bool notifyErrors = true)
     {
         using var request = cancellation is null ? null : CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
         var token = request?.Token ?? _shutdown;
@@ -1082,9 +1089,13 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error)
         {
 #if DEBUG
-            Trace.TraceError($"Failed: {title}{Environment.NewLine}{error}");
+            if (notifyErrors)
+                Trace.TraceError($"Failed: {title}{Environment.NewLine}{error}");
+            else
+                Trace.TraceWarning($"Failed: {title}{Environment.NewLine}{error}");
 #endif
-            AddNotification(error.Message, NotificationSeverity.Error);
+            if (notifyErrors)
+                AddNotification(error.Message, NotificationSeverity.Error);
             throw;
         }
     }
@@ -1272,6 +1283,39 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ReportError("无法保存 VNDB Token", error);
+        }
+    }
+
+    private void ApplyDownloadSettings()
+    {
+        _imageDownloads.SetLimit(_settings.ImageDownloadConcurrency);
+        _portraitDownloads.SetLimit(_settings.PortraitDownloadConcurrency);
+        ImageDownloadConcurrencyInput = _imageDownloads.Limit;
+        PortraitDownloadConcurrencyInput = _portraitDownloads.Limit;
+    }
+
+    [RelayCommand]
+    private async Task SaveDownloadSettingsAsync()
+    {
+        DownloadSettingsNotice = null;
+        int images = Math.Clamp(ImageDownloadConcurrencyInput, ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum);
+        int portraits = Math.Clamp(PortraitDownloadConcurrencyInput, ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum);
+        try
+        {
+            await SaveSettingsAsync(settings => settings with
+            {
+                ImageDownloadConcurrency = images,
+                PortraitDownloadConcurrency = portraits
+            });
+            ApplyDownloadSettings();
+            DownloadSettingsNotice = "下载设置已保存。";
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ReportError("无法保存下载设置", error);
         }
     }
 

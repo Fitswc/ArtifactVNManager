@@ -11,6 +11,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using ArtifactVNManager.Core.Library;
+using ArtifactVNManager.Infrastructure.Metadata;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -18,10 +19,14 @@ namespace ArtifactVNManager.Views;
 public partial class BatchMetadataWindow : Window
 {
     private const int CoverCacheBudget = 32 * 1024 * 1024;
+    private const int MaxParallelThumbnailDetails = 3;
     private readonly MainViewModel? _library;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _thumbnailDetailSlots = new(MaxParallelThumbnailDetails, MaxParallelThumbnailDetails);
     private readonly BatchMatchRow[] _rows = [];
     private CancellationTokenSource? _searchRequest;
+    private BatchMatchRow? _queuedSelectionSearch;
+    private bool _searchingAll;
     private bool _importing;
     private bool _committing;
     private bool _closed;
@@ -47,13 +52,25 @@ public partial class BatchMetadataWindow : Window
     private BatchMatchRow? CurrentGame => PendingGames.SelectedItem as BatchMatchRow;
     private IMetadataScraper? CurrentSource => SearchSource.SelectedItem as IMetadataScraper;
 
-    private void SelectGame(object? sender, SelectionChangedEventArgs e)
+    private async void SelectGame(object? sender, SelectionChangedEventArgs e)
     {
-        if (!IsInitialized)
+        if (!IsInitialized || !ReferenceEquals(e.Source, PendingGames))
             return;
 
-        SearchTitle.Text = CurrentGame?.Query;
+        var game = CurrentGame;
+        SearchTitle.Text = game?.Query;
         ShowResults();
+
+        if (!IsLoaded || _closed || _importing || _searchingAll)
+            return;
+
+        if (_searchRequest is { } active)
+        {
+            _queuedSelectionSearch = game;
+            active.Cancel();
+        }
+        else if (game is not null)
+            await SearchAsync([game]);
     }
 
     private void ChangeSource(object? sender, SelectionChangedEventArgs e)
@@ -75,8 +92,6 @@ public partial class BatchMetadataWindow : Window
         game.ClearSearch();
         ShowResults();
     }
-
-    private void SelectResult(object? sender, SelectionChangedEventArgs e) => UpdateActions();
 
     private void ShowResults()
     {
@@ -107,14 +122,15 @@ public partial class BatchMetadataWindow : Window
     {
         if (_searchRequest is { } pending)
         {
+            _queuedSelectionSearch = null;
             pending.Cancel();
             return;
         }
 
-        await SearchAsync(_rows.Where(row => row.Match is null).ToArray());
+        await SearchAsync(_rows.Where(row => row.Match is null).ToArray(), searchAll: true);
     }
 
-    private async Task SearchAsync(IReadOnlyList<BatchMatchRow> games)
+    private async Task SearchAsync(IReadOnlyList<BatchMatchRow> games, bool searchAll = false)
     {
         if (_closed || _library is null || _importing || _searchRequest is not null || CurrentSource is not { } source)
             return;
@@ -124,12 +140,13 @@ public partial class BatchMetadataWindow : Window
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _searchRequest = request;
+        _searchingAll = searchAll;
         Failure.IsVisible = false;
-        using var activity = _library.BeginBackgroundActivity("Batch searching game info", pending.Length, request);
         BeginProgress(pending.Length);
         UpdateActions();
         try
         {
+            using var activity = _library.BeginBackgroundActivity("Batch searching game info", pending.Length, request);
             for (int index = 0; index < pending.Length; index++)
             {
                 request.Token.ThrowIfCancellationRequested();
@@ -167,11 +184,16 @@ public partial class BatchMetadataWindow : Window
         finally
         {
             _searchRequest = null;
+            _searchingAll = false;
+            var next = _queuedSelectionSearch;
+            _queuedSelectionSearch = null;
             if (!_closed)
             {
                 BatchProgress.IsVisible = false;
                 UpdateActions();
                 ShowMatchCount();
+                if (next is not null && next == CurrentGame)
+                    _ = SearchAsync([next]);
             }
         }
     }
@@ -181,7 +203,12 @@ public partial class BatchMetadataWindow : Window
         try
         {
             var result = await _library!.SearchMetadataAsync(source, game.Query, request, showActivity: false);
-            game.Results = result.Games.Select(item => new ScraperSearchRow(source, item)).ToArray();
+            request.Token.ThrowIfCancellationRequested();
+            game.Results = result.Games.Select(item => new ScraperSearchRow(source, item,
+                (row, cancellation) => ReadThumbnailDetailsAsync(game, row, cancellation))).ToArray();
+            if (game.Match is { } previous && previous.Scraper.Id == source.Id
+                && game.Results.FirstOrDefault(row => row.Game.Id == previous.Game.Id) is { } refreshed)
+                game.Match = refreshed;
             game.SearchSummary = game.Results.Count == 0 ? "没有找到匹配结果，可修改标题重试。"
                 : result.More ? $"显示前 {game.Results.Count} 条结果。" : $"找到 {game.Results.Count} 条结果。";
         }
@@ -203,14 +230,48 @@ public partial class BatchMetadataWindow : Window
         return true;
     }
 
-    private void ApplyMatch(object? sender, RoutedEventArgs e)
+    private async Task<ScrapedGame> ReadThumbnailDetailsAsync(BatchMatchRow game, ScraperSearchRow match, CancellationTokenSource request)
     {
-        if (CurrentGame is { } game && SearchResults.SelectedItem is ScraperSearchRow match)
+        await _thumbnailDetailSlots.WaitAsync(request.Token);
+        try
+        {
+            return await ReadMatchDetailsAsync(game, match, request);
+        }
+        finally
+        {
+            _thumbnailDetailSlots.Release();
+        }
+    }
+
+    private async Task<ScrapedGame> ReadMatchDetailsAsync(BatchMatchRow game, ScraperSearchRow match, CancellationTokenSource request)
+    {
+        var metadata = await _library!.ReadScraperDetailsAsync(match, request, showActivity: false);
+        if (match.Scraper is not MixedScraper mixed || ScraperCover.HasAddress(metadata))
+            return metadata;
+
+        var names = GameNames.Keys(metadata);
+        if (game.Results.Any(other => other != match && names.Overlaps(GameNames.Keys(other.Metadata))))
+            return metadata;
+
+        return await mixed.FindMissingCoverAsync(metadata, request.Token);
+    }
+
+    private void ToggleMatch(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentGame is not { } game || sender is not CheckBox { DataContext: ScraperSearchRow match } checkBox
+            || !game.Results.Contains(match))
+            return;
+
+        if (checkBox.IsChecked == true)
         {
             game.Match = match;
-            ShowMatchCount();
-            UpdateActions();
+            SearchResults.SelectedItem = match;
         }
+        else if (game.Match == match)
+            game.Match = null;
+
+        ShowMatchCount();
+        UpdateActions();
     }
 
     private void ClearMatch(object? sender, RoutedEventArgs e)
@@ -241,30 +302,29 @@ public partial class BatchMetadataWindow : Window
             var imports = new List<ScannedGameImport>(_rows.Length);
             using (var activity = _library.BeginBackgroundActivity("Preparing batch import", _rows.Length, request))
             {
-                foreach (var row in _rows)
+                foreach (var group in _rows.Chunk(_library.ImageDownloadConcurrency))
                 {
                     token.ThrowIfCancellationRequested();
-                    BatchStatus.Text = $"正在准备入库 {imports.Count + 1} / {_rows.Length} · {row.Title}";
-                    var match = row.Match;
-                    var metadata = match is null ? null
-                        : await _library.ReadScraperDetailsAsync(match, request, showActivity: false);
-                    byte[]? cover = null;
-                    if (match is not null && metadata is not null && (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null)
+                    bool downloadCovers = remainingCoverBytes > 0;
+                    BatchStatus.Text = $"正在准备入库 {activity.Completed} / {_rows.Length}";
+                    var work = new Task<(ScannedGameImport Import, bool HasCover)>[group.Length];
+                    for (int index = 0; index < group.Length; index++)
+                        work[index] = PrepareImportAsync(group[index], downloadCovers, request, activity);
+                    var prepared = await Task.WhenAll(work);
+
+                    foreach (var (item, hasCover) in prepared)
                     {
-                        if (remainingCoverBytes > 0)
-                            cover = await _library.ReadCoverForImportAsync(match.Scraper, metadata, request, showActivity: false);
-                        if (cover is null || cover.Length > remainingCoverBytes)
+                        if (item.Cover is { } cover && cover.Length <= remainingCoverBytes)
                         {
-                            cover = null;
-                            hasUncachedCovers = true;
+                            remainingCoverBytes -= cover.Length;
+                            imports.Add(item);
                         }
                         else
                         {
-                            remainingCoverBytes -= cover.Length;
+                            hasUncachedCovers |= hasCover;
+                            imports.Add(item.Cover is null ? item : item with { Cover = null });
                         }
                     }
-                    imports.Add(new ScannedGameImport(row.Candidate, metadata, cover));
-                    BatchProgress.Value = activity.Completed = imports.Count;
                 }
             }
 
@@ -298,6 +358,32 @@ public partial class BatchMetadataWindow : Window
             Close();
     }
 
+    private async Task<(ScannedGameImport Import, bool HasCover)> PrepareImportAsync(BatchMatchRow row, bool downloadCover,
+        CancellationTokenSource request, BackgroundActivity activity)
+    {
+        request.Token.ThrowIfCancellationRequested();
+        ScrapedGame? metadata = null;
+        byte[]? cover = null;
+        bool hasCover = false;
+        if (row.Match is { } match)
+        {
+            metadata = match.LoadedDetails ?? await ReadMatchDetailsAsync(row, match, request);
+            var selected = match.PreviewedCover;
+            hasCover = selected is not null || ScraperCover.HasAddress(metadata);
+            if (hasCover && downloadCover)
+                cover = await _library!.ReadCoverForImportAsync(match.Scraper, metadata, request,
+                    showActivity: false, selected: selected);
+        }
+
+        activity.Completed++;
+        if (!_closed)
+        {
+            BatchProgress.Value = activity.Completed;
+            BatchStatus.Text = $"正在准备入库 {activity.Completed} / {_rows.Length}";
+        }
+        return (new ScannedGameImport(row.Candidate, metadata, cover), hasCover);
+    }
+
     private void UpdateActions()
     {
         if (!IsInitialized)
@@ -314,8 +400,6 @@ public partial class BatchMetadataWindow : Window
         SearchAllButton.IsEnabled = !_importing && (searching || CurrentSource is not null
             && _rows.Any(row => row.Match is null && !string.IsNullOrWhiteSpace(row.Query)));
         ClearMatchButton.IsEnabled = idle && CurrentGame?.Match is not null;
-        ApplyMatchButton.IsEnabled = idle && CurrentGame is { } game && SearchResults.SelectedItem is ScraperSearchRow match
-            && match != game.Match;
         ImportButton.IsEnabled = idle && _rows.Length > 0;
         BackButton.IsEnabled = !_committing;
     }

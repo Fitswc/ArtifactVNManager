@@ -18,7 +18,8 @@ public sealed partial class MainViewModel
 {
     private readonly Dictionary<string, byte[]> _portraitBytes = [];
     private readonly HashSet<string> _queuedPortraits = [];
-    private readonly SemaphoreSlim _portraitDownloads = new(1);
+    private readonly Dictionary<string, Task> _portraitGameDownloads = [];
+    private readonly ImageDownloadSlots _portraitDownloads = new();
 
     internal async Task PrefetchCharacterPortraitsAsync(string gameId, string title, GameCharacter[]? characters = null)
     {
@@ -105,13 +106,28 @@ public sealed partial class MainViewModel
         if (await ReadCachedPortraitAsync(path, token) is { } cached)
             return cached;
 
-        // A visible character card may request the same image as the background task.
+        // Requests for one game share its cache, while other games can use the remaining slots.
+        while (_portraitGameDownloads.TryGetValue(gameId, out var pending))
+            await pending.WaitAsync(token);
+
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _portraitGameDownloads.Add(gameId, finished.Task);
+        try
+        {
+            return await ReadCachedPortraitAsync(path, token) ?? await DownloadPortraitAsync(gameId, address, path, token);
+        }
+        finally
+        {
+            _portraitGameDownloads.Remove(gameId);
+            finished.SetResult();
+        }
+    }
+
+    private async Task<byte[]> DownloadPortraitAsync(string gameId, Uri address, string path, CancellationToken token)
+    {
         await _portraitDownloads.WaitAsync(token);
         try
         {
-            if (await ReadCachedPortraitAsync(path, token) is { } downloaded)
-                return downloaded;
-
             byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, token);
             byte[] png = await Task.Run(() => ArtworkCacheFile.EncodePng(bytes), token);
             try

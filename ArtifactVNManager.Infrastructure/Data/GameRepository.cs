@@ -17,14 +17,26 @@ public sealed class GameRepository(AppDataPaths paths)
 {
     private static string CoverFile(string id) => $"games/{id}/cover.img";
 
-    private static string ScrapedCoverFile(string id, ScrapedGame? metadata, ReadOnlySpan<byte> cover)
+    // Any image the scrapers serve is stored as-is: the bytes are what matters, the extension only
+    // documents them. Decoding is content-based, so nothing downstream depends on the suffix.
+    private static string ScrapedCoverFile(string id, ReadOnlySpan<byte> cover)
     {
-        if (metadata?.VndbId is null)
-            return CoverFile(id);
+        ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        ReadOnlySpan<byte> jpeg = [0xFF, 0xD8, 0xFF];
+        ReadOnlySpan<byte> gif = "GIF8"u8;
+        ReadOnlySpan<byte> bmp = "BM"u8;
 
-        ReadOnlySpan<byte> pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        return cover.StartsWith(pngSignature) ? $"games/{id}/cover.png"
-            : throw new ArgumentException("VNDB 封面必须以 PNG 格式保存。", nameof(cover));
+        if (cover.StartsWith(png))
+            return $"games/{id}/cover.png";
+        if (cover.StartsWith(jpeg))
+            return $"games/{id}/cover.jpg";
+        if (cover.Length > 12 && cover.StartsWith("RIFF"u8) && cover[8..12].SequenceEqual("WEBP"u8))
+            return $"games/{id}/cover.webp";
+        if (cover.StartsWith(gif))
+            return $"games/{id}/cover.gif";
+        if (cover.StartsWith(bmp))
+            return $"games/{id}/cover.bmp";
+        return CoverFile(id);
     }
 
     public void MigrateLegacyCovers(CancellationToken cancellationToken)
@@ -387,7 +399,7 @@ public sealed class GameRepository(AppDataPaths paths)
         var id = Guid.NewGuid().ToString("N");
         if (cover is { Length: > 0 } && game.CoverPath is null)
         {
-            string coverPath = ScrapedCoverFile(id, metadata, cover);
+            string coverPath = ScrapedCoverFile(id, cover);
             CreateFile(Path.Combine(paths.RootDirectory, coverPath), cover, created);
             game = game with { CoverPath = coverPath };
         }
@@ -458,7 +470,7 @@ public sealed class GameRepository(AppDataPaths paths)
 
             if (cover is { Length: > 0 })
             {
-                string coverPath = ScrapedCoverFile(id, metadata, cover);
+                string coverPath = ScrapedCoverFile(id, cover);
                 ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created, replacements);
                 game = game with { CoverPath = coverPath };
             }
@@ -553,94 +565,43 @@ public sealed class GameRepository(AppDataPaths paths)
         ExecuteForGame(command);
     }
 
-    public AggregateException? Remove(string id) => RemoveMany([id]);
+    public IReadOnlyList<string> Remove(string id) => RemoveMany([id]);
 
-    /// <summary>
-    /// Folders the last removal could not delete because they were locked. They stay in the cleanup
-    /// queue and are retried on the next start.
-    /// </summary>
-    public IReadOnlyList<string> LastDeferredRemovals { get; private set; } = [];
-
-    public AggregateException? RemoveMany(IReadOnlyList<string> ids)
+    /// <summary>Removes the games and returns IDs whose data directories still need cleanup.</summary>
+    public IReadOnlyList<string> RemoveMany(IReadOnlyList<string> ids)
     {
-        LastDeferredRemovals = [];
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("delete-library-game.sql");
-        var parameter = command.Parameters.Add("$id", SqliteType.Text);
-        foreach (string id in ids)
+        using (var transaction = connection.BeginTransaction())
         {
-            parameter.Value = id;
-            ExecuteForGame(command);
-        }
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = LocalDatabases.ReadSql("delete-library-game.sql");
+            var gameId = delete.Parameters.Add("$id", SqliteType.Text);
 
-        var staged = new List<(string Original, string Temporary)>();
-        var deferred = new List<string>();
-        try
-        {
+            using var enqueue = connection.CreateCommand();
+            enqueue.Transaction = transaction;
+            enqueue.CommandText = "INSERT OR IGNORE INTO pending_game_removals (game_id) VALUES ($id);";
+            var pendingId = enqueue.Parameters.Add("$id", SqliteType.Text);
             foreach (string id in ids)
             {
-                string directory = GameDataDirectory(id);
-                string parent = Path.GetDirectoryName(directory)!;
-                if (!IsManagedDirectory(parent) || !IsManagedDirectory(directory))
-                    continue;
-
-                string temporary = Path.Combine(parent, $".remove-{Guid.NewGuid():N}");
-                try
-                {
-                    RetryFileOperation(() => Directory.Move(directory, temporary));
-                    staged.Add((directory, temporary));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    // The user already confirmed the removal, so a folder that stays locked must not
-                    // resurrect the record. Leave it in place and clean it up on the next start.
-                    deferred.Add(directory);
-                    Trace.TraceWarning("Cannot stage game folder {0}: {1}", directory, error.Message);
-                }
+                gameId.Value = id;
+                ExecuteForGame(delete);
+                pendingId.Value = id;
+                enqueue.ExecuteNonQuery();
             }
 
             transaction.Commit();
         }
-        catch (Exception error)
-        {
-            var restoreErrors = new List<Exception>();
-            foreach ((string original, string temporary) in staged.AsEnumerable().Reverse())
-            {
-                try
-                {
-                    RetryFileOperation(() => Directory.Move(temporary, original));
-                }
-                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-                {
-                    restoreErrors.Add(new IOException($"无法将暂存目录「{temporary}」还原到「{original}」。{failure.Message}", failure));
-                }
-            }
-            if (restoreErrors.Count != 0)
-                return new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
-            throw;
-        }
 
-        // The database record is already committed as deleted, so a folder that stays locked must not
-        // surface as a failed removal: record it and try again on the next start.
-        foreach ((_, string temporary) in staged)
+        try
         {
-            if (!TryDeleteDirectory(temporary, out string error))
-            {
-                deferred.Add(temporary);
-                Trace.TraceWarning("Cannot delete removed game folder {0}: {1}", temporary, error);
-            }
+            return CleanupPendingRemovals(connection, ids);
         }
-
-        if (deferred.Count != 0)
+        catch (SqliteException error)
         {
-            LastDeferredRemovals = [.. deferred];
-            RecordDeferredCleanup(deferred);
+            Trace.TraceWarning("Cannot process committed game removals: {0}", error.Message);
+            return ids;
         }
-
-        return null;
     }
 
     private static readonly int[] RetryDelays = [50, 150, 400];
@@ -665,86 +626,98 @@ public sealed class GameRepository(AppDataPaths paths)
         }
     }
 
-    private static bool TryDeleteDirectory(string path, out string error)
+    private bool TryDeleteGameDirectory(string id)
     {
-        if (!Directory.Exists(path))
-        {
-            error = string.Empty;
-            return true;
-        }
-
         try
         {
+            string directory = GameDataDirectory(id);
             RetryFileOperation(() =>
             {
-                // Files unpacked or downloaded elsewhere often carry the read-only flag, which makes
-                // recursive deletion fail with the same "access denied" message.
-                foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-                    File.SetAttributes(file, FileAttributes.Normal);
-                Directory.Delete(path, recursive: true);
+                if (IsManagedDirectory(paths.RootDirectory) && IsManagedDirectory(Path.GetDirectoryName(directory)!)
+                    && IsManagedDirectory(directory))
+                    DeleteDirectoryTree(new DirectoryInfo(directory));
             });
-            error = string.Empty;
             return true;
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            error = failure.Message;
+            Trace.TraceWarning("Cannot clean up data for removed game {0}: {1}", id, error.Message);
             return false;
         }
     }
 
-    private string DeferredCleanupFile => Path.Combine(paths.DataDirectory, "pending-cleanup.txt");
-
-    private void RecordDeferredCleanup(IEnumerable<string> directories)
+    private static void DeleteDirectoryTree(DirectoryInfo directory)
     {
-        try
+        foreach (var entry in directory.GetFileSystemInfos())
         {
-            Directory.CreateDirectory(paths.DataDirectory);
-            List<string> lines = File.Exists(DeferredCleanupFile)
-                ? [.. File.ReadAllLines(DeferredCleanupFile)]
-                : [];
-            lines.AddRange(directories.Where(directory => !lines.Contains(directory)));
-            File.WriteAllLines(DeferredCleanupFile, lines);
+            var attributes = File.GetAttributes(entry.FullName);
+            if (attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException($"无法安全删除重解析点：{entry.FullName}");
+
+            if (entry is DirectoryInfo child)
+                DeleteDirectoryTree(child);
+            else
+            {
+                if (attributes.HasFlag(FileAttributes.ReadOnly))
+                    File.SetAttributes(entry.FullName, attributes & ~FileAttributes.ReadOnly);
+                entry.Delete();
+            }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceWarning("Cannot record deferred cleanup: {0}", error.Message);
-        }
+        directory.Delete();
     }
 
-    /// <summary>Deletes folders that a previous removal could not delete because they were locked.</summary>
+    /// <summary>Retries file cleanup for removals already committed to the library database.</summary>
     public void CleanupDeferredRemovals()
     {
-        string games = Path.Combine(paths.RootDirectory, "games");
-        if (Directory.Exists(games))
+        using var connection = Open(SqliteOpenMode.ReadWrite);
+        CleanupPendingRemovals(connection);
+    }
+
+    private List<string> CleanupPendingRemovals(SqliteConnection connection, IReadOnlyList<string>? ids = null)
+    {
+        // Hold the library write lock from the live-record check through file cleanup.
+        using var transaction = connection.BeginTransaction(deferred: false);
+        if (ids is null)
         {
-            foreach (string leftover in Directory.EnumerateDirectories(games, ".remove-*"))
-                TryDeleteDirectory(leftover, out _);
+            using var read = connection.CreateCommand();
+            read.Transaction = transaction;
+            read.CommandText = "SELECT game_id FROM pending_game_removals;";
+            using var rows = read.ExecuteReader();
+            var pending = new List<string>();
+            while (rows.Read())
+                pending.Add(rows.GetString(0));
+            ids = pending;
         }
 
-        if (!File.Exists(DeferredCleanupFile))
-            return;
+        using var check = connection.CreateCommand();
+        check.Transaction = transaction;
+        check.CommandText = """
+                            SELECT EXISTS (SELECT 1 FROM pending_game_removals WHERE game_id = $id)
+                               AND NOT EXISTS (SELECT 1 FROM games WHERE id = $id COLLATE NOCASE);
+                            """;
+        var checkedId = check.Parameters.Add("$id", SqliteType.Text);
 
-        List<string> remaining = [];
-        foreach (string line in File.ReadAllLines(DeferredCleanupFile))
+        using var complete = connection.CreateCommand();
+        complete.Transaction = transaction;
+        complete.CommandText = "DELETE FROM pending_game_removals WHERE game_id = $id;";
+        var completedId = complete.Parameters.Add("$id", SqliteType.Text);
+
+        var deferred = new List<string>();
+        foreach (string id in ids)
         {
-            if (string.IsNullOrWhiteSpace(line))
+            checkedId.Value = id;
+            if (check.ExecuteScalar() is not 1L)
                 continue;
-            if (!TryDeleteDirectory(line, out _))
-                remaining.Add(line);
-        }
-
-        try
-        {
-            if (remaining.Count == 0)
-                File.Delete(DeferredCleanupFile);
+            if (TryDeleteGameDirectory(id))
+            {
+                completedId.Value = id;
+                complete.ExecuteNonQuery();
+            }
             else
-                File.WriteAllLines(DeferredCleanupFile, remaining);
+                deferred.Add(id);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceWarning("Cannot rewrite the deferred cleanup list: {0}", error.Message);
-        }
+        transaction.Commit();
+        return deferred;
     }
 
     private static bool IsManagedDirectory(string path)

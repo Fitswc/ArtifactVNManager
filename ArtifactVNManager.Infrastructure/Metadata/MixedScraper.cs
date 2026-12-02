@@ -139,6 +139,59 @@ public sealed class MixedScraper(
         (address.IdnHost is "lain.bgm.tv" or "api.bgm.tv" ? (IMetadataScraper)bangumi : vndb)
         .DownloadImageAsync(address, original, cancellationToken);
 
+    public async Task<ScrapedGame> FindMissingCoverAsync(ScrapedGame game, CancellationToken cancellationToken)
+    {
+        if (HasCover(game) || game.Details is not { } details
+            || (details.AlternateCoverThumbnail ?? details.AlternateCoverOriginal) is not null)
+            return game;
+
+        var matchesBySource = await Task.WhenAll(FindCoverAsync(vndb, details.VndbId),
+            FindCoverAsync(bangumi, details.BangumiId)).ConfigureAwait(false);
+        var vn = matchesBySource[0];
+        var bgm = matchesBySource[1];
+        var cover = vn ?? bgm;
+        if (cover is null)
+            return game;
+
+        return game with
+        {
+            CoverThumbnail = cover.CoverThumbnail,
+            CoverOriginal = cover.CoverOriginal,
+            Details = details with
+            {
+                AlternateCoverThumbnail = vn is not null ? bgm?.CoverThumbnail : null,
+                AlternateCoverOriginal = vn is not null ? bgm?.CoverOriginal : null
+            }
+        };
+
+        async Task<ScrapedGame?> FindCoverAsync(IMetadataScraper source, string? id)
+        {
+            try
+            {
+                if (id is not null && source is IMetadataScraperWithDetails withDetails)
+                {
+                    var archive = await withDetails.ReadDetailsAsync(new ScrapedGame(source.Id, id, game.Title), cancellationToken)
+                        .ConfigureAwait(false);
+                    return HasCover(archive) ? archive : null;
+                }
+
+                string query = string.IsNullOrWhiteSpace(game.OriginalTitle) ? game.Title : game.OriginalTitle;
+                var names = GameNames.Keys(game);
+                var page = await source.SearchAsync(query, cancellationToken).ConfigureAwait(false);
+                var exact = page.Games.Where(candidate => id is null ? names.Overlaps(GameNames.Keys(candidate)) : candidate.Id == id)
+                    .DistinctBy(candidate => candidate.Id).Take(2).ToArray();
+                return exact is [var match] && HasCover(match) ? match : null;
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested && IsSourceError(error))
+            {
+                Trace.TraceWarning($"{source.Name} · {game.Title}: {error.Message}");
+                return null;
+            }
+        }
+    }
+
+    private static bool HasCover(ScrapedGame game) => (game.CoverThumbnail ?? game.CoverOriginal) is not null;
+
     private ScrapedGame Merge(List<ScrapedGame> games)
     {
         var vn = games.Find(game => game.SourceId == vndb.Id);

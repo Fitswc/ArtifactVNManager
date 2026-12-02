@@ -124,7 +124,7 @@
                     <Border Width="288" Height="432" CornerRadius="10" ClipToBounds="True"
                             Background="{DynamicResource DetailPosterPlaceholder}"
                             VerticalAlignment="Top" BoxShadow="0 16 36 0 #59000000">
-                        <views:LocalArtwork FilePath="{Binding Card.CoverPath}" Stretch="UniformToFill" DecodeWidth="620"
+                        <views:LocalArtwork x:Name="DetailPoster" FilePath="{Binding Card.CoverPath}" Stretch="UniformToFill" DecodeWidth="620"
                                             RenderOptions.BitmapInterpolationMode="HighQuality" />
                     </Border>
 

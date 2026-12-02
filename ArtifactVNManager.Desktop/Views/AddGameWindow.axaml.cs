@@ -31,6 +31,7 @@ public partial class AddGameWindow : Window
     private byte[]? _coverBytes;
     private CancellationTokenSource? _searchRequest;
     private CancellationTokenSource? _detailsRequest;
+    private Task _detailsLoad = Task.CompletedTask;
     private CancellationTokenSource? _coverRequest;
     private CancellationTokenSource? _galleryRequest;
     private string? _executablePath;
@@ -349,7 +350,7 @@ public partial class AddGameWindow : Window
         SaveError.IsVisible = false;
         ClearDetails();
         ShowArtwork(row);
-        _ = ShowDetailsAsync(row);
+        _detailsLoad = ShowDetailsAsync(row);
     }
 
     private async Task ShowDetailsAsync(ScraperSearchRow? row)
@@ -422,19 +423,24 @@ public partial class AddGameWindow : Window
         if (_closed || !SearchStep.IsVisible || row?.Game.VndbId is null || _library is null)
             return;
 
-        using var request = new CancellationTokenSource();
-        _galleryRequest = request;
+        var gallery = new CancellationTokenSource();
+        _galleryRequest = gallery;
+        var galleryToken = gallery.Token;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(galleryToken);
         GallerySeparator.IsVisible = GalleryPanel.IsVisible = true;
         GalleryStatus.IsVisible = true;
         GalleryStatus.Text = "正在加载图片…";
         try
         {
             var result = await _library.GetVndbGalleryAsync(row.Game, request);
-            if (_galleryRequest != request)
+            if (_galleryRequest != gallery)
                 return;
 
-            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image,
-                (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: false, token))).ToArray();
+            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, async (address, thumbnail) =>
+            {
+                using var download = CancellationTokenSource.CreateLinkedTokenSource(galleryToken, thumbnail.Token);
+                return await _library.DownloadScraperImageAsync(row.Scraper, address, original: false, download);
+            })).ToArray();
             GalleryScroll.IsVisible = result.Images.Count > 0;
             GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
             GalleryStatus.Text = result.IsIncomplete
@@ -443,19 +449,14 @@ public partial class AddGameWindow : Window
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            if (_galleryRequest == request)
+            if (_galleryRequest == gallery)
                 GalleryStatus.Text = "图片加载已取消。";
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
                                           or JsonException or ArgumentException or InvalidOperationException)
         {
-            if (_galleryRequest == request)
+            if (_galleryRequest == gallery)
                 GalleryStatus.Text = "图片暂不可用。";
-        }
-        finally
-        {
-            if (_galleryRequest == request)
-                _galleryRequest = null;
         }
     }
 
@@ -464,6 +465,7 @@ public partial class AddGameWindow : Window
         var request = _galleryRequest;
         _galleryRequest = null;
         request?.Cancel();
+        request?.Dispose();
         GalleryImages.ItemsSource = null;
         GallerySeparator.IsVisible = GalleryPanel.IsVisible = false;
         GalleryScroll.IsVisible = false;
@@ -526,7 +528,7 @@ public partial class AddGameWindow : Window
             return;
         var metadata = row.Metadata;
         CoverFrame.IsVisible = CoverStatus.IsVisible = true;
-        CoverEnlargeButton.IsEnabled = (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null;
+        CoverEnlargeButton.IsEnabled = ScraperCover.HasAddress(metadata);
         if (!CoverEnlargeButton.IsEnabled)
         {
             CoverStatus.Text = "来源暂无封面";
@@ -611,8 +613,8 @@ public partial class AddGameWindow : Window
         SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
-        AddButton.IsEnabled = ready && _detailsRequest is null && selected is not null && existing is null;
         bool needsVideo = selected is not null && NeedsOpeningVideoStep(selected);
+        AddButton.IsEnabled = ready && selected is not null && existing is null && (needsVideo || _detailsRequest is null);
         AddButton.Content = needsVideo ? "下一步" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
         if (SearchStep.IsVisible)
             StepNumber.Text = needsVideo ? "2 / 3" : "2 / 2";
@@ -645,11 +647,13 @@ public partial class AddGameWindow : Window
         using var request = new CancellationTokenSource();
         try
         {
+            if (row is not null && _detailsRequest is not null)
+                await _detailsLoad;
             SavedGameId = await _library.SaveSelectedGameAsync(title, row, _targetGameId, _executablePath, _coverBytes, request);
             if (pickedVideo is not null)
                 _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, pickedVideo, title);
             else if ((row?.LoadedDetails ?? row?.Metadata) is { } metadata && !_targetHasOpeningVideo
-                && (steamTrailer is not null || !OpeningVideoStep.IsVisible))
+                     && (steamTrailer is not null || !OpeningVideoStep.IsVisible))
                 _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, metadata, steamTrailer);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)

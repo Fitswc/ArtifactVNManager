@@ -13,20 +13,11 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     public LibraryGame Game { get; private set; } = game;
     public string Title => Game.Title;
     public string? CoverPath => Game.CoverPath;
-    public string? PosterPath => _portraitCover ?? CoverPath;
     internal (string? Path, bool IsComplete)? VndbHomeArtwork { get; private set; }
 
-    private string? _portraitCover;
-
-    internal void ApplyVndbArtwork(LocalVndbArtwork artwork)
-    {
+    internal void ApplyVndbArtwork(LocalVndbArtwork artwork) =>
         VndbHomeArtwork = (artwork.Home, artwork.IsComplete);
-        string? path = artwork.PortraitCover;
-        if (_portraitCover == path)
-            return;
-        _portraitCover = path;
-        OnPropertyChanged(nameof(PosterPath));
-    }
+
     public string PlayStatus => PlayState.Options.FirstOrDefault(state => state.Id == Game.Status)?.Label ?? Game.Status;
     public bool IsNonLocal => IsNonLocalGame(Game);
 

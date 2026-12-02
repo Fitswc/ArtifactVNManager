@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,20 +10,25 @@ using ArtifactVNManager.Core.Library;
 
 namespace ArtifactVNManager.ViewModels;
 
+internal readonly record struct ScraperCoverSource(Uri Address, bool Original);
+
 internal static class ScraperCover
 {
-    internal static async Task<(byte[] Bytes, Bitmap Preview)?> LoadAsync(IMetadataScraper scraper, ScrapedGame game,
-        int width, CancellationToken token, Action<Uri, string, Exception>? failed = null)
+    internal static async Task<(byte[] Bytes, Bitmap Preview, ScraperCoverSource Source)?> LoadAsync(IMetadataScraper scraper,
+        ScrapedGame game, int width, CancellationToken token, Action<Uri, string, Exception>? failed = null,
+        ScraperCoverSource? selected = null)
     {
-        foreach (var (address, original) in Addresses(game))
+        IEnumerable<ScraperCoverSource> sources = selected is { } exact ? [exact] : Addresses(game);
+        foreach (var source in sources)
         {
+            (Uri address, bool original) = source;
             string stage = "下载";
             try
             {
                 byte[] bytes = await scraper.DownloadImageAsync(address, original, token).ConfigureAwait(false);
                 stage = "解码";
                 var preview = await DecodeAsync(bytes, width, token).ConfigureAwait(false);
-                return (bytes, preview);
+                return (bytes, preview, source);
             }
             catch (Exception error) when (error is HttpRequestException or IOException or ArgumentException
                                               or InvalidOperationException or NotSupportedException
@@ -41,18 +47,22 @@ internal static class ScraperCover
         return width > 0 ? Bitmap.DecodeToWidth(stream, width) : new Bitmap(stream);
     }, token);
 
-    private static IEnumerable<(Uri Address, bool Original)> Addresses(ScrapedGame game)
+    internal static bool HasAddress(ScrapedGame game) => Addresses(game).Any();
+
+    internal static bool HasSameAddresses(ScrapedGame first, ScrapedGame second) => Addresses(first).SequenceEqual(Addresses(second));
+
+    private static IEnumerable<ScraperCoverSource> Addresses(ScrapedGame game)
     {
         if (game.CoverThumbnail is { } thumbnail && thumbnail != game.CoverOriginal)
-            yield return (thumbnail, false);
+            yield return new(thumbnail, false);
         if (game.CoverOriginal is { } original)
-            yield return (original, true);
+            yield return new(original, true);
         if (game.Details is { } details)
         {
             if (details.AlternateCoverThumbnail is { } alternate && alternate != details.AlternateCoverOriginal)
-                yield return (alternate, false);
+                yield return new(alternate, false);
             if (details.AlternateCoverOriginal is { } alternateOriginal)
-                yield return (alternateOriginal, true);
+                yield return new(alternateOriginal, true);
         }
     }
 }

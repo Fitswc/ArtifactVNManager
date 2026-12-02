@@ -222,7 +222,7 @@ public sealed class GameRepositoryTests : IDisposable
         string id = repository.Add(new GameDraft("片头测试"));
         string source = Path.Combine(Paths.RootDirectory, "download.mp4");
 
-        Assert.Null(repository.Remove(id));
+        Assert.Empty(repository.Remove(id));
         File.WriteAllBytes(source, [1]);
         Assert.False(repository.TryStoreOpeningVideo(id, source));
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "games", id)));
@@ -445,7 +445,7 @@ public sealed class GameRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void BatchRemovalDefersAFolderThatCannotBeMovedInsteadOfRestoringTheRecord()
+    public void BatchRemovalRetriesBlockedFolderCleanupOnStartup()
     {
         var repository = Initialize();
         string first = repository.Add(new GameDraft("第一项"));
@@ -454,14 +454,16 @@ public sealed class GameRepositoryTests : IDisposable
         Directory.Move(secondDirectory, secondDirectory + ".saved");
         File.WriteAllText(secondDirectory, "冲突文件");
 
-        // The removal is committed even when a folder stays locked; the leftover is queued for the
-        // next startup instead of bringing the deleted records back.
-        Assert.Null(repository.RemoveMany([first, second]));
+        Assert.Equal(second, Assert.Single(repository.RemoveMany([first, second])));
 
+        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
         Assert.False(File.Exists(MetadataPath(first)));
         Assert.Equal("冲突文件", File.ReadAllText(secondDirectory));
-        Assert.Empty(Directory.EnumerateDirectories(Path.Combine(Paths.RootDirectory, "games"), ".remove-*"));
-        Assert.True(File.Exists(Path.Combine(Paths.DataDirectory, "pending-cleanup.txt")));
+
+        File.Delete(secondDirectory);
+        Directory.Move(secondDirectory + ".saved", secondDirectory);
+        new GameRepository(Paths).CleanupDeferredRemovals();
+        Assert.False(Directory.Exists(secondDirectory));
     }
 
     [Fact]

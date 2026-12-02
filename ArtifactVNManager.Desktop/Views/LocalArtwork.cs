@@ -42,7 +42,13 @@ public sealed class LocalArtwork : Image
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == FilePathProperty && this.IsAttachedToVisualTree() && (!LoadInViewport || _inViewport))
+        if (change.Property == FilePathProperty)
+            Reload();
+    }
+
+    internal void Reload()
+    {
+        if (this.IsAttachedToVisualTree() && (!LoadInViewport || _inViewport))
             _ = LoadAsync(FilePath);
     }
 
@@ -99,10 +105,13 @@ public sealed class LocalArtwork : Image
 
             // The artwork cache keeps a few decoded backdrops alive, so switching back is free.
             var lease = await LocalThumbnailCache.GetArtworkAsync(path, width);
+            if (lease is null)
+                return;
+
             if (request == _request)
-                Swap(lease?.Bitmap, lease);
+                Swap(lease.Bitmap, lease);
             else
-                lease?.Dispose();
+                lease.Dispose();
         }
         finally
         {

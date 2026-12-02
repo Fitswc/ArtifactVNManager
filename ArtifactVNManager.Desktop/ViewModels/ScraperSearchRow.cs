@@ -10,10 +10,15 @@ namespace ArtifactVNManager.ViewModels;
 
 internal sealed class ScraperSearchRow : ObservableObject
 {
-    internal ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game)
+    private readonly Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? _readThumbnailDetails;
+    private bool _isBatchMatch;
+
+    internal ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game,
+        Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? readThumbnailDetails = null)
     {
         Scraper = scraper;
         Game = game;
+        _readThumbnailDetails = scraper is IMetadataScraperWithDetails ? readThumbnailDetails : null;
         CoverThumbnailLoader = CreateCoverLoader(game);
     }
 
@@ -21,6 +26,7 @@ internal sealed class ScraperSearchRow : ObservableObject
     public ScrapedGame Game { get; }
     public Func<int, CancellationTokenSource, Task<Bitmap?>>? CoverThumbnailLoader { get; private set; }
     internal ScrapedGame? LoadedDetails { get; private set; }
+    internal ScraperCoverSource? PreviewedCover { get; private set; }
     internal ScrapedGame Metadata => LoadedDetails ?? Game;
     public string Title => Game.ChineseTitle ?? Game.Title;
     public string Source => $"{Scraper.Name} · {Game.Id}";
@@ -30,20 +36,53 @@ internal sealed class ScraperSearchRow : ObservableObject
     public string ReleaseDate => Game.ReleaseDate ?? "暂无记录";
     public string Rating => Game.Rating?.ToString("0.0", CultureInfo.CurrentCulture) ?? "—";
 
+    public bool IsBatchMatch
+    {
+        get => _isBatchMatch;
+        set => SetProperty(ref _isBatchMatch, value);
+    }
+
     internal bool ApplyDetails(ScrapedGame details)
     {
         var previous = Metadata;
         LoadedDetails = details;
-        if (previous.CoverThumbnail == details.CoverThumbnail && previous.CoverOriginal == details.CoverOriginal)
+        if (ScraperCover.HasSameAddresses(previous, details))
             return false;
 
+        PreviewedCover = null;
         CoverThumbnailLoader = CreateCoverLoader(details);
         OnPropertyChanged(nameof(CoverThumbnailLoader));
         return true;
     }
 
     private Func<int, CancellationTokenSource, Task<Bitmap?>>? CreateCoverLoader(ScrapedGame metadata) =>
-        (metadata.CoverThumbnail ?? metadata.CoverOriginal) is not null
-            ? async (width, request) => (await ScraperCover.LoadAsync(Scraper, metadata, width, request.Token))?.Preview
+        ScraperCover.HasAddress(metadata) || _readThumbnailDetails is not null
+            ? (width, request) => LoadCoverThumbnailAsync(metadata, width, request)
             : null;
+
+    private async Task<Bitmap?> LoadCoverThumbnailAsync(ScrapedGame metadata, int width, CancellationTokenSource request)
+    {
+        var current = LoadedDetails ?? metadata;
+        var cover = await ScraperCover.LoadAsync(Scraper, current, width, request.Token, selected: PreviewedCover);
+        if (cover is null && _readThumbnailDetails is not null && LoadedDetails is null && PreviewedCover is null)
+        {
+            var details = await _readThumbnailDetails(this, request);
+            request.Token.ThrowIfCancellationRequested();
+            LoadedDetails = details;
+            if (!ScraperCover.HasSameAddresses(current, details))
+                cover = await ScraperCover.LoadAsync(Scraper, details, width, request.Token);
+        }
+
+        if (cover is not { } loaded)
+            return null;
+
+        if (request.IsCancellationRequested)
+        {
+            loaded.Preview.Dispose();
+            return null;
+        }
+
+        PreviewedCover = loaded.Source;
+        return loaded.Preview;
+    }
 }

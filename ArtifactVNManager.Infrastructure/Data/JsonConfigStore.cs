@@ -12,8 +12,12 @@ namespace ArtifactVNManager.Infrastructure.Data;
 
 public sealed record AppSettings
 {
+    public const int DefaultImageDownloadConcurrency = 3;
+
     public string Theme { get; init; } = "system";
     public string? HomeMediaPath { get; init; }
+    public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
+    public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? VndbToken { get; init; }
 

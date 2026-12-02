@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using ArtifactVNManager.Infrastructure.Metadata;
 using ArtifactVNManager.ViewModels;
 
@@ -38,7 +39,7 @@ public partial class AddGameWindow
         StepHeading.Text = "选择片头视频";
         StepNumber.Text = "3 / 3";
         SaveError.IsVisible = false;
-        OpeningVideoStatus.Text = "正在检查 Steam 片头视频…";
+        OpeningVideoStatus.Text = "正在检查 Steam 片头视频，也可先选择 YouTube 或 bilibili。";
         UpdateOpeningVideoActions();
         SkipOpeningVideoButton.Focus();
 
@@ -48,6 +49,10 @@ public partial class AddGameWindow
         string unavailable = "Steam 没有可用的片头视频。可搜索 YouTube 或 bilibili。";
         try
         {
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            request.Token.ThrowIfCancellationRequested();
+            ClearGallery();
+            await _detailsLoad.WaitAsync(request.Token);
             trailer = await _library.FindSteamOpeningVideoAsync(row.LoadedDetails ?? row.Metadata, request.Token);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -96,6 +101,10 @@ public partial class AddGameWindow
         SaveError.IsVisible = false;
         UpdateActions();
         AddButton.Focus();
+        var row = SearchResults.SelectedItem as ScraperSearchRow;
+        if (row is not null && _coverRequest is null && CoverPreview.Source is null)
+            _ = ShowCoverAsync(row);
+        _ = ShowGalleryAsync(row);
     }
 
     private void CancelOpeningVideoSearch()
@@ -280,6 +289,7 @@ public partial class AddGameWindow
         if (_openingVideoRow is not { } row || !SkipOpeningVideoButton.IsEnabled)
             return;
         CancelOpeningVideoSearch();
+        CancelSteamTrailerCheck();
         OpeningVideoStatus.Text = "已跳过视频下载。";
         await SaveAsync(row.Title, row);
     }

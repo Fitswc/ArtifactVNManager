@@ -930,8 +930,8 @@ public sealed class DesktopApplicationTests
         if (matchYmgal)
         {
             await desktop.WaitUntilAsync(() => matches.Items.Count == 1, "月幕Gal batch result");
-            matches.SelectedIndex = 0;
-            Click(Control<Button>(matching, "ApplyMatchButton"));
+            await desktop.WaitUntilAsync(() => matches.GetVisualDescendants().OfType<CheckBox>().Any(), "match checkbox");
+            Click(Assert.Single(matches.GetVisualDescendants().OfType<CheckBox>()));
         }
         else
         {
@@ -939,7 +939,7 @@ public sealed class DesktopApplicationTests
                 .Any(thumbnail => thumbnail is { IsEffectivelyVisible: true, Source: Bitmap }), "cover in the batch search results");
             var matchCover = Assert.Single(matches.GetVisualDescendants().OfType<RemoteArtworkThumbnail>());
             var matchCoverFrame = Assert.IsType<Border>(matchCover.FindAncestorOfType<Border>());
-            Assert.Equal(0, Grid.GetColumn(matchCoverFrame));
+            Assert.Equal(1, Grid.GetColumn(matchCoverFrame));
             Assert.Equal(new Size(40, 52), matchCoverFrame.Bounds.Size);
         }
         Click(Control<Button>(matching, "ImportButton"));
@@ -970,6 +970,84 @@ public sealed class DesktopApplicationTests
             _ => throw new InvalidOperationException($"Unexpected HTTP request: {request.RequestUri}")
         };
         return Task.FromResult(response);
+    });
+
+    [Fact]
+    public Task BatchMixedSearchShowsAndSavesTheCoverForTheCheckedResult() => RunAsync(async desktop =>
+    {
+        string executable = desktop.CreateFile(Path.Combine("Scan", "start.exe"));
+        var candidate = new GameScanCandidate("扫描文件名", Path.GetDirectoryName(executable)!, executable, null, false, false, false);
+        var (sources, warning) = await desktop.Model.ReadScraperSourcesAsync();
+        var dialog = new BatchMetadataWindow(desktop.Model, [candidate], sources, warning);
+        dialog.Show(desktop.Window);
+        Click(Control<Button>(dialog, "SearchButton"));
+
+        var list = Control<ListBox>(dialog, "SearchResults");
+        await desktop.WaitUntilAsync(() => list.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+            .Count(image => image.Source is Bitmap) == 2, "VNDB and Bangumi covers in mixed batch results");
+        var choices = list.GetVisualDescendants().OfType<CheckBox>().ToDictionary(box => ((ScraperSearchRow)box.DataContext!).Title);
+        Assert.Equal(new Uri("https://t.vndb.org/novel.png"), ((ScraperSearchRow)choices["Novel"].DataContext!).Metadata.CoverOriginal);
+        var pending = Assert.Single(Control<ListBox>(dialog, "PendingGames").Items.OfType<BatchMatchRow>());
+        Assert.Null(pending.Match);
+        Assert.All(choices.Values, box => Assert.False(box.IsChecked));
+        Assert.Null(dialog.FindControl<Button>("ApplyMatchButton"));
+
+        Click(choices["Novel"]);
+        Assert.Equal("Novel", pending.Match?.Title);
+        Assert.True(choices["Novel"].IsChecked);
+        Click(choices["Other"]);
+        Assert.False(choices["Novel"].IsChecked);
+        Assert.True(choices["Other"].IsChecked);
+        Assert.Equal("Other", pending.Match?.Title);
+        Click(choices["Other"]);
+        Assert.Null(pending.Match);
+        Assert.False(choices["Other"].IsChecked);
+        Click(choices["Other"]);
+
+        Click(Control<Button>(dialog, "ImportButton"));
+        await desktop.WaitUntilAsync(() => !dialog.IsVisible && dialog.ImportResult is not null, "checked result imported");
+        var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
+        Assert.Equal("Other", saved.Title);
+        Assert.True(File.Exists(saved.CoverPath));
+        Assert.Contains("https://lain.bgm.tv/other.png", desktop.Games.ReadScrapedCoverUrls(saved.Id));
+    }, reply: async (request, token) =>
+    {
+        switch (request.RequestUri?.AbsolutePath)
+        {
+            case "/kana/vn":
+                using (var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                    return Json(query.RootElement.GetProperty("filters")[2].GetString() switch
+                    {
+                        "Novel" => """{"results":[{"id":"v17","title":"Novel","image":{"url":"https://t.vndb.org/novel.png"}}]}""",
+                        "Other" => """{"results":[{"id":"v18","title":"Other"},{"id":"v19","title":"Other","image":{"url":"https://t.vndb.org/incorrect.png"}}]}""",
+                        _ => """{"results":[]}"""
+                    });
+            case "/v0/search/subjects":
+                using (var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                    return Json(query.RootElement.GetProperty("keyword").GetString() switch
+                    {
+                        "Novel" => """{"total":1,"data":[{"id":8,"type":4,"name":"Novel","images":{"large":"https://lain.bgm.tv/backup.png"}}]}""",
+                        "Other" => """{"total":1,"data":[{"id":9,"type":4,"name":"Other","images":{"large":"https://lain.bgm.tv/other.png"}}]}""",
+                        _ => """{"total":0,"data":[]}"""
+                    });
+            case "/oauth/token":
+                return Json("""{"access_token":"public-token"}""");
+            case "/open/archive/search-game":
+                return Json("""{"success":true,"data":{"result":[{"id":31,"name":"Novel"},{"id":32,"name":"Other"}]}}""");
+            case "/open/archive":
+                return Json(request.RequestUri.Query.Contains("gid=31", StringComparison.Ordinal)
+                    ? """{"success":true,"data":{"game":{"gid":31,"mainImg":"https://cdn.ymgal.games/not-a-mixed-cover.png"}}}"""
+                    : """{"success":true,"data":{"game":{"gid":32,"mainImg":"https://cdn.ymgal.games/not-a-mixed-cover.png"}}}""");
+            case "/novel.png":
+            case "/other.png":
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(Convert.FromBase64String(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="))
+                };
+            default:
+                throw new InvalidOperationException($"Unexpected HTTP request: {request.RequestUri}");
+        }
     });
 
     [Theory]
