@@ -14,12 +14,12 @@
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
                     <SolidColorBrush x:Key="CharacterCaptionSurface" Color="#232C3A" />
                     <SolidColorBrush x:Key="CharacterNameText" Color="#F6F8FC" />
-                    <LinearGradientBrush x:Key="DetailHorizontalScrim" StartPoint="0%,0%" EndPoint="100%,0%">
+                    <LinearGradientBrush x:Key="DetailHorizontalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="100%,0%">
                         <GradientStop Color="#E6000000" Offset="0" />
                         <GradientStop Color="#A6000000" Offset="0.62" />
                         <GradientStop Color="#1A000000" Offset="1" />
                     </LinearGradientBrush>
-                    <LinearGradientBrush x:Key="DetailVerticalScrim" StartPoint="0%,0%" EndPoint="0%,100%">
+                    <LinearGradientBrush x:Key="DetailVerticalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Color="#33000000" Offset="0" />
                         <GradientStop Color="#99000000" Offset="0.42" />
                         <GradientStop Color="#CC000000" Offset="0.76" />

@@ -64,11 +64,11 @@
         </ControlTheme>
     </UserControl.Resources>
     <UserControl.Styles>
-        <Style Selector="Button#VideoPlaybackButton">
+        <Style Selector="Button.videoControl">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
-        <Style Selector="Border#VideoControlsZone:pointerover > Button#VideoPlaybackButton, Button#VideoPlaybackButton:focus-visible">
+        <Style Selector="Border#VideoControlsZone:pointerover Button.videoControl, Button.videoControl:focus-visible">
             <Setter Property="Opacity" Value="0.75" />
             <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
@@ -221,19 +221,31 @@
                 </Border>
 
                 <Border x:Name="VideoControlsZone" Grid.Column="1" IsVisible="{Binding HasHomeVideo}"
-                        Width="96" Height="88" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                        Width="146" Height="88" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Background="Transparent">
-                    <Button x:Name="VideoPlaybackButton" Click="ToggleVideoPlayback" Theme="{StaticResource HomeButton}"
-                            IsEnabled="{Binding !#VideoLoadingOverlay.IsVisible}"
-                            Width="42" Padding="0" Margin="0,0,24,20" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                            ToolTip.Tip="播放视频" AutomationProperties.Name="播放视频">
-                        <Panel>
-                            <PathIcon x:Name="PlayVideoIcon" Data="{DynamicResource FluentIconPlayRegular}"
-                                      Width="17" Height="17" />
-                            <PathIcon x:Name="PauseVideoIcon" Data="{DynamicResource FluentIconPauseRegular}"
-                                      Width="17" Height="17" IsVisible="False" />
-                        </Panel>
-                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,24,20"
+                                HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                        <Button x:Name="VideoMuteButton" Classes="videoControl" Click="ToggleVideoMute"
+                                Theme="{StaticResource HomeButton}" IsEnabled="False" Width="42" Padding="0"
+                                ToolTip.Tip="取消静音" AutomationProperties.Name="取消静音">
+                            <Panel>
+                                <PathIcon x:Name="VideoMutedIcon" Data="{DynamicResource FluentIconSpeakerMuteRegular}"
+                                          Width="17" Height="17" />
+                                <PathIcon x:Name="VideoSoundIcon" Data="{DynamicResource FluentIconSpeakerRegular}"
+                                          Width="17" Height="17" IsVisible="False" />
+                            </Panel>
+                        </Button>
+                        <Button x:Name="VideoPlaybackButton" Classes="videoControl" Click="ToggleVideoPlayback"
+                                Theme="{StaticResource HomeButton}" IsEnabled="{Binding !#VideoLoadingOverlay.IsVisible}"
+                                Width="42" Padding="0" ToolTip.Tip="播放视频" AutomationProperties.Name="播放视频">
+                            <Panel>
+                                <PathIcon x:Name="PlayVideoIcon" Data="{DynamicResource FluentIconPlayRegular}"
+                                          Width="17" Height="17" />
+                                <PathIcon x:Name="PauseVideoIcon" Data="{DynamicResource FluentIconPauseRegular}"
+                                          Width="17" Height="17" IsVisible="False" />
+                            </Panel>
+                        </Button>
+                    </StackPanel>
                 </Border>
 
                 <StackPanel Grid.ColumnSpan="2" IsVisible="{Binding !HasFeaturedGame}" MaxWidth="500"

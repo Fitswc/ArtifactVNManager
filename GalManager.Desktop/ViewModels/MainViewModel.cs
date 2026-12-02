@@ -167,6 +167,8 @@ public sealed partial class MainViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(HasHomeVideo), nameof(HomeArtworkPath))]
     public partial string? HomeMediaPath { get; set; }
 
+    internal bool IsHomeVideoMuted { get; set; } = true;
+
     [ObservableProperty] public partial string Status { get; set; } = "正在初始化本地存储…";
     [ObservableProperty] public partial string? LibraryNotice { get; set; }
     [ObservableProperty] public partial string? FeaturedDescription { get; private set; }
