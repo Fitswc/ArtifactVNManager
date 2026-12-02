@@ -104,10 +104,12 @@ public partial class MainWindow : Window
             await viewModel.RefreshLibraryAsync(result.Ids[0], revealAddedGame: true);
 
         int duplicates = result.Requested - result.Ids.Count;
-        viewModel.LibraryNotice = duplicates == 0 ? $"已添加 {result.Ids.Count} 款游戏。"
+        string message = duplicates == 0 ? $"已添加 {result.Ids.Count} 款游戏。"
             : $"已添加 {result.Ids.Count} 款游戏，跳过 {duplicates} 个重复条目。";
         if (result is { HasUncachedCovers: true, Ids.Count: > 0 })
-            viewModel.LibraryNotice += "部分封面暂未缓存。";
+            message += "部分封面暂未缓存。";
+        // Reported through the notification ring so the library pane keeps no stale status line.
+        viewModel.Notify(message, NotificationSeverity.Information);
     });
 
     private async void RefreshLibrary(object? sender, RoutedEventArgs e) =>
@@ -268,7 +270,11 @@ public partial class MainWindow : Window
         search.Click += async (_, _) => await OpenGameDialogAsync(card);
         var syncVndb = GameMenuItem("下载 VNDB 游玩状态", "FluentIconArrowDownloadRegular");
         syncVndb.IsVisible = card.Game.VndbId is not null;
-        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(async viewModel => viewModel.LibraryNotice = await viewModel.SyncVndbPlayStateAsync(card.Game));
+        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(async viewModel =>
+        {
+            if (await viewModel.SyncVndbPlayStateAsync(card.Game) is { } notice)
+                viewModel.Notify(notice, NotificationSeverity.Information);
+        });
 
         var open = GameMenuItem("在文件管理器中打开", "FluentIconFolderOpenRegular");
         string? executableDirectory = card.Game.ExecutablePath is { } executable && Path.IsPathFullyQualified(executable)
@@ -348,7 +354,6 @@ public partial class MainWindow : Window
         if (DataContext is not MainViewModel { IsReady: true } viewModel)
             return;
 
-        viewModel.LibraryNotice = null;
         try
         {
             await action(viewModel);

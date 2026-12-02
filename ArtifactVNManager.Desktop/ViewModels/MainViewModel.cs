@@ -186,7 +186,6 @@ public sealed partial class MainViewModel : ViewModelBase
     internal bool IsHomeVideoMuted { get; set; } = true;
 
     [ObservableProperty] public partial string Status { get; set; } = "Initializing Local storage";
-    [ObservableProperty] public partial string? LibraryNotice { get; set; }
     [ObservableProperty] public partial string? FeaturedDescription { get; private set; }
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
 
@@ -716,7 +715,7 @@ public sealed partial class MainViewModel : ViewModelBase
             executablePath is null ? null : Path.GetDirectoryName(executablePath), executablePath);
         string id = await AddGameAsync(draft, metadata, cover, openingVideo);
         if (coverUnavailable)
-            LibraryNotice = "游戏已添加，封面暂不可用。";
+            Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning);
         return id;
     }
 

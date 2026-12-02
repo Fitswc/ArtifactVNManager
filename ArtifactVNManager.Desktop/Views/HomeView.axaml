@@ -158,8 +158,8 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                                             <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.16" Color="Transparent" />
-                                            <GradientStop Offset="0.54" Color="White" />
+                                            <GradientStop Offset="0.18" Color="Transparent" />
+                                            <GradientStop Offset="0.58" Color="White" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
                                     <views:LocalArtwork FilePath="{Binding HomeArtworkPath}" DecodeWidth="1440"
@@ -181,8 +181,8 @@
                                     <Grid.OpacityMask>
                                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                                             <GradientStop Offset="0" Color="Transparent" />
-                                            <GradientStop Offset="0.16" Color="Transparent" />
-                                            <GradientStop Offset="0.54" Color="White" />
+                                            <GradientStop Offset="0.18" Color="Transparent" />
+                                            <GradientStop Offset="0.58" Color="White" />
                                         </LinearGradientBrush>
                                     </Grid.OpacityMask>
                                     <Image x:Name="VideoSurface" Stretch="UniformToFill" AutomationProperties.Name="主页视频" />

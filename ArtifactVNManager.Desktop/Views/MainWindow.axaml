@@ -817,8 +817,6 @@
 
                     <StackPanel Grid.Row="2" Spacing="4" Margin="24,0,24,0">
                         <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
-                        <TextBlock Text="{Binding LibraryNotice}" Classes="secondary" IsVisible="{Binding IsLibrary}"
-                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Grid>
             </Border>

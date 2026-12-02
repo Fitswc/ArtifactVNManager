@@ -1130,7 +1130,6 @@ public sealed class DesktopApplicationTests
         Assert.Equal("playing", updated.Status);
         Assert.Equal(original.CoverPath, updated.CoverPath);
         Assert.Equal("其他游戏", desktop.Model.SelectedLibraryGame?.Title);
-        Assert.Null(desktop.Model.LibraryNotice);
         Assert.Contains(desktop.Model.Notifications, notification => notification is
             { Severity: NotificationSeverity.Warning, Message: "游戏信息已更新，封面暂不可用。" });
     }, seed: desktop =>
@@ -1412,7 +1411,8 @@ public sealed class DesktopApplicationTests
             var sync = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "下载 VNDB 游玩状态"));
             Assert.True(sync.IsVisible && sync.IsEnabled);
             sync.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            await desktop.WaitUntilAsync(() => desktop.Model.LibraryNotice == "已下载 VNDB 游玩状态和个人评分。", "VNDB synchronization");
+            await desktop.WaitUntilAsync(() => desktop.Model.Notifications.Any(notification =>
+                notification.Message == "已下载 VNDB 游玩状态和个人评分。"), "VNDB synchronization");
 
             var game = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
             Assert.Equal("completed", game.Status);
