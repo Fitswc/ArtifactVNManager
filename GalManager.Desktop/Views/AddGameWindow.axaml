@@ -270,7 +270,7 @@
                             <ComboBoxItem Content="YouTube" />
                             <ComboBoxItem Content="bilibili" />
                         </ComboBox>
-                        <TextBox x:Name="OpeningVideoQuery" Grid.Column="1" PlaceholderText="输入视频搜索词"
+                        <TextBox x:Name="OpeningVideoQuery" Grid.Column="1" PlaceholderText="输入 YouTube 搜索词"
                                  AutomationProperties.Name="视频搜索词" TextChanged="ChangeOpeningVideoQuery"
                                  KeyDown="SearchOpeningVideoOnEnter" />
                         <Button x:Name="SearchOpeningVideoButton" Grid.Column="2" Content="搜索"
@@ -294,6 +294,8 @@
                 <Button x:Name="PreviewOpeningVideoButton" Grid.Row="2" Content="在 YouTube 查看"
                         Click="PreviewOpeningVideo"
                         IsVisible="False" />
+                <Button x:Name="OpenBilibiliSearchButton" Grid.Row="2" Content="在 bilibili 网页搜索"
+                        Click="OpenBilibiliSearch" IsVisible="False" />
             </Grid>
         </Grid>
 

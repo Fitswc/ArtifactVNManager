@@ -26,8 +26,15 @@ public sealed record OpeningVideo(OpeningVideoSource Source, string Id, string T
     Uri? Thumbnail, bool NeedsFfmpeg)
 {
     public string Address => Source == OpeningVideoSource.Bilibili
-        ? $"https://www.bilibili.com/video/{Id.Replace("_p", "?p=", StringComparison.Ordinal)}"
+        ? OpeningVideos.BilibiliAddress(Id)
         : $"https://www.youtube.com/watch?v={Id}";
+}
+
+public sealed class BilibiliSearchRejectedException(bool canOpenWebSearch) : IOException(canOpenWebSearch
+    ? "bilibili 暂时拒绝关键词搜索（HTTP 412）。可打开网页版搜索，再粘贴 BV 号或视频链接。"
+    : "bilibili 暂时拒绝读取该视频（HTTP 412），请稍后重试。")
+{
+    public bool CanOpenWebSearch { get; } = canOpenWebSearch;
 }
 
 public sealed partial class OpeningVideos(AppDataPaths paths)
@@ -209,28 +216,80 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         var downloader = new YoutubeDL { YoutubeDLPath = ytDlp };
         var options = Options();
         options.NoPlaylist = bilibili;
-        options.IgnoreErrors = bilibili;
+        if (bilibili && query is not null && ParseBilibiliVideoAddress(term) is { } address)
+        {
+            var result = await downloader.RunVideoDataFetch(address, token, flat: false, overrideOptions: options).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (result.Success && ToCandidate(source, result.Data) is { } candidate)
+                return [candidate];
+
+            Trace.TraceWarning("bilibili video lookup: {0}", string.Join(Environment.NewLine, result.ErrorOutput));
+            if (HasBilibiliHttp412(result.ErrorOutput))
+                throw new BilibiliSearchRejectedException(canOpenWebSearch: false);
+            throw new IOException("无法读取此 bilibili 视频，请确认链接有效且视频可公开播放。");
+        }
+
+        if (bilibili)
+        {
+            options.IgnoreErrors = true;
+            options.SleepRequests = 1;
+        }
         string prefix = bilibili ? "bilisearch5" : "ytsearch5";
         string[] terms = query is not null ? [term] : bilibili ? [$"{term} OP"] : [$"{term} OP", $"{term} オープニング"];
-        // Flat bilibili search entries only contain the URL and av ID. Resolve them for display and format selection.
-        var results = await Task.WhenAll(terms.Select(keywords =>
-            downloader.RunVideoDataFetch($"{prefix}:{keywords}", token, flat: !bilibili, overrideOptions: options))).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-
-        var candidates = results.Where(result => result.Success || bilibili).SelectMany(result => result.Data?.Entries ?? [])
-            .Select(entry => ToCandidate(source, entry)).OfType<OpeningVideo>().DistinctBy(video => video.Id).ToArray();
-        if (candidates.Length == 0 && (!results.Any(result => result.Success && result.Data?.Entries is not null)
-                                       || results.Any(result => result.ErrorOutput.Any(error => error.StartsWith("ERROR:", StringComparison.Ordinal)))))
+        // Flat bilibili search entries only contain the URL and av ID.
+        for (int attempt = 0; ; attempt++)
         {
-            Trace.TraceWarning("{0} OP search: {1}", source, string.Join(Environment.NewLine, results.SelectMany(result => result.ErrorOutput)));
+            var results = await Task.WhenAll(terms.Select(keywords =>
+                downloader.RunVideoDataFetch($"{prefix}:{keywords}", token, flat: !bilibili, overrideOptions: options))).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+
+            var candidates = results.Where(result => result.Success || bilibili).SelectMany(result => result.Data?.Entries ?? [])
+                .Select(entry => ToCandidate(source, entry)).OfType<OpeningVideo>().DistinctBy(video => video.Id).ToArray();
+            string[] errors = [.. results.SelectMany(result => result.ErrorOutput)];
+            if (candidates.Length > 0 || (results.Any(result => result.Success && result.Data?.Entries is not null)
+                                           && !errors.Any(error => error.StartsWith("ERROR:", StringComparison.Ordinal))))
+            {
+                if (query is null)
+                {
+                    string titleKey = MatchKey(term);
+                    return [.. candidates.OrderByDescending(video => Relevance(titleKey, video.Title)).Take(5)];
+                }
+                return [.. candidates.Take(5)];
+            }
+
+            bool rejected = bilibili && HasBilibiliHttp412(errors);
+            if (rejected && attempt == 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                continue;
+            }
+
+            Trace.TraceWarning("{0} OP search: {1}", source, string.Join(Environment.NewLine, errors));
+            if (rejected)
+                throw new BilibiliSearchRejectedException(canOpenWebSearch: true);
             throw new IOException($"无法读取 {source} 搜索结果，请检查网络或更新 yt-dlp 后重试。");
         }
-        if (query is null)
-        {
-            string titleKey = MatchKey(term);
-            return [.. candidates.OrderByDescending(video => Relevance(titleKey, video.Title)).Take(5)];
-        }
-        return [.. candidates.Take(5)];
+    }
+
+    private static bool HasBilibiliHttp412(string[] errors) =>
+        errors.Any(error => error.Contains("HTTP Error 412", StringComparison.OrdinalIgnoreCase));
+
+    internal static string BilibiliAddress(string id) =>
+        $"https://www.bilibili.com/video/{id.Replace("_p", "?p=", StringComparison.Ordinal)}";
+
+    private static string? ParseBilibiliVideoAddress(string input)
+    {
+        if (BilibiliVideoId().IsMatch(input))
+            return BilibiliAddress(input);
+
+        if (!Uri.TryCreate(input, UriKind.Absolute, out var url) || !ScraperHttp.IsWebAddress(url) || !url.IsDefaultPort
+            || url.Host is not ("www.bilibili.com" or "bilibili.com" or "m.bilibili.com")
+            || url.AbsolutePath.Trim('/').Split('/') is not ["video", var id] || !BilibiliVideoId().IsMatch(id))
+            return null;
+
+        var part = url.Query.TrimStart('?').Split('&').FirstOrDefault(item => item.StartsWith("p=", StringComparison.Ordinal));
+        return part is not null && int.TryParse(part.AsSpan(2), out int page) && page > 0 && !id.Contains("_p", StringComparison.Ordinal)
+            ? BilibiliAddress($"{id}_p{page}") : BilibiliAddress(id);
     }
 
     private static OpeningVideo? ToCandidate(OpeningVideoSource source, VideoData? entry)
@@ -294,6 +353,8 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         if (!result.Success || !File.Exists(path) || new FileInfo(path).Length == 0)
         {
             Trace.TraceWarning("{0} OP download: {1}", video.Source, string.Join(Environment.NewLine, result.ErrorOutput));
+            if (video.Source == OpeningVideoSource.Bilibili && HasBilibiliHttp412(result.ErrorOutput))
+                throw new IOException("bilibili 暂时拒绝下载请求（HTTP 412），请稍后重试。");
             throw new IOException(video.Source == OpeningVideoSource.Bilibili
                 ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
                 : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
@@ -330,7 +391,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
 
     private static OptionSet Options()
     {
-        var options = new OptionSet { IgnoreConfig = true, SocketTimeout = 10, Retries = 1 };
+        var options = new OptionSet { IgnoreConfig = true, Encoding = "utf-8", SocketTimeout = 10, Retries = 1 };
         if (FindTool("deno") is { } deno)
             options.JsRuntimes = $"deno:{deno}";
         else if (FindTool("node") is { } node)

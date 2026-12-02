@@ -20,6 +20,7 @@ public partial class AddGameWindow
     private ScraperSearchRow? _openingVideoRow;
     private CancellationTokenSource? _openingVideoSearch;
     private bool? _hasSteamRelease;
+    private string? _blockedBilibiliQuery;
 
     private bool NeedsOpeningVideoStep(ScraperSearchRow row) => row.Metadata.VndbId is not null && !_targetHasOpeningVideo;
 
@@ -44,6 +45,7 @@ public partial class AddGameWindow
         CancelOpeningVideoSearch();
         _openingVideoRow = null;
         _hasSteamRelease = null;
+        _blockedBilibiliQuery = null;
         OpeningVideoStep.IsVisible = false;
         OpeningVideoResults.ItemsSource = null;
         SearchStep.IsVisible = AddButton.IsVisible = true;
@@ -71,6 +73,7 @@ public partial class AddGameWindow
         OpeningVideoResults.ItemsSource = null;
         SaveError.IsVisible = false;
         OpeningVideoStatus.Text = "";
+        _blockedBilibiliQuery = null;
         UpdateOpeningVideoActions();
     }
 
@@ -105,6 +108,7 @@ public partial class AddGameWindow
         CancelOpeningVideoSearch();
         using var request = new CancellationTokenSource();
         _openingVideoSearch = request;
+        _blockedBilibiliQuery = null;
         OpeningVideoResults.ItemsSource = null;
         OpeningVideoResults.IsVisible = false;
         SaveError.IsVisible = false;
@@ -147,6 +151,14 @@ public partial class AddGameWindow
         {
             if (_openingVideoSearch == request && !_closed)
                 OpeningVideoStatus.Text = "视频搜索已取消。";
+        }
+        catch (BilibiliSearchRejectedException error)
+        {
+            if (_openingVideoSearch == request && !_closed)
+            {
+                _blockedBilibiliQuery = error.CanOpenWebSearch ? query : null;
+                OpeningVideoStatus.Text = error.Message;
+            }
         }
         catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException
                                           or JsonException or Win32Exception or InvalidOperationException or UnauthorizedAccessException)
@@ -194,11 +206,13 @@ public partial class AddGameWindow
         OpeningVideoSourcePicker.IsEnabled = ready && sourceAvailable;
         bool canSearch = canSelect && sourceAvailable;
         OpeningVideoQuery.IsEnabled = canSearch;
+        OpeningVideoQuery.PlaceholderText = OpeningVideoSourcePicker.SelectedIndex == 1 ? "输入关键词、BV 号或视频链接" : "输入 YouTube 搜索词";
         SearchOpeningVideoButton.IsEnabled = canSearch && !string.IsNullOrWhiteSpace(OpeningVideoQuery.Text);
         OpeningVideoResults.IsEnabled = canSelect;
         PackedOpeningVideo.IsEnabled = ready;
         PreviewOpeningVideoButton.IsVisible = OpeningVideoResults.IsVisible;
         PreviewOpeningVideoButton.IsEnabled = canSelect && selected;
+        OpenBilibiliSearchButton.IsVisible = canSelect && _blockedBilibiliQuery is not null;
         BackButton.IsEnabled = ready;
         SkipOpeningVideoButton.IsEnabled = ready && !DuplicateNotice.IsVisible;
         DownloadOpeningVideoButton.IsEnabled = canSelect && selected && !DuplicateNotice.IsVisible;
@@ -206,11 +220,21 @@ public partial class AddGameWindow
 
     private void PreviewOpeningVideo(object? sender, RoutedEventArgs e)
     {
-        if (OpeningVideoResults.SelectedItem is not OpeningVideo video)
-            return;
+        if (OpeningVideoResults.SelectedItem is OpeningVideo video)
+            OpenOpeningVideoLink(video.Address);
+    }
+
+    private void OpenBilibiliSearch(object? sender, RoutedEventArgs e)
+    {
+        if (_blockedBilibiliQuery is { } query)
+            OpenOpeningVideoLink($"https://search.bilibili.com/all?keyword={Uri.EscapeDataString(query)}");
+    }
+
+    private void OpenOpeningVideoLink(string address)
+    {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(video.Address) { UseShellExecute = true });
+            using var process = Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {

@@ -826,8 +826,15 @@ public sealed partial class MainViewModel : ViewModelBase
             OnPropertyChanged(nameof(HasDisplayedGames));
     }
 
-    internal Task RemoveGamesAsync(IReadOnlyList<string> ids) =>
-        RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
+    internal async Task<bool> RemoveGamesAsync(IReadOnlyList<string> ids)
+    {
+        var restoreError = await RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
+        if (restoreError is null)
+            return true;
+
+        Notify(restoreError.Message);
+        return false;
+    }
 
     private Task<T> RunLibraryIoAsync<T>(string title, Func<T> operation) =>
         RunBackgroundAsync(title, token => Task.Run(operation, token));

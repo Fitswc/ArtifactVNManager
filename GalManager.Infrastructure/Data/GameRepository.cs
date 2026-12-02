@@ -507,9 +507,9 @@ public sealed class GameRepository(AppDataPaths paths)
         ExecuteForGame(command);
     }
 
-    public void Remove(string id) => RemoveMany([id]);
+    public AggregateException? Remove(string id) => RemoveMany([id]);
 
-    public void RemoveMany(IReadOnlyList<string> ids)
+    public AggregateException? RemoveMany(IReadOnlyList<string> ids)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
@@ -550,11 +550,11 @@ public sealed class GameRepository(AppDataPaths paths)
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
                 {
-                    restoreErrors.Add(failure);
+                    restoreErrors.Add(new IOException($"无法将暂存目录「{temporary}」还原到「{original}」。{failure.Message}", failure));
                 }
             }
             if (restoreErrors.Count != 0)
-                throw new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
+                return new AggregateException("无法恢复本次移除涉及的游戏数据文件夹。", [error, .. restoreErrors]);
             throw;
         }
 
@@ -572,6 +572,7 @@ public sealed class GameRepository(AppDataPaths paths)
         }
         if (cleanupErrors.Count != 0)
             throw new IOException($"游戏已从库中移除，部分数据文件夹无法删除。{Environment.NewLine}{string.Join(Environment.NewLine, cleanupErrors)}");
+        return null;
     }
 
     private static bool IsManagedDirectory(string path)
