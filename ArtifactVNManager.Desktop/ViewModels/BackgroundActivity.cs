@@ -14,10 +14,23 @@ public sealed partial class BackgroundActivity(
     private bool _disposed;
 
     [ObservableProperty] public partial string Title { get; internal set; } = title;
-    public int Maximum { get; } = Math.Max(1, total ?? 100);
+    // Grows as pipelines report how many images they will fetch, so a bar that starts indeterminate
+    // turns into a real 0..N progress once the work is measured.
+    [ObservableProperty] public partial int Maximum { get; private set; } = Math.Max(1, total ?? 100);
+    private int _declaredTotal;
     [ObservableProperty] public partial bool IsIndeterminate { get; private set; } = total is null;
 
     [ObservableProperty] public partial int Completed { get; set; }
+
+    internal void AddTotal(int count)
+    {
+        if (count <= 0)
+            return;
+
+        _declaredTotal += count;
+        Maximum = Math.Max(1, _declaredTotal);
+        IsIndeterminate = false;
+    }
 
     internal void ReportProgress(int? percent)
     {

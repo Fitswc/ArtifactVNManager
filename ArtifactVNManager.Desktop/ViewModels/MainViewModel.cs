@@ -813,7 +813,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title)
     {
         using var activity = BeginGameImageActivity(id, title);
-        var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown, activity.ReportImage);
+        var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown, activity.ReportImage, activity.AddTotal);
         LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
             ?.ApplyVndbArtwork(artwork);
         PresentHomeArtwork();

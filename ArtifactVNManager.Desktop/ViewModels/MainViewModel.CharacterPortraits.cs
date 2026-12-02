@@ -42,6 +42,7 @@ public sealed partial class MainViewModel
             {
                 // Shares the game's single image notification row with the VNDB artwork download.
                 using var activity = BeginGameImageActivity(gameId, title);
+                activity.AddTotal(pending.Length);
                 int failures = 0;
                 foreach (var (address, path) in pending)
                 {

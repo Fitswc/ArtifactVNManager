@@ -40,7 +40,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
     }
 
     internal async Task<LocalVndbArtwork> GetAsync(string gameId, string vndbId, CancellationToken cancellationToken,
-        Action? imageDownloaded = null)
+        Action? imageDownloaded = null, Action<int>? imageTotal = null)
     {
         string folder = repository.VndbArtworkDirectory(gameId, vndbId);
         string complete = Path.Combine(folder, CompleteMarker);
@@ -54,8 +54,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                 && Stopwatch.GetElapsedTime(failedAt) < FailureCooldown)
                 return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
-            return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken, imageDownloaded),
-                cancellationToken);
+            return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken,
+                    imageDownloaded, imageTotal), cancellationToken);
         }
         finally
         {
@@ -64,15 +64,17 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
     }
 
     private async Task<LocalVndbArtwork> DownloadAsync(string gameId, string vndbId, string folder, string complete,
-        CancellationToken cancellationToken, Action? imageDownloaded = null)
+        CancellationToken cancellationToken, Action? imageDownloaded = null, Action<int>? imageTotal = null)
     {
         if (!repository.TryCreateVndbArtworkDirectory(gameId, vndbId))
             return new LocalVndbArtwork([], null, IsComplete: true);
         var gallery = await scraper.GetSafeGalleryAsync(vndbId, cancellationToken).ConfigureAwait(false);
         bool incomplete = gallery.IsIncomplete;
+
+        // Resolve the skip rules once so the notification can show a total before the first download.
+        var pending = new List<PendingArtwork>();
         foreach (var artwork in gallery.Images)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             var address = artwork.Original ?? artwork.Thumbnail;
             string key = ImageKey(address.AbsoluteUri);
             string landscape = Path.Combine(folder, $"landscape-{key}.png");
@@ -87,16 +89,33 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                     if (File.Exists(legacy))
                         File.Move(legacy, cover);
                 }
-                if (File.Exists(cover) || File.Exists(landscape) || File.Exists(other))
-                    continue;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning($"Could not adopt the legacy VNDB cover {key}: {error.Message}");
+            }
 
-                byte[] bytes = await scraper.DownloadImageAsync(address, original: artwork.Original is not null,
+            if (File.Exists(cover) || File.Exists(landscape) || File.Exists(other))
+                continue;
+
+            pending.Add(new(address, artwork.Original is not null, artwork.IsCover, landscape, other, cover));
+        }
+
+        imageTotal?.Invoke(pending.Count);
+
+        foreach (var item in pending)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                byte[] bytes = await scraper.DownloadImageAsync(item.Address, original: item.Original,
                     cancellationToken).ConfigureAwait(false);
                 if (!Directory.Exists(folder))
                     return new LocalVndbArtwork([], null);
                 using var stream = new MemoryStream(bytes, writable: false);
                 using var image = new Bitmap(stream);
-                string path = artwork.IsCover ? cover : image.PixelSize.Width > image.PixelSize.Height ? landscape : other;
+                string path = item.IsCover ? item.Cover
+                    : image.PixelSize.Width > image.PixelSize.Height ? item.Landscape : item.Other;
                 await ArtworkCacheFile.WriteAsync(path, ArtworkCacheFile.EncodePng(bytes, image),
                     cancellationToken).ConfigureAwait(false);
             }
@@ -172,3 +191,5 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
 }
 
 internal sealed record LocalVndbArtwork(string[] Images, string? Home, bool IsComplete = false);
+
+internal sealed record PendingArtwork(Uri Address, bool Original, bool IsCover, string Landscape, string Other, string Cover);

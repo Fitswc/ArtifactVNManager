@@ -19,6 +19,18 @@ internal sealed class GameImageActivity(MainViewModel owner, string gameId, stri
 
     internal void AddReference() => Interlocked.Increment(ref _references);
 
+    internal void AddTotal(int count)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || count <= 0)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+                _activity.AddTotal(count);
+        }, DispatcherPriority.Background);
+    }
+
     internal void ReportImage()
     {
         if (Volatile.Read(ref _disposed) != 0)
