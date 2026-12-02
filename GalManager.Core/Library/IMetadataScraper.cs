@@ -58,7 +58,8 @@ public sealed record ScrapedGameDetails(
     double? YmgalRating = null,
     Uri? AlternateCoverThumbnail = null,
     Uri? AlternateCoverOriginal = null,
-    string[]? Aliases = null);
+    string[]? Aliases = null,
+    string? SteamAppId = null);
 
 public sealed record GameCharacter(
     string Name,

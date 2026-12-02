@@ -20,6 +20,10 @@ public sealed class VndbScraper(VndbClient client) : IMetadataScraper
     public Task<VndbPlayState?> ReadPlayStateAsync(string gameId, string token, CancellationToken cancellationToken) =>
         client.ReadPlayStateAsync(gameId, token, cancellationToken);
 
+    // Steam links usually live on a release row, not on the VN entry itself.
+    public Task<string?> FindSteamAppIdAsync(string vnId, CancellationToken cancellationToken) =>
+        client.FindSteamAppIdAsync(vnId, cancellationToken);
+
     public Task<VndbArtworkGallery> GetGalleryAsync(ScrapedGame game, CancellationToken cancellationToken) =>
         client.GetGalleryAsync(game.Id, game.CoverThumbnail, cancellationToken);
 

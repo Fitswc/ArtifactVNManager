@@ -627,6 +627,11 @@ public partial class AddGameWindow : Window
         {
             var previewed = row?.Metadata;
             var metadata = row is null ? null : row.LoadedDetails ?? await _library.ReadScraperDetailsAsync(row, request);
+
+            // Kick the trailer off now so it downloads alongside the cover art instead of after it.
+            Task<MainViewModel.PendingOpeningVideo?>? opening = metadata is null
+                ? null
+                : _library.PrepareOpeningVideoAsync(metadata.Title, metadata.VndbId, metadata.Details?.SteamAppId);
             byte[]? cover = null;
             if (row is not null && metadata is not null)
             {
@@ -651,6 +656,9 @@ public partial class AddGameWindow : Window
                 if (coverUnavailable)
                     _library.LibraryNotice = "游戏已添加，封面暂不可用。";
             }
+
+            if (opening is not null && SavedGameId is { Length: > 0 } savedGameId)
+                _ = CommitOpeningAsync(savedGameId, opening);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -668,6 +676,20 @@ public partial class AddGameWindow : Window
 
         if (SavedGameId is not null)
             Close();
+    }
+
+    // Save must not wait for a multi-hundred-megabyte download, so the rename happens in the
+    // background once the pending file is ready.
+    private async Task CommitOpeningAsync(string gameId, Task<MainViewModel.PendingOpeningVideo?> opening)
+    {
+        try
+        {
+            _library?.CommitOpeningVideo(gameId, await opening);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceWarning($"Opening video download failed for {gameId}: {error.Message}");
+        }
     }
 
     private static void ShowError(TextBlock control, string message)

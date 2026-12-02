@@ -22,7 +22,8 @@ internal sealed class HomeVideoPlayback : IDisposable
     public HomeVideoPlayback()
     {
         LibVLCSharp.Shared.Core.Initialize();
-        _library = new LibVLC("--no-video-title-show");
+        // Keep decoder buffers independent of the video output when playback is stopped early.
+        _library = new LibVLC("--no-video-title-show", "--no-audio", "--no-avcodec-dr");
         try
         {
             _player = new MediaPlayer(_library);
@@ -92,7 +93,11 @@ internal sealed class HomeVideoPlayback : IDisposable
         if (width == 0 || height == 0)
             return 0;
 
-        var scale = Math.Min(1d, Math.Min(1280d / width, 720d / height));
+        // Direct3D surfaces need to keep their size during LibVLC's format negotiation.
+        string inputChroma = Marshal.PtrToStringAnsi(chroma, 4);
+        double scale = inputChroma is "DX11" or "DX10" or "DXA9" or "DXA0"
+            ? 1d
+            : Math.Min(1d, Math.Min(1280d / width, 720d / height));
         var pixelWidth = Math.Max(1, (int)Math.Round(width * scale));
         var pixelHeight = Math.Max(1, (int)Math.Round(height * scale));
         var stride = (pixelWidth * 4 + 31) & ~31;

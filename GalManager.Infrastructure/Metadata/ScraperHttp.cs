@@ -16,7 +16,7 @@ internal static class ScraperHttp
     private static HttpClient CreateClient()
     {
         var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("GalManager/0.1 (desktop visual novel library)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Fitswc/ArtifactGalManager");
         return client;
     }
 

@@ -27,6 +27,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
     private readonly VndbScraper _vndbScraper;
+    private static readonly SteamStoreClient SteamStore = new();
     private readonly YmgalScraper _ymgalScraper;
     private readonly VndbArtworkStore _vndbArtwork;
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
@@ -157,7 +158,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFeaturedGame), nameof(FeaturedTags), nameof(FeaturedPlaytime),
-        nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath))]
+        nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath),
+        nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo))]
     [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     public partial GameCard? SelectedGame { get; set; }
 
@@ -171,7 +173,8 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] public partial ThemeOption? SelectedTheme { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanChooseTheme))]
+    [NotifyPropertyChangedFor(nameof(CanChooseTheme), nameof(HomeOpeningVideoPath), nameof(HomeVideoPath),
+        nameof(HasHomeVideo), nameof(HomeArtworkPath))]
     public partial bool IsReady { get; set; }
 
     [ObservableProperty]
@@ -285,7 +288,25 @@ public sealed partial class MainViewModel : ViewModelBase
             Trace.TraceWarning($"Failed to read the home page description: {error.Message}");
         }
     }
-    public string? HomeVideoPath => IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null;
+    public string? HomeOpeningVideoPath => IsReady ? GameOpeningVideo(SelectedGame) : null;
+    public string? HomeVideoPath => HomeOpeningVideoPath ?? (IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null);
+
+    // Opening videos are stored per game so the home showcase can pick the selected one first.
+    private string? GameOpeningVideo(GameCard? card)
+    {
+        if (card is null)
+            return null;
+        string directory = Path.Combine(_databases.Paths.RootDirectory, "games", card.Game.Id, "medias");
+        if (!Directory.Exists(directory))
+            return null;
+        foreach (string file in Directory.EnumerateFiles(directory))
+        {
+            if (Path.GetExtension(file) is ".mp4" or ".webm" or ".ts")
+                return file;
+        }
+
+        return null;
+    }
     public bool HasHomeVideo => HomeVideoPath is not null;
     public string? HomeArtworkPath => _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
@@ -796,6 +817,96 @@ public sealed partial class MainViewModel : ViewModelBase
         operation();
         return true;
     });
+
+    internal sealed record PendingOpeningVideo(string Path);
+
+    // Runs while the cover is still being fetched, so both downloads sit in the activity ring together.
+    // The final media/{gameId}.mp4 name is only known after the game is saved, hence the pending file.
+    internal async Task<PendingOpeningVideo?> PrepareOpeningVideoAsync(string title, string? vnId, string? steamAppId)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        // A fixed range lets the ring show a real percentage instead of spinning forever.
+        using var activity = BeginBackgroundActivity($"下载OP：{title}", total: 100, cancellation);
+        try
+        {
+            var token = cancellation.Token;
+            string? appId = steamAppId;
+            if (string.IsNullOrEmpty(appId) && vnId is { Length: > 1 })
+                appId = await _vndbScraper.FindSteamAppIdAsync(vnId, token);
+            if (string.IsNullOrEmpty(appId))
+                appId = await SteamStore.FindAppIdAsync(title, token);
+            if (string.IsNullOrEmpty(appId))
+            {
+#if DEBUG
+                Trace.TraceInformation($"No Steam link found for {title} (VNDB {vnId ?? "n/a"}); skipping opening video.");
+#endif
+                return null;
+            }
+
+            var trailer = await SteamStore.ReadOpeningMovieAsync(appId, token);
+            if (trailer is null)
+            {
+#if DEBUG
+                Trace.TraceInformation($"Steam app {appId} publishes no trailer; skipping opening video.");
+#endif
+                return null;
+            }
+#if DEBUG
+            Trace.TraceInformation($"Steam app {appId} trailer: {trailer.Address} (streaming: {trailer.IsStream})");
+#endif
+
+            string pending = Path.Combine(_databases.Paths.MediaDirectory, "pending",
+                Guid.NewGuid().ToString("N")
+                + (trailer.IsStream ? ".ts" : Path.GetExtension(trailer.Address.AbsolutePath)));
+            if (trailer.IsStream)
+            {
+                var reporter = new Progress<double>(value => activity.Completed = (int)Math.Round(value * 100));
+                await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, pending, reporter, token);
+            }
+            else
+            {
+                await SteamStore.DownloadAsync(trailer.Address, pending, token);
+                activity.Completed = 100;
+            }
+
+            return new PendingOpeningVideo(pending);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception error)
+        {
+            AddNotification(error.Message, NotificationSeverity.Error);
+            return null;
+        }
+    }
+
+    internal void CommitOpeningVideo(string gameId, PendingOpeningVideo? pending)
+    {
+        if (pending is null)
+            return;
+        try
+        {
+            string destination = Path.Combine(_databases.Paths.RootDirectory, "games", gameId, "medias",
+                Path.GetFileName(pending.Path));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Move(pending.Path, destination, overwrite: true);
+        }
+        catch (IOException error)
+        {
+            Trace.TraceWarning($"Failed to store the opening video for {gameId}: {error.Message}");
+            return;
+        }
+
+        if (SelectedGame?.Game.Id != gameId)
+            return;
+
+        OnPropertyChanged(nameof(HomeOpeningVideoPath));
+        OnPropertyChanged(nameof(HomeVideoPath));
+        OnPropertyChanged(nameof(HasHomeVideo));
+        OnPropertyChanged(nameof(HomeArtworkPath));
+    }
 
     private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
         CancellationTokenSource? cancellation = null, bool showActivity = true)

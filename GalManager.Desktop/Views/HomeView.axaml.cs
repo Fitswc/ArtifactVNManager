@@ -14,10 +14,19 @@ namespace GalManager.Views;
 
 public partial class HomeView : UserControl
 {
+    public static readonly StyledProperty<string?> OpeningVideoPathProperty = AvaloniaProperty.Register<HomeView, string?>(nameof(OpeningVideoPath));
+
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
     private WriteableBitmap? _frame;
     private bool _paused;
+    private bool _openingVideoStartQueued;
+
+    public string? OpeningVideoPath
+    {
+        get => GetValue(OpeningVideoPathProperty);
+        set => SetValue(OpeningVideoPathProperty, value);
+    }
 
     public HomeView()
     {
@@ -30,15 +39,28 @@ public partial class HomeView : UserControl
     {
         if (_playback is { } playback)
             TogglePause(playback);
-        else
-            PlayVideo();
+        else if (DataContext is MainViewModel { HomeVideoPath: { } path } viewModel)
+            PlayVideo(path, viewModel);
     }
 
-    private void PlayVideo()
+    private void QueueOpeningVideo()
     {
-        if (DataContext is not MainViewModel { HomeVideoPath: { } path } viewModel)
+        if (_openingVideoStartQueued || !IsLoaded || !IsVisible || OpeningVideoPath is null)
             return;
 
+        _openingVideoStartQueued = true;
+        // Let the cover selection and navigation bindings settle before starting playback.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _openingVideoStartQueued = false;
+            if (IsLoaded && IsEffectivelyVisible && _playback is null
+                && OpeningVideoPath is { } path && DataContext is MainViewModel viewModel)
+                PlayVideo(path, viewModel);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void PlayVideo(string path, MainViewModel viewModel)
+    {
         try
         {
             if (!File.Exists(path))
@@ -48,6 +70,7 @@ public partial class HomeView : UserControl
             _playback = playback;
             playback.Finished += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, null));
             playback.Failed += (_, _) => Dispatcher.UIThread.Post(() => EndPlayback(playback, "无法播放这个视频，请检查文件。"));
+            VideoLoadingOverlay.IsVisible = true;
             if (!playback.Play(path))
                 throw new InvalidOperationException("播放器无法打开所选视频。");
 
@@ -111,8 +134,12 @@ public partial class HomeView : UserControl
             return;
 
         VideoSurface.Source = _frame;
-        VideoBackdrop.IsVisible = true;
         VideoSurface.InvalidateVisual();
+        if (VideoBackdrop.IsVisible)
+            return;
+
+        VideoLoadingOverlay.IsVisible = false;
+        VideoBackdrop.IsVisible = true;
         Poster.IsVisible = false;
         Classes.Set("videoPlaying", true);
     }
@@ -125,6 +152,7 @@ public partial class HomeView : UserControl
 
         _playback = null;
         _frameTimer.Stop();
+        VideoLoadingOverlay.IsVisible = false;
         playback.Dispose();
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;
@@ -139,8 +167,24 @@ public partial class HomeView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty && !IsVisible)
+        if (change.Property == OpeningVideoPathProperty)
+        {
             StopPlayback();
+            QueueOpeningVideo();
+        }
+        else if (change.Property == IsVisibleProperty)
+        {
+            if (IsVisible)
+                QueueOpeningVideo();
+            else
+                StopPlayback();
+        }
+    }
+
+    protected override void OnLoaded(RoutedEventArgs e)
+    {
+        base.OnLoaded(e);
+        QueueOpeningVideo();
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
