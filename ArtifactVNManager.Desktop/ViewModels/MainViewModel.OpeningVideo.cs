@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -76,6 +77,15 @@ public sealed partial class MainViewModel
     {
         if (path != HomeOpeningVideoPath || SelectedGame is not { } game)
             return;
+
+        // Removing a game deletes its OP file as well, and the watcher fires before the library is
+        // refreshed; that is expected, not something to warn the player about.
+        if (_removingGameIds.Contains(game.Game.Id)
+            || LibraryGames.All(card => card.Game.Id != game.Game.Id))
+        {
+            UpdateHomeOpeningVideoPath(null);
+            return;
+        }
 
         UpdateHomeOpeningVideoPath(null);
         Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning);
