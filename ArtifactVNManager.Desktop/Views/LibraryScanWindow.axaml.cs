@@ -132,7 +132,7 @@ public partial class LibraryScanWindow : Window
             {
                 RequestedThemeVariant = ActualThemeVariant
             };
-            await dialog.ShowOwnedAsync(this);
+            await dialog.ShowNextStepAsync(this, () => dialog.ImportResult is null);
             ImportResult = dialog.ImportResult;
         }
         catch (Exception error)

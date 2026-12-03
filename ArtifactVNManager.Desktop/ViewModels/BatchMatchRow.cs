@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ArtifactVNManager.Core.Library;
 
@@ -11,7 +11,7 @@ internal sealed partial class BatchMatchRow(GameScanCandidate candidate) : Obser
     public string ExecutablePath => Candidate.ExecutablePath;
 
     public string Query { get; set; } = candidate.Title;
-    public IReadOnlyList<ScraperSearchRow> Results { get; set; } = [];
+    public ObservableCollection<ScraperSearchRow> Results { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Status))]
@@ -33,7 +33,7 @@ internal sealed partial class BatchMatchRow(GameScanCandidate candidate) : Obser
 
     public void ClearSearch()
     {
-        Results = [];
+        Results.Clear();
         SearchSummary = null;
     }
 }

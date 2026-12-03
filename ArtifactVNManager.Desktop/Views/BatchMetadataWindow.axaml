@@ -156,12 +156,8 @@
                        AutomationProperties.LiveSetting="Assertive" />
             <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
-                    <TextBlock x:Name="BatchStatus" Classes="secondary" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Polite" />
-                    <ProgressBar Grid.Column="1" x:Name="BatchProgress" Width="86" Height="4" IsVisible="False"
-                                 VerticalAlignment="Center" AutomationProperties.Name="批量处理进度" />
-                </Grid>
+                <TextBlock x:Name="BatchStatus" Classes="secondary" TextWrapping="Wrap"
+                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
                 <Button Grid.Column="1" x:Name="BackButton" Content="返回" IsCancel="True" Click="Back" />
                 <Button Grid.Column="2" x:Name="ImportButton" Content="添加到游戏库" Classes="accent" Click="Import" />
             </Grid>

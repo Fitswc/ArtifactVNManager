@@ -84,6 +84,69 @@ public sealed class BatchMetadataAutoSearchTests
         Assert.Equal("游戏 2", Control<TextBox>(window, "SearchTitle").Text);
     });
 
+    [Fact]
+    public Task RapidSwitchUsesCachedRowsAndThumbnailsDuringRefresh() => RunAsync(async desktop =>
+    {
+        var requests = new ConcurrentDictionary<string, int>();
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var png = Convert.FromBase64String(TestArtwork.LandscapePng);
+        int downloads = 0;
+        var source = new SearchSource(async (query, token) =>
+        {
+            if (requests.AddOrUpdate(query, 1, (_, count) => count + 1) == 2)
+            {
+                refreshing.SetResult();
+                await release.Task.WaitAsync(token);
+            }
+
+            return new ScraperSearchResult([
+                new ScrapedGame("fixture", query, query,
+                    CoverThumbnail: new Uri("https://example.com/cover.png"),
+                    Details: new ScrapedGameDetails(Tags: ["Tag"]))
+            ]);
+        }, () =>
+        {
+            downloads++;
+            return png;
+        });
+        var window = OpenWindow(desktop, source, 3);
+        var pending = Control<ListBox>(window, "PendingGames");
+        var results = Control<ListBox>(window, "SearchResults");
+        var search = Control<Button>(window, "SearchButton");
+        await desktop.WaitUntilAsync(() => window.IsLoaded, "batch window loaded");
+        try
+        {
+            pending.SelectedIndex = 1;
+            await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+                .Any(thumbnail => thumbnail.Source is not null), "initial thumbnail loaded");
+            var original = Assert.Single(results.Items);
+            var bitmap = Assert.Single(results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()).Source;
+
+            pending.SelectedIndex = 0;
+            pending.SelectedIndex = 2;
+            pending.SelectedIndex = 1;
+            Assert.Same(original, Assert.Single(results.Items));
+            await refreshing.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+            await desktop.WaitUntilAsync(() => results.GetVisualDescendants().OfType<RemoteArtworkThumbnail>()
+                .Any(thumbnail => ReferenceEquals(bitmap, thumbnail.Source)), "cached thumbnail restored");
+            Assert.True(results.IsEnabled);
+            Click(Assert.Single(results.GetVisualDescendants().OfType<CheckBox>()));
+
+            release.SetResult();
+            await desktop.WaitUntilAsync(() => search.IsEnabled, "refresh finished");
+            Assert.Same(original, Assert.Single(results.Items));
+            Assert.Same(original, Assert.IsType<BatchMatchRow>(pending.SelectedItem).Match);
+            Assert.Equal(2, Assert.Single(requests).Value);
+            Assert.Equal(1, downloads);
+        }
+        finally
+        {
+            release.TrySetResult();
+            window.Close();
+        }
+    });
+
     private static bool ShowsResult(ListBox results, string title) => results.IsEnabled
         && results.Items is [ScraperSearchRow row] && row.Title == title;
 
@@ -97,7 +160,9 @@ public sealed class BatchMetadataAutoSearchTests
 
     private static ScraperSearchResult Result(string id, string title) => new([new ScrapedGame("fixture", id, title)]);
 
-    private sealed class SearchSource(Func<string, CancellationToken, Task<ScraperSearchResult>> search) : IMetadataScraper
+    private sealed class SearchSource(
+        Func<string, CancellationToken, Task<ScraperSearchResult>> search,
+        Func<byte[]>? download = null) : IMetadataScraper
     {
         public string Id => "fixture";
         public string Name => "Fixture";
@@ -105,6 +170,6 @@ public sealed class BatchMetadataAutoSearchTests
         public Task<ScraperSearchResult> SearchAsync(string title, CancellationToken cancellationToken) => search(title, cancellationToken);
 
         public Task<byte[]> DownloadImageAsync(Uri address, bool original, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("The fixture has no images.");
+            Task.FromResult(download?.Invoke() ?? throw new InvalidOperationException("The fixture has no images."));
     }
 }

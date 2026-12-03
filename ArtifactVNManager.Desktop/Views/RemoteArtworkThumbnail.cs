@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace ArtifactVNManager.Views;
 
@@ -19,7 +20,11 @@ public sealed class RemoteArtworkThumbnail : Image
     public static readonly DirectProperty<RemoteArtworkThumbnail, bool> HasFailedProperty =
         AvaloniaProperty.RegisterDirect<RemoteArtworkThumbnail, bool>(nameof(HasFailed), control => control.HasFailed);
 
+    internal static readonly AttachedProperty<ArtworkCache?> PreviewCacheProperty =
+        AvaloniaProperty.RegisterAttached<RemoteArtworkThumbnail, Control, ArtworkCache?>("PreviewCache", inherits: true);
+
     private CancellationTokenSource? _request;
+    private ArtworkCache.Lease? _previewLease;
     private bool _inViewport;
     private bool _hasFailed;
 
@@ -80,7 +85,7 @@ public sealed class RemoteArtworkThumbnail : Image
 
         ResetPreview();
         // Realized rows in a short list may never send a viewport event; treat "on screen" as enough.
-        if (_inViewport || IsEffectivelyVisible)
+        if (this.IsAttachedToVisualTree() && (_inViewport || IsEffectivelyVisible))
             _ = LoadAsync();
     }
 
@@ -102,11 +107,19 @@ public sealed class RemoteArtworkThumbnail : Image
         if (Loader is not { } load || Source is not null || _request is not null || HasFailed)
             return;
 
+        int width = DecodeWidth;
+        if (GetValue(PreviewCacheProperty)?.TryGetPreview(load, width) is { } cached)
+        {
+            _previewLease = cached;
+            Source = cached.Bitmap;
+            return;
+        }
+
         using var request = new CancellationTokenSource();
         _request = request;
         try
         {
-            var image = await load(DecodeWidth, request);
+            var image = await load(width, request);
             if (_request != request)
             {
                 image?.Dispose();
@@ -122,6 +135,8 @@ public sealed class RemoteArtworkThumbnail : Image
                     return;
                 }
 
+                if (image is not null)
+                    _previewLease = GetValue(PreviewCacheProperty)?.KeepPreview(load, width, image);
                 Source = image;
                 HasFailed = image is null;
             });
@@ -147,7 +162,15 @@ public sealed class RemoteArtworkThumbnail : Image
         CancelRequest();
         var image = Source as Bitmap;
         Source = null;
-        image?.Dispose();
+        if (_previewLease is { } lease)
+        {
+            _previewLease = null;
+            lease.Dispose();
+        }
+        else
+        {
+            image?.Dispose();
+        }
         HasFailed = false;
     }
 

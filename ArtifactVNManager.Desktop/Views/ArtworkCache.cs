@@ -11,7 +11,7 @@ namespace ArtifactVNManager.Views;
 internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
 {
     private readonly object _gate = new();
-    private readonly Dictionary<Key, LinkedListNode<Entry>> _entries = new();
+    private readonly Dictionary<object, LinkedListNode<Entry>> _entries = new();
     private readonly LinkedList<Entry> _recent = new();
 
     public Lease? TryGetReady(string path, int width)
@@ -21,7 +21,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
             for (var node = _recent.First; node is not null; node = node.Next)
             {
                 var entry = node.Value;
-                if (entry.Key.Path != path || entry.Key.Width != width
+                if (entry.CacheKey is not Key key || key.Path != path || key.Width != width
                     || !entry.Load.IsCompletedSuccessfully || entry.Load.Result is not { } bitmap
                     || !FitsCache(bitmap))
                     continue;
@@ -33,6 +33,43 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
         }
 
         return null;
+    }
+
+    public Lease? TryGetPreview(Delegate loader, int width)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue((loader, width), out var node))
+                return null;
+
+            Touch(node);
+            node.Value.Leases++;
+            return new Lease(this, node.Value, node.Value.Load.Result!);
+        }
+    }
+
+    public Lease KeepPreview(Delegate loader, int width, Bitmap bitmap)
+    {
+        var key = (loader, width);
+        var entry = new Entry(key, Task.FromResult<Bitmap?>(bitmap)) { Leases = 1, IsCached = false };
+        if (!FitsCache(bitmap))
+            return new Lease(this, entry, bitmap);
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out var previous))
+                Evict(previous);
+            Cache(entry);
+        }
+
+        return new Lease(this, entry, bitmap);
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+            while (_recent.Last is { } node)
+                Evict(node);
     }
 
     public async Task<Lease?> GetAsync(string path, int width)
@@ -51,10 +88,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
             }
             else
             {
-                node = _recent.AddFirst(new Entry(key.Value, Task.Run(() => LocalArtwork.Decode(path, width))));
-                _entries.Add(key.Value, node);
-                if (_recent.Count > capacity)
-                    Evict(_recent.Last!);
+                node = Cache(new Entry(key.Value, Task.Run(() => LocalArtwork.Decode(path, width))));
             }
 
             node.Value.Leases++;
@@ -87,6 +121,16 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
 
     private bool FitsCache(Bitmap bitmap) => (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height <= maxCachedPixels;
 
+    private LinkedListNode<Entry> Cache(Entry entry)
+    {
+        entry.IsCached = true;
+        var node = _recent.AddFirst(entry);
+        _entries.Add(entry.CacheKey, node);
+        if (_recent.Count > capacity)
+            Evict(_recent.Last!);
+        return node;
+    }
+
     private void Touch(LinkedListNode<Entry> node)
     {
         _recent.Remove(node);
@@ -111,7 +155,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
         if (node.List is null)
             return;
         _recent.Remove(node);
-        _entries.Remove(node.Value.Key);
+        _entries.Remove(node.Value.CacheKey);
         node.Value.IsCached = false;
         DisposeIfUnused(node.Value);
     }
@@ -133,7 +177,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
 
     public readonly record struct Key(string Path, int Width, DateTime Modified, long Length);
 
-    public sealed record Entry(Key Key, Task<Bitmap?> Load)
+    public sealed record Entry(object CacheKey, Task<Bitmap?> Load)
     {
         public int Leases { get; set; }
         public bool IsCached { get; set; } = true;

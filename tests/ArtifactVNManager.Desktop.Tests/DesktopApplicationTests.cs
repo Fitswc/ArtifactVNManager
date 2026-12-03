@@ -953,11 +953,20 @@ public sealed class DesktopApplicationTests
         Assert.False(duplicate.CanImport);
         Assert.False(duplicate.IsSelected);
         Assert.True(novel.IsSelected);
-        Click(Control<Button>(dialog, "NextButton"));
-        await desktop.WaitUntilAsync(() => dialog.OwnedWindows.OfType<BatchMetadataWindow>().Any(window => window.IsVisible),
-            "batch metadata window");
-        var matching = Assert.Single(dialog.OwnedWindows.OfType<BatchMetadataWindow>());
+        var scanNext = Control<Button>(dialog, "NextButton");
+        Click(scanNext);
+        var matching = await desktop.DialogAsync<BatchMetadataWindow>();
+        Assert.False(dialog.IsVisible);
         Assert.False(matching.IsDialog);
+        if (!matchYmgal)
+        {
+            Click(Control<Button>(matching, "BackButton"));
+            await desktop.WaitUntilAsync(() => dialog.IsVisible && scanNext.IsEnabled, "restored scan step");
+            Assert.True(novel.IsSelected);
+            Click(scanNext);
+            matching = await desktop.DialogAsync<BatchMetadataWindow>();
+            Assert.False(dialog.IsVisible);
+        }
         var pending = Assert.Single(Control<ListBox>(matching, "PendingGames").Items.OfType<BatchMatchRow>());
         Assert.Equal(candidate, pending.ExecutablePath);
         var sources = Control<ComboBox>(matching, "SearchSource");
@@ -984,7 +993,21 @@ public sealed class DesktopApplicationTests
         var next = Control<Button>(matching, "ImportButton");
         Assert.Equal("下一步", next.Content);
         Click(next);
-        var picker = Assert.Single(matching.OwnedWindows.OfType<AddGameWindow>());
+        var picker = await desktop.DialogAsync<AddGameWindow>();
+        Assert.False(matching.IsVisible);
+        Assert.False(dialog.IsVisible);
+        if (matchYmgal)
+        {
+            var selection = pending.Match;
+            Click(Control<Button>(picker, "CancelButton"));
+            await desktop.WaitUntilAsync(() => matching.IsVisible && next.IsEnabled, "restored metadata step");
+            Assert.Same(selection, pending.Match);
+            Assert.False(dialog.IsVisible);
+            Click(next);
+            picker = await desktop.DialogAsync<AddGameWindow>();
+            Assert.False(matching.IsVisible);
+        }
+
         var skip = Control<Button>(picker, "SkipOpeningVideoButton");
         await desktop.WaitUntilAsync(() => skip.IsEffectivelyVisible && skip.IsEnabled, "batch opening video step");
         Click(skip);
