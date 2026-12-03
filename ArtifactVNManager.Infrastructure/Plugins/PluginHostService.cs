@@ -74,6 +74,7 @@ internal sealed class PluginHostService : IPluginHost, IAsyncDisposable
             var updated = new Dictionary<string, bool>(preferences, StringComparer.Ordinal) { [id] = enabled };
             if (enabled)
             {
+                // 先保存启用偏好，再在宿主状态中标记为已启用。保存失败时停用刚启动的实例。
                 var activated = await ActivateAsync(registration).ConfigureAwait(false);
                 try
                 {
@@ -86,14 +87,14 @@ internal sealed class PluginHostService : IPluginHost, IAsyncDisposable
                 }
                 _active.Add(id, activated);
                 _preferences = updated;
+                return;
             }
-            else
-            {
-                await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
-                _active.Remove(id);
-                _preferences = updated;
-                await active!.StopAsync().ConfigureAwait(false);
-            }
+
+            await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
+            // 偏好已写入，此后即使清理失败也保持停用状态，避免重启后再次启用。
+            _active.Remove(id);
+            _preferences = updated;
+            await active!.StopAsync().ConfigureAwait(false);
         }
         finally
         {

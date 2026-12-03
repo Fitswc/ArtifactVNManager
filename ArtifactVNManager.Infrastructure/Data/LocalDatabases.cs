@@ -31,6 +31,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         using var connection = new SqliteConnection(settings.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
+        // 下方按列序号读取结果。修改 read-library-games.sql 的投影时须同步这些序号。
         command.CommandText = ReadSql("read-library-games.sql");
         using var reader = command.ExecuteReader();
         var games = new List<LibraryGame>();
@@ -40,12 +41,26 @@ public sealed class LocalDatabases(AppDataPaths paths)
             using var tags = JsonDocument.Parse(reader.GetString(14));
             string? directory = Text(9);
             string? executable = Text(10);
-            games.Add(new LibraryGame(reader.GetString(0), reader.GetString(1), Text(2), Text(3),
-                Text(4), Text(5), reader.IsDBNull(6) ? null : reader.GetDouble(6),
-                ResolveArtworkPath(Text(7)), ResolveArtworkPath(Text(8)), directory, executable, Text(11),
-                LocalGameExecutable.CurrentStatus(directory, executable), reader.GetInt64(13),
-                GameTags.Combine(tags.RootElement.EnumerateArray().Select(tag => tag.GetString())), reader.GetString(15), Text(12),
-                Text(16), Text(17), Text(18)));
+            games.Add(new LibraryGame(
+                reader.GetString(0), 
+                reader.GetString(1), 
+                Text(2), 
+                Text(3),
+                Text(4), 
+                Text(5), 
+                reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                ResolveArtworkPath(Text(7)), 
+                ResolveArtworkPath(Text(8)), 
+                directory, 
+                executable, 
+                Text(11),
+                LocalGameExecutable.CurrentStatus(directory, executable), 
+                reader.GetInt64(13),
+                GameTags.Combine(tags.RootElement.EnumerateArray().Select(tag => tag.GetString())), 
+                reader.GetString(15), 
+                Text(12),
+                Text(16), Text(17), 
+                Text(18)));
         }
         return games;
 

@@ -26,8 +26,6 @@ public sealed class AppDataPaths
             return new AppDataPaths(Path.Combine(AppContext.BaseDirectory, "userdata"));
 
         string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string root = Path.Combine(localData, "ArtifactVNManager");
-        string previousRoot = Path.Combine(localData, "GalManager");
-        return new AppDataPaths(!Directory.Exists(root) && Directory.Exists(previousRoot) ? previousRoot : root);
+        return new AppDataPaths(Path.Combine(localData, "ArtifactVNManager"));
     }
 }

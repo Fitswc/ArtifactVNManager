@@ -14,3 +14,5 @@ public sealed record VndbGame(
     Uri? CoverThumbnail = null,
     Uri? CoverOriginal = null,
     ScrapedGameDetails? Details = null);
+
+public sealed record VndbPlayState(string? Status, double? Rating);

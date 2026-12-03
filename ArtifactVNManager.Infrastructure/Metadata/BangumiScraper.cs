@@ -88,14 +88,15 @@ public sealed class BangumiScraper(HttpClient client) : IMetadataScraper
 
     private static string? ReadDeveloper(BangumiInfobox[]? infobox)
     {
-        var entry = infobox?.FirstOrDefault(item => item.Key is "开发" or "开发商" or "游戏开发" or "開発元" or "開発");
-        if (entry?.Value.ValueKind == JsonValueKind.String)
-            return Clean(entry.Value.GetString());
-        if (entry?.Value.ValueKind != JsonValueKind.Array)
+        var developer = infobox?.FirstOrDefault(item => item.Key is "开发" or "开发商" or "游戏开发" or "開発元" or "開発");
+        var value = developer?.Value ?? default;
+        if (value.ValueKind == JsonValueKind.String)
+            return Clean(value.GetString());
+        if (value.ValueKind != JsonValueKind.Array)
             return null;
 
-        var names = entry.Value.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.Object
-                && value.TryGetProperty("v", out var name) && name.ValueKind == JsonValueKind.String
+        string[] names = value.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Object
+                && item.TryGetProperty("v", out var name) && name.ValueKind == JsonValueKind.String
                     ? Clean(name.GetString()) : null)
             .OfType<string>().Distinct().ToArray();
         return names.Length == 0 ? null : string.Join("、", names);

@@ -7,15 +7,18 @@ public static class GameReleaseDate
 {
     public static int? GetYear(string? value)
     {
-        // VNDB can supply a year or month without a day. Only expand the value for validation.
-        string? date = value?.Length switch
+        // VNDB can return a year or a year and month.
+        string? format = value?.Length switch
         {
-            4 => value + "-01-01",
-            7 => value + "-01",
-            10 => value,
+            4 => "yyyy",
+            7 => "yyyy-MM",
+            10 => "yyyy-MM-dd",
             _ => null
         };
-        return DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+        if (format is null)
+            return null;
+
+        return DateOnly.TryParseExact(value, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
             ? parsed.Year : null;
     }
 }

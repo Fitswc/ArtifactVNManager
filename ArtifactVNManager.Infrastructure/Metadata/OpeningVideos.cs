@@ -327,6 +327,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
             video.Source == OpeningVideoSource.Bilibili ? address => address.Scheme == "https" && IsBilibiliImage(address) : null);
     }
 
+    /// <summary>下载成功时返回暂存的 MP4 路径。入库和暂存目录清理由调用方管理。</summary>
     public static async Task<string> DownloadAsync(string ytDlp, string? ffmpeg, OpeningVideo video, string stagingDirectory,
         IProgress<DownloadProgress>? progress, CancellationToken cancellationToken)
     {
@@ -350,16 +351,16 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         timeout.Token.ThrowIfCancellationRequested();
 
         string path = Path.Combine(stagingDirectory, "opening.mp4");
-        if (!result.Success || !File.Exists(path) || new FileInfo(path).Length == 0)
-        {
-            Trace.TraceWarning("{0} OP download: {1}", video.Source, string.Join(Environment.NewLine, result.ErrorOutput));
-            if (video.Source == OpeningVideoSource.Bilibili && HasBilibiliHttp412(result.ErrorOutput))
-                throw new IOException("bilibili 暂时拒绝下载请求（HTTP 412），请稍后重试。");
-            throw new IOException(video.Source == OpeningVideoSource.Bilibili
-                ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
-                : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
-        }
-        return path;
+        if (result.Success && File.Exists(path) && new FileInfo(path).Length != 0)
+            return path;
+
+        Trace.TraceWarning("{0} OP download: {1}", video.Source, string.Join(Environment.NewLine, result.ErrorOutput));
+        bool bilibili = video.Source == OpeningVideoSource.Bilibili;
+        if (bilibili && HasBilibiliHttp412(result.ErrorOutput))
+            throw new IOException("bilibili 暂时拒绝下载请求（HTTP 412），请稍后重试。");
+        throw new IOException(bilibili
+            ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
+            : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
     }
 
     private static bool IsVideoId(OpeningVideoSource source, string id) => source == OpeningVideoSource.Bilibili

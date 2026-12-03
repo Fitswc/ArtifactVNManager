@@ -15,6 +15,7 @@ internal static class ScraperHttp
 
     private static HttpClient CreateClient()
     {
+        // 保留重定向响应，让图片下载按各来源的地址规则逐跳校验。
         var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Fitswc/ArtifactVNManager");
         return client;

@@ -19,7 +19,14 @@ public sealed record GameDraft(
 {
     public static GameDraft ForImport(string fallbackTitle, ScrapedGame? metadata, string? installDirectory,
         string? executablePath, string? metadataLanguage = null) =>
-        new(metadata?.ChineseTitle ?? metadata?.Title ?? fallbackTitle, metadata?.OriginalTitle, metadata?.ChineseTitle,
-            metadata?.Developer, metadata?.ReleaseDate, metadata?.Rating, InstallDirectory: installDirectory,
-            ExecutablePath: executablePath, MetadataLanguage: metadataLanguage);
+        new(
+            Title: metadata?.ChineseTitle ?? metadata?.Title ?? fallbackTitle,
+            OriginalTitle: metadata?.OriginalTitle,
+            TranslatedTitle: metadata?.ChineseTitle,
+            Developer: metadata?.Developer,
+            ReleaseDate: metadata?.ReleaseDate,
+            Rating: metadata?.Rating,
+            InstallDirectory: installDirectory,
+            ExecutablePath: executablePath,
+            MetadataLanguage: metadataLanguage);
 }

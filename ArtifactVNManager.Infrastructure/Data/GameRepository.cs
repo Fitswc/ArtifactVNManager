@@ -168,9 +168,8 @@ public sealed class GameRepository(AppDataPaths paths)
     public (string? Description, ScrapedGameDetails? Details) ReadScrapedDetails(string id)
     {
         using var document = ReadMetadata(id);
-        var details = document?.RootElement is { ValueKind: JsonValueKind.Object } root
-            && root.TryGetProperty("details", out var value) && value.ValueKind == JsonValueKind.Object
-                ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
+        var details = MetadataProperty(document, "details") is { ValueKind: JsonValueKind.Object } value
+            ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
         return (MetadataText(document, "description"), details);
     }
 
@@ -180,9 +179,12 @@ public sealed class GameRepository(AppDataPaths paths)
         return [.. new[] { MetadataText(document, "coverOriginal"), MetadataText(document, "coverThumbnail") }.OfType<string>()];
     }
 
-    private static string? MetadataText(JsonDocument? document, string name) =>
+    private static JsonElement MetadataProperty(JsonDocument? document, string name) =>
         document?.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var value)
-        && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            ? value : default;
+
+    private static string? MetadataText(JsonDocument? document, string name) =>
+        MetadataProperty(document, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     private JsonDocument? ReadMetadata(string id)
     {
@@ -326,6 +328,7 @@ public sealed class GameRepository(AppDataPaths paths)
         ArgumentException.ThrowIfNullOrWhiteSpace(metadata.Id);
     }
 
+    // SQLite 事务只负责数据库记录。调用方需登记新建和替换的文件，以便失败时恢复文件。
     private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write,
         List<(string Path, string? Backup)>? replacements = null)
     {
@@ -578,6 +581,7 @@ public sealed class GameRepository(AppDataPaths paths)
             delete.CommandText = LocalDatabases.ReadSql("delete-library-game.sql");
             var gameId = delete.Parameters.Add("$id", SqliteType.Text);
 
+            // 删除记录时一并登记待清理目录。即使提交后中断，下次清理时也能找到这些目录。
             using var enqueue = connection.CreateCommand();
             enqueue.Transaction = transaction;
             enqueue.CommandText = "INSERT OR IGNORE INTO pending_game_removals (game_id) VALUES ($id);";
@@ -812,17 +816,20 @@ public sealed class GameRepository(AppDataPaths paths)
         OriginalTitle = Text(draft.OriginalTitle),
         TranslatedTitle = Text(draft.TranslatedTitle),
         Developer = Text(draft.Developer),
-        ReleaseDate = draft.ReleaseDate == previous?.ReleaseDate ? draft.ReleaseDate : Text(draft.ReleaseDate),
-        CoverPath = draft.CoverPath == previous?.CoverPath ? draft.CoverPath : Text(draft.CoverPath),
-        BannerPath = draft.BannerPath == previous?.BannerPath ? draft.BannerPath : Text(draft.BannerPath),
-        InstallDirectory = draft.InstallDirectory == previous?.InstallDirectory ? draft.InstallDirectory : Text(draft.InstallDirectory),
-        ExecutablePath = draft.ExecutablePath == previous?.ExecutablePath ? draft.ExecutablePath : Text(draft.ExecutablePath),
+        ReleaseDate = NormalizeChangedText(draft.ReleaseDate, previous?.ReleaseDate),
+        CoverPath = NormalizeChangedText(draft.CoverPath, previous?.CoverPath),
+        BannerPath = NormalizeChangedText(draft.BannerPath, previous?.BannerPath),
+        InstallDirectory = NormalizeChangedText(draft.InstallDirectory, previous?.InstallDirectory),
+        ExecutablePath = NormalizeChangedText(draft.ExecutablePath, previous?.ExecutablePath),
         LaunchArguments = Text(draft.LaunchArguments),
-        WalkthroughPath = draft.WalkthroughPath == previous?.WalkthroughPath ? draft.WalkthroughPath : Text(draft.WalkthroughPath),
-        MonitoredProcessName = draft.MonitoredProcessName == previous?.MonitoredProcessName
-            ? draft.MonitoredProcessName : Text(draft.MonitoredProcessName),
+        WalkthroughPath = NormalizeChangedText(draft.WalkthroughPath, previous?.WalkthroughPath),
+        MonitoredProcessName = NormalizeChangedText(draft.MonitoredProcessName, previous?.MonitoredProcessName),
         MetadataLanguage = Text(draft.MetadataLanguage),
     };
+
+    // 编辑其他字段时保留已有日期和路径的原始值，包括旧版本写入的格式。
+    private static string? NormalizeChangedText(string? value, string? previous) =>
+        value == previous ? value : Text(value);
 
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

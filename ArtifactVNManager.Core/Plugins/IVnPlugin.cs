@@ -13,6 +13,7 @@ public interface IVnPlugin
 {
     // The token is cancelled before deactivation, including during application shutdown.
     Task OnActivatedAsync(CancellationToken lifetime);
+    /// <summary>释放插件在激活阶段取得的资源。激活中途失败时，宿主也可能调用此方法。</summary>
     Task OnDeactivatedAsync();
 }
 

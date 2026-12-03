@@ -45,14 +45,12 @@ public sealed class SteamStoreClient
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         request.CancelAfter(MetadataTimeout);
         var address = new Uri($"https://store.steampowered.com/api/appdetails?appids={appId}&filters=movies&l=english");
-        using var response = await _httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, request.Token)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, request.Token).ConfigureAwait(false);
+        return await ReadMetadataAsync(address, root => ReadTrailer(root, appId), request.Token).ConfigureAwait(false);
+    }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(request.Token).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, default, request.Token).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty(appId, out var app)
+    private static SteamTrailer? ReadTrailer(JsonElement root, string appId)
+    {
+        if (!root.TryGetProperty(appId, out var app)
             || !app.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True
             || !app.TryGetProperty("data", out var data)
             || !data.TryGetProperty("movies", out var movies) || movies.ValueKind != JsonValueKind.Array)
@@ -112,14 +110,25 @@ public sealed class SteamStoreClient
         request.CancelAfter(MetadataTimeout);
         var address = new Uri(
             $"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(title.Trim())}&l=english&cc=us");
-        using var response = await _httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, request.Token)
+        return await ReadMetadataAsync(address, root => FindMatchingAppId(root, term), request.Token).ConfigureAwait(false);
+    }
+
+    private async Task<T> ReadMetadataAsync<T>(Uri address, Func<JsonElement, T> read, CancellationToken cancellationToken)
+    {
+        using var response = await _httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, request.Token).ConfigureAwait(false);
+        await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, cancellationToken).ConfigureAwait(false);
 
-        await using var stream = await response.Content.ReadAsStreamAsync(request.Token).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, default, request.Token).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, default, cancellationToken).ConfigureAwait(false);
+        // 在文档释放前完成转换。返回值不得继续引用这个 JsonDocument 的元素。
+        return read(document.RootElement);
+    }
+
+    private static string? FindMatchingAppId(JsonElement root, string term)
+    {
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
             return null;
 
         foreach (var item in items.EnumerateArray())
@@ -145,13 +154,6 @@ public sealed class SteamStoreClient
         if (!movie.TryGetProperty(format, out var qualities) || qualities.ValueKind != JsonValueKind.Object)
             return null;
 
-        foreach (var key in new[] { "max", "480" })
-        {
-            if (qualities.TryGetProperty(key, out var value)
-                && Uri.TryCreate(value.GetString(), UriKind.Absolute, out var uri))
-                return uri;
-        }
-
-        return null;
+        return DirectUrl(qualities, "max") ?? DirectUrl(qualities, "480");
     }
 }

@@ -22,6 +22,7 @@ public static class LocalGameScanner
         "MonoBleedingEdge", "CrashReportClient", "plugins"
     };
 
+    /// <summary>扫描本地目录并标记已入库的启动项。无法读取的目录单独计数，取消会中断扫描。</summary>
     public static LocalGameScan Scan(string root, IEnumerable<string> knownExecutables, CancellationToken cancellationToken)
     {
         if (!Path.IsPathFullyQualified(root) || !Directory.Exists(root))
@@ -40,7 +41,8 @@ public static class LocalGameScanner
             if (LocalGameExecutable.IsAppBundle(directory.FullName))
             {
                 if (Directory.Exists(Path.Combine(directory.FullName, "Contents", "MacOS")))
-                    candidates.Add(CreateCandidate(directory.Name, directory.Parent!.FullName, directory.FullName, null));
+                    candidates.Add(CreateCandidate(Path.GetFileNameWithoutExtension(directory.Name),
+                        directory.Parent!.FullName, directory.FullName, null));
                 continue;
             }
 
@@ -57,7 +59,7 @@ public static class LocalGameScanner
                     if (entry is DirectoryInfo subdirectory)
                     {
                         subdirectories.Add(subdirectory.Name);
-                        if (!SupportDirectories.Contains(subdirectory.Name) && !IsPatchTool(subdirectory.Name)
+                        if (!SupportDirectories.Contains(subdirectory.Name) && !IsPatchTool(subdirectory.Name.ToLowerInvariant())
                             && !subdirectory.Name.EndsWith("_Data", StringComparison.OrdinalIgnoreCase))
                             directories.Push(subdirectory);
                     }
@@ -76,29 +78,36 @@ public static class LocalGameScanner
             }
 
             string? folderEngine = DetectFolderEngine(files, subdirectories);
-            var engines = executables.Select(file => subdirectories.Contains(Path.GetFileNameWithoutExtension(file.Name) + "_Data")
-                ? "Unity" : folderEngine).ToArray();
-            int recognized = engines.Count(engine => engine is not null);
-            for (int i = 0; i < executables.Count; i++)
+            int recognizedCount = 0;
+            int recognizedIndex = -1;
+            foreach (var file in executables)
             {
-                var file = executables[i];
-                var candidate = CreateCandidate(file.Name, directory.FullName, file.FullName, engines[i]);
-                candidates.Add(candidate with { IsSuggested = recognized == 1 && engines[i] is not null && !candidate.IsAlreadyInLibrary });
+                string baseName = Path.GetFileNameWithoutExtension(file.Name);
+                string? engine = subdirectories.Contains(baseName + "_Data") ? "Unity" : folderEngine;
+                if (engine is not null)
+                {
+                    recognizedIndex = candidates.Count;
+                    recognizedCount++;
+                }
+                candidates.Add(CreateCandidate(baseName, directory.FullName, file.FullName, engine));
             }
+
+            // 同目录内有多个能识别引擎的启动项时，由用户选择。已入库的启动项也计入此判断。
+            if (recognizedCount == 1 && candidates[recognizedIndex] is { IsAlreadyInLibrary: false } candidate)
+                candidates[recognizedIndex] = candidate with { IsSuggested = true };
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         return new(candidates.OrderBy(candidate => candidate.ExecutablePath, PathComparer).ToArray(), unreadable);
 
-        GameScanCandidate CreateCandidate(string name, string directory, string executable, string? engine)
+        GameScanCandidate CreateCandidate(string title, string directory, string executable, string? engine)
         {
-            string title = Path.GetFileNameWithoutExtension(name);
-            if (title.ToLowerInvariant() is "game" or "krkr" or "kirikiri" or "bgi" or "artemis" or "launcher")
-                title = Path.GetFileName(directory);
-            if (string.IsNullOrWhiteSpace(title))
-                title = Path.GetFileNameWithoutExtension(name);
+            string folderName = Path.GetFileName(directory);
+            if (title.ToLowerInvariant() is "game" or "krkr" or "kirikiri" or "bgi" or "artemis" or "launcher"
+                && !string.IsNullOrWhiteSpace(folderName))
+                title = folderName;
 
-            bool japanese = ContainsKana(title) || ContainsKana(Path.GetFileName(directory));
+            bool japanese = ContainsKana(title) || ContainsKana(folderName);
             return new(title, directory, executable, engine, japanese, known.Contains(executable), false);
         }
     }
@@ -119,22 +128,20 @@ public static class LocalGameScanner
                 or "configuration" or "crashreporter" or "unitycrashhandler32" or "unitycrashhandler64" or "renpy");
     }
 
-    private static bool IsPatchTool(string name)
+    private static bool IsPatchTool(string lowerName)
     {
-        name = name.ToLowerInvariant();
-        if (name.Contains("补丁", StringComparison.Ordinal) || name.Contains("補丁", StringComparison.Ordinal)
-            || name.Contains("更新パッチ", StringComparison.Ordinal) || name.Contains("修正パッチ", StringComparison.Ordinal))
+        if (lowerName.Contains("补丁") || lowerName.Contains("補丁")
+            || lowerName.Contains("更新パッチ") || lowerName.Contains("修正パッチ"))
             return true;
 
-        if ((name.Contains("汉化", StringComparison.Ordinal) || name.Contains("漢化", StringComparison.Ordinal))
-            && (name.Contains("升级", StringComparison.Ordinal) || name.Contains("升級", StringComparison.Ordinal)
-                || name.Contains("更新", StringComparison.Ordinal) || name.Contains("修正", StringComparison.Ordinal)
-                || name.Contains("安装", StringComparison.Ordinal) || name.Contains("安裝", StringComparison.Ordinal)))
+        if ((lowerName.Contains("汉化") || lowerName.Contains("漢化"))
+            && (lowerName.Contains("升级") || lowerName.Contains("升級") || lowerName.Contains("更新")
+                || lowerName.Contains("修正") || lowerName.Contains("安装") || lowerName.Contains("安裝")))
             return true;
 
-        return name is "patch" or "patches" or "patcher" or "update" or "updater" or "upgrade" or "hotfix" or "アップデート"
-            || name.StartsWith("patch_", StringComparison.Ordinal) || name.StartsWith("patch-", StringComparison.Ordinal)
-            || name.StartsWith("update_", StringComparison.Ordinal) || name.StartsWith("update-", StringComparison.Ordinal);
+        return lowerName is "patch" or "patches" or "patcher" or "update" or "updater" or "upgrade" or "hotfix" or "アップデート"
+            || lowerName.StartsWith("patch_", StringComparison.Ordinal) || lowerName.StartsWith("patch-", StringComparison.Ordinal)
+            || lowerName.StartsWith("update_", StringComparison.Ordinal) || lowerName.StartsWith("update-", StringComparison.Ordinal);
     }
 
     private static string? DetectFolderEngine(HashSet<string> files, HashSet<string> subdirectories)

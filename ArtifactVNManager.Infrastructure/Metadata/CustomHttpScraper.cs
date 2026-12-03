@@ -73,7 +73,7 @@ internal sealed class CustomHttpScraper : IMetadataScraper
             var date = ReadText(result, _fields.ReleaseDate);
             double? rating = double.TryParse(ReadText(result, _fields.Rating, allowNumber: true), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out double score) && score is >= 0 and <= 10 ? score : null;
-            var tagValues = string.IsNullOrEmpty(_fields.Tags) ? default : At(result, _fields.Tags);
+            var tagValues = ReadField(result, _fields.Tags);
             var tags = tagValues.ValueKind == JsonValueKind.Array
                 ? GameTags.Combine(tagValues.EnumerateArray().Select(tag => tag.ValueKind == JsonValueKind.String ? tag.GetString() : null))
                 : [];
@@ -102,10 +102,7 @@ internal sealed class CustomHttpScraper : IMetadataScraper
 
     private static string? ReadText(JsonElement result, string? path, bool allowNumber = false)
     {
-        if (string.IsNullOrEmpty(path))
-            return null;
-
-        var value = At(result, path);
+        var value = ReadField(result, path);
         string? text = value.ValueKind switch
         {
             JsonValueKind.String => value.GetString(),
@@ -114,6 +111,10 @@ internal sealed class CustomHttpScraper : IMetadataScraper
         };
         return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
+
+    // 空字段映射表示省略该字段。空 resultsPath 则表示使用响应根节点，参见 docs/scrapers.md。
+    private static JsonElement ReadField(JsonElement result, string? path) =>
+        string.IsNullOrEmpty(path) ? default : At(result, path);
 
     private static JsonElement At(JsonElement value, string? path)
     {

@@ -137,13 +137,16 @@ public sealed class VndbClient(HttpClient httpClient)
             return null;
         int[] labels = (entry.Labels ?? []).Select(label => label.Id).Distinct().ToArray();
         int[] active = labels.Where(id => id is >= 1 and <= 4).ToArray();
-        string? status = active.Length == 1 ? active[0] switch
+        // 多个 1–4 号状态标签并存时返回空状态，由同步调用方保留本地值。参见 docs/scrapers.md。
+        string? status = active switch
         {
-            1 => "playing",
-            2 => "completed",
-            3 => "on_hold",
-            _ => "dropped"
-        } : active.Length == 0 && labels.Contains(5) ? "want_to_play" : null;
+            [1] => "playing",
+            [2] => "completed",
+            [3] => "on_hold",
+            [4] => "dropped",
+            [] when labels.Contains(5) => "want_to_play",
+            _ => null
+        };
         return new VndbPlayState(status, entry.Vote is >= 10 and <= 100 ? entry.Vote / 10.0 : null);
     }
 
@@ -171,9 +174,8 @@ public sealed class VndbClient(HttpClient httpClient)
         request.CancelAfter(RequestTimeout);
         var screenshots = ReadGalleryAsync(VisualNovels, new JsonArray("id", "=", gameId),
             "screenshots{thumbnail,url}", 1, gameId, request.Token);
-        var releaseFilter = new JsonArray("and",
-            new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null));
-        var releases = ReadGalleryAsync(Releases, releaseFilter, "images{thumbnail,url,type,vn}", 100, gameId, request.Token);
+        var releases = ReadGalleryAsync(Releases, ReleaseArtworkFilter(gameId),
+            "images{thumbnail,url,type,vn}", 100, gameId, request.Token);
         var sources = await Task.WhenAll(screenshots, releases).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -190,16 +192,19 @@ public sealed class VndbClient(HttpClient httpClient)
         const string artwork = "thumbnail,url,sexual,violence,votecount";
         var novel = ReadGalleryAsync(VisualNovels, new JsonArray("id", "=", gameId),
             $"image{{{artwork}}},screenshots{{{artwork}}}", 1, gameId, cancellationToken, safeOnly: true);
-        var releases = ReadGalleryAsync(Releases,
-            new JsonArray("and", new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null)),
+        var releases = ReadGalleryAsync(Releases, ReleaseArtworkFilter(gameId),
             $"images{{{artwork},type,vn}}", 100, gameId, cancellationToken, safeOnly: true);
         var sources = await Task.WhenAll(novel, releases).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        // 同一张图可能同时来自条目和发行版，去重时优先保留标记为封面的结果。
         return new(sources.SelectMany(source => source.Images)
                 .GroupBy(image => image.Original ?? image.Thumbnail)
                 .Select(images => images.FirstOrDefault(image => image.IsCover) ?? images.First()).ToArray(),
             sources.Any(source => source.IsIncomplete));
     }
+
+    private static JsonArray ReleaseArtworkFilter(string gameId) =>
+        new("and", new JsonArray("vn", "=", new JsonArray("id", "=", gameId)), new JsonArray("image", "!=", null));
 
     private async Task<VndbArtworkGallery> ReadGalleryAsync(Uri endpoint, JsonArray filters, string fields, int pageSize,
         string gameId, CancellationToken cancellationToken, bool safeOnly = false)

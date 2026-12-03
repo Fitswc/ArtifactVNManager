@@ -66,18 +66,7 @@ public sealed class MixedScraper(
         if (merged.Length > 0 && tagSources is { Count: > 0 })
         {
             var tagPages = await Task.WhenAll(tagSources.Select(source => SearchSourceAsync(source, title))).ConfigureAwait(false);
-            var mergedNames = merged.Select(GameNames.Keys).ToArray();
-            foreach (var page in tagPages)
-            {
-                var candidates = (page.Result?.Games ?? []).Select(game => (Game: game, Names: GameNames.Keys(game))).ToArray();
-                for (int i = 0; i < merged.Length; i++)
-                {
-                    var matches = candidates.Where(candidate => mergedNames[i].Overlaps(candidate.Names)).Take(2).ToArray();
-                    if (matches is [(var match, var names)] && mergedNames.Count(names.Overlaps) == 1
-                        && match.Details?.Tags is { Length: > 0 } tags && merged[i].Details is { } metadata)
-                        merged[i] = merged[i] with { Details = metadata with { Tags = GameTags.Combine(metadata.Tags, tags) } };
-                }
-            }
+            AddSourceTags(merged, tagPages.Select(page => page.Result));
         }
 
         return new ScraperSearchResult([.. merged.OrderByDescending(game => GameNames.Keys(game).Overlaps(query))],
@@ -109,6 +98,23 @@ public sealed class MixedScraper(
             {
                 Trace.TraceWarning($"{source.Name}: {error.Message}");
                 return (null, error);
+            }
+        }
+    }
+
+    // 仅在两边名称都能唯一对应时补充标签，避免同名条目互相混入标签。参见 docs/scrapers.md。
+    private static void AddSourceTags(ScrapedGame[] merged, IEnumerable<ScraperSearchResult?> tagPages)
+    {
+        var mergedNames = merged.Select(GameNames.Keys).ToArray();
+        foreach (var page in tagPages)
+        {
+            var candidates = (page?.Games ?? []).Select(game => (Game: game, Names: GameNames.Keys(game))).ToArray();
+            for (int i = 0; i < merged.Length; i++)
+            {
+                var matches = candidates.Where(candidate => mergedNames[i].Overlaps(candidate.Names)).Take(2).ToArray();
+                if (matches is [var (match, names)] && mergedNames.Count(names.Overlaps) == 1
+                    && match.Details?.Tags is { Length: > 0 } tags && merged[i].Details is { } metadata)
+                    merged[i] = merged[i] with { Details = metadata with { Tags = GameTags.Combine(metadata.Tags, tags) } };
             }
         }
     }
@@ -202,7 +208,7 @@ public sealed class MixedScraper(
         var ym = games.Find(game => game.SourceId == ymgal.Id);
         var bgm = games.Find(game => game.SourceId == bangumi.Id);
         var primary = games[0];
-        bool vndbHasCover = (vn?.CoverThumbnail ?? vn?.CoverOriginal) is not null;
+        bool vndbHasCover = vn is not null && HasCover(vn);
         var cover = vndbHasCover ? vn : bgm;
         string? originalTitle = vn?.OriginalTitle ?? vn?.Title ?? ym?.OriginalTitle ?? bgm?.OriginalTitle;
         return new ScrapedGame(Id, $"{primary.SourceId}:{primary.Id}", vn?.Title ?? primary.Title,

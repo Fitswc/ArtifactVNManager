@@ -34,33 +34,37 @@ internal partial class ConfigJsonContext : JsonSerializerContext;
 
 public sealed class JsonConfigStore(AppDataPaths paths)
 {
+    private const string SettingsFile = "settings.json";
+    private const string PluginsFile = "plugins.json";
+    private const string ScrapersFile = "scrapers.json";
+
     private static ConfigJsonContext Json => ConfigJsonContext.Default;
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(paths.ConfigDirectory);
-        await CreateIfMissingAsync("settings.json", new AppSettings(), Json.AppSettings, cancellationToken);
-        await CreateIfMissingAsync("plugins.json", [], Json.DictionaryStringBoolean, cancellationToken);
-        await CreateIfMissingAsync("scrapers.json", new ScraperSettings(), Json.ScraperSettings, cancellationToken);
+        await CreateIfMissingAsync(SettingsFile, new AppSettings(), Json.AppSettings, cancellationToken);
+        await CreateIfMissingAsync(PluginsFile, [], Json.DictionaryStringBoolean, cancellationToken);
+        await CreateIfMissingAsync(ScrapersFile, new ScraperSettings(), Json.ScraperSettings, cancellationToken);
         await CreateIfMissingAsync("layout.json", [], Json.DictionaryStringJsonElement, cancellationToken);
     }
 
     public Task<AppSettings> ReadSettingsAsync(CancellationToken cancellationToken = default) =>
-        ReadAsync("settings.json", Json.AppSettings, cancellationToken);
+        ReadAsync(SettingsFile, Json.AppSettings, cancellationToken);
 
-    public string ScrapersPath => ConfigPath("scrapers.json");
+    public string ScrapersPath => ConfigPath(ScrapersFile);
 
     internal Task<ScraperSettings> ReadScrapersAsync(CancellationToken cancellationToken) =>
-        ReadAsync("scrapers.json", Json.ScraperSettings, cancellationToken);
+        ReadAsync(ScrapersFile, Json.ScraperSettings, cancellationToken);
 
     public Task WriteSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default) =>
-        WriteAsync("settings.json", settings, Json.AppSettings, overwrite: true, cancellationToken);
+        WriteAsync(SettingsFile, settings, Json.AppSettings, overwrite: true, cancellationToken);
 
     internal Task<Dictionary<string, bool>> ReadPluginsAsync(CancellationToken cancellationToken) =>
-        ReadAsync("plugins.json", Json.DictionaryStringBoolean, cancellationToken);
+        ReadAsync(PluginsFile, Json.DictionaryStringBoolean, cancellationToken);
 
     internal Task WritePluginsAsync(Dictionary<string, bool> plugins, CancellationToken cancellationToken) =>
-        WriteAsync("plugins.json", plugins, Json.DictionaryStringBoolean, overwrite: true, cancellationToken);
+        WriteAsync(PluginsFile, plugins, Json.DictionaryStringBoolean, overwrite: true, cancellationToken);
 
     private async Task<T> ReadAsync<T>(string name, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken)
     {
@@ -88,6 +92,7 @@ public sealed class JsonConfigStore(AppDataPaths paths)
                 await JsonSerializer.SerializeAsync(stream, value, typeInfo, cancellationToken).ConfigureAwait(false);
             }
 
+            // 同目录的临时文件写完后才替换正式配置，避免读取者读到半写入的内容。
             cancellationToken.ThrowIfCancellationRequested();
             try
             {

@@ -65,9 +65,7 @@ public sealed class YmgalScraper(HttpClient client) : IMetadataScraperWithDetail
                     character.CharacterPosition, ParseCover(entry?.MainImg))
                 : null;
         }).OfType<GameCharacter>().ToArray();
-        var voiceStaff = (archive.Staff ?? []).Where(staff => staff.JobName is { } job
-                && (job.Contains("声优") || job.Contains("聲優") || job.Contains("声優")
-                    || job.Contains("配音") || string.Equals(job.Trim(), "CV", StringComparison.OrdinalIgnoreCase)))
+        string[] voiceStaff = (archive.Staff ?? []).Where(staff => IsVoiceRole(staff.JobName))
             .Select(staff => Clean(staff.EmpName) ?? NameOf(detail.PidMapping, staff.Pid))
             .Concat(characters.Select(character => character.VoiceActor)).OfType<string>().Distinct().ToArray();
         return game with
@@ -81,6 +79,10 @@ public sealed class YmgalScraper(HttpClient client) : IMetadataScraperWithDetail
                 Characters: characters, VoiceStaff: voiceStaff)
         };
     }
+
+    private static bool IsVoiceRole(string? job) => job is not null
+        && (job.Contains("声优") || job.Contains("聲優") || job.Contains("声優") || job.Contains("配音")
+            || string.Equals(job.Trim(), "CV", StringComparison.OrdinalIgnoreCase));
 
     private static string? NameOf(Dictionary<string, YmgalNamedArchive>? names, long? id) =>
         id is { } key && names?.GetValueOrDefault(key.ToString(CultureInfo.InvariantCulture)) is { } archive
