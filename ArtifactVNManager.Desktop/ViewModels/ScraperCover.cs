@@ -18,6 +18,7 @@ internal static class ScraperCover
         ScrapedGame game, int width, CancellationToken token, Action<Uri, string, Exception>? failed = null,
         ScraperCoverSource? selected = null)
     {
+        // 已有预览时锁定来源，入库时尝试保存同一张封面。参见 docs/scrapers.md。
         IEnumerable<ScraperCoverSource> sources = selected is { } exact ? [exact] : Addresses(game);
         foreach (var source in sources)
         {

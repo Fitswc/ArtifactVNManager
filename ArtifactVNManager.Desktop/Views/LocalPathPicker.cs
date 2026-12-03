@@ -20,6 +20,7 @@ internal static class LocalPathPicker
         return FirstLocalPath(folders, "请选择本地目录。");
     }
 
+    // 取消选择时返回空。已选项无法解析为本地路径时，由调用窗口显示错误。
     private static string? FirstLocalPath(IReadOnlyList<IStorageItem> items, string error) =>
         items.Count == 0 ? null : items[0].TryGetLocalPath() ?? throw new ArgumentException(error);
 }

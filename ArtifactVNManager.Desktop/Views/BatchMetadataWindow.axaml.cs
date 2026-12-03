@@ -188,6 +188,7 @@ public partial class BatchMetadataWindow : Window
         {
             _searchRequest = null;
             _searchingAll = false;
+            // 等当前批次释放搜索状态后，再搜索仍被选中的待处理项。
             var next = _queuedSelectionSearch;
             _queuedSelectionSearch = null;
             if (!_closed)
@@ -324,6 +325,7 @@ public partial class BatchMetadataWindow : Window
         var token = request.Token;
         try
         {
+            // 预算限制随整批条目保留到提交的封面字节。超额时丢弃封面数据，仍保留待入库条目。
             int remainingCoverBytes = CoverCacheBudget;
             bool hasUncachedCovers = false;
             var imports = new List<ScannedGameImport>(_rows.Length);
@@ -353,6 +355,7 @@ public partial class BatchMetadataWindow : Window
             }
 
             token.ThrowIfCancellationRequested();
+            // 取消只影响提交前的准备工作。写入开始后等待仓库事务完成。
             _committing = true;
             BatchStatus.Text = "正在写入游戏库…";
             UpdateActions();

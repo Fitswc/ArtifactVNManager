@@ -89,6 +89,7 @@ internal sealed class GameImageActivity : IDisposable
             return;
         }
 
+        // 最后一个引用可能在准入的同时释放。若释放已发生，由此续体归还刚拿到的名额。
         Interlocked.Exchange(ref _holdsSlot, 1);
         if (Volatile.Read(ref _disposed) != 0)
         {

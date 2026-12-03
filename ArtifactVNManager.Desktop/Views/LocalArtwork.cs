@@ -71,8 +71,7 @@ public sealed class LocalArtwork : Image
         _ = LoadAsync(inViewport ? FilePath : null);
     }
 
-    // Decoding a full-size artwork is CPU and memory heavy; rapid selection changes used to queue one
-    // decode per click. Two lanes keep the pipeline busy without starving the UI thread.
+    // 限制全尺寸图片的并发解码，避免快速切换游戏时大量解码工作占用 CPU 和内存。
     private static readonly SemaphoreSlim DecodeSlots = new(3);
 
     private async Task LoadAsync(string? path)
@@ -110,6 +109,7 @@ public sealed class LocalArtwork : Image
         }
     }
 
+    // 过期请求只归还租用权，由缓存决定何时释放共享位图。
     private void ApplyLease(ArtworkCache.Lease? lease, int request)
     {
         if (request == _request)

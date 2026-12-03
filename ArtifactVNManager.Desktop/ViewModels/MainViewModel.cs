@@ -513,6 +513,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         var selected = SelectedLibraryGame;
         var next = FindDisplayedGames().ToArray();
+        // 对象和顺序都相同时保留原集合，避免列表重新生成现有项的容器。
         if (!DisplayedGames.SequenceEqual(next))
             DisplayedGames = new ObservableCollection<GameCard>(next);
         SelectedLibraryGame = selected is not null && DisplayedGames.Contains(selected) ? selected : null;
@@ -577,6 +578,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void ReplaceLibrary(IReadOnlyList<GameCard> games, string? librarySelectionId = null)
     {
+        // 刷新会创建新的卡片对象。主页与游戏库各自按游戏 ID 恢复选择，游戏库只在筛选结果中恢复。
         var homeSelectionId = SelectedGame?.Game.Id;
         librarySelectionId ??= SelectedLibraryGame?.Game.Id;
         LibraryGames = games;
@@ -1503,6 +1505,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (!HasUnreadNotifications)
             return;
 
+        // 打开通知列表只更新未读状态，历史留在列表中供用户回看。
         for (int index = 0; index < _notifications.Count; index++)
             if (!_notifications[index].IsRead)
                 _notifications[index] = _notifications[index] with { IsRead = true };

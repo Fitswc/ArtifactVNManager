@@ -63,6 +63,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
         try
         {
             var bitmap = await node.Value.Load;
+            // 空结果留待下次重试。超出缓存上限的位图立即移出 LRU，本次租用仍然有效。
             if (bitmap is null || !FitsCache(bitmap))
             {
                 lock (_gate)

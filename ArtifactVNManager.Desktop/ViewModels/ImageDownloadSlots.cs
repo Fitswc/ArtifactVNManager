@@ -25,6 +25,7 @@ internal sealed class ImageDownloadSlots
         }
     }
 
+    /// <summary>降低并发上限只影响后续准入，已获得名额的下载继续运行。</summary>
     internal void SetLimit(int limit)
     {
         lock (_gate)

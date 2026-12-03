@@ -149,6 +149,7 @@ public partial class HomeView : UserControl
 
             void QueueCheck() => Dispatcher.UIThread.Post(() =>
             {
+                // 旧监听器排入的回调可能晚到，只检查当前监听器对应的文件。
                 if (ReferenceEquals(_openingVideoWatcher, watcher))
                     CheckOpeningVideo(path);
             });

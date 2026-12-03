@@ -52,6 +52,7 @@ public partial class LibraryScanWindow : Window
         if (!IsInitialized || _scanning || _matching || LocalGameScanner.PathComparer.Equals(ScanDirectory, _requestedDirectory))
             return;
 
+        // 修改扫描目录后清除旧结果，避免用户继续导入上一次扫描的启动项。
         _requestedDirectory = null;
         _rows = [];
         Results.ItemsSource = _rows;

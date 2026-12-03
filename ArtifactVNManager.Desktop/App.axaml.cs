@@ -58,6 +58,7 @@ public partial class App : Application
                 shutdown.Cancel();
                 try
                 {
+                    // 退出事件会同步等待。在后台启动异步释放，避免续体等待被阻塞的 UI 线程。
                     Task.Run(async () => await provider.DisposeAsync()).GetAwaiter().GetResult();
                 }
                 catch (Exception error)

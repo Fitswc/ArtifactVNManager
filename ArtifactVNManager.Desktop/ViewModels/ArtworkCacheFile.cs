@@ -33,6 +33,7 @@ internal static class ArtworkCacheFile
         {
             await File.WriteAllBytesAsync(staging, content, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            // 先写完同目录临时文件，再发布缓存路径，避免解码器读到半写入的 PNG。
             File.Move(staging, path, overwrite: true);
         }
         finally

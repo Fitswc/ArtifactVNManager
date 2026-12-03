@@ -60,6 +60,7 @@ public sealed partial class GameDetailsViewModel(
         try
         {
             var (description, details) = await library.ReadScrapedDetailsAsync(current.Game.Id);
+            // 编辑或刮削后可能再次刷新。同一详情页只接受最后一次刷新结果。
             if (revision != _refreshRevision)
                 return;
 

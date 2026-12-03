@@ -160,6 +160,7 @@ internal sealed class HomeVideoPlayback : IDisposable
         {
             if (picture == _pixels && picture != IntPtr.Zero && _latestFrame is not null)
             {
+                // 原生缓冲区会被下一帧复用。把本帧复制到托管缓冲区供界面刷新读取。
                 Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
                 _newFrame = true;
                 _hasDisplayedFrame = true;

@@ -53,6 +53,7 @@ public sealed class LibraryItemsPanel : VirtualizingPanel
 
         foreach (var (index, container) in _realized.ToArray())
         {
+            // 保留持有键盘焦点的容器，避免滚动时回收它并中断键盘导航。
             if ((index < first || index >= end) && !container.IsKeyboardFocusWithin)
                 Remove(index, container);
         }
@@ -98,6 +99,7 @@ public sealed class LibraryItemsPanel : VirtualizingPanel
     private void RemapRealized(Func<int, int?> map)
     {
         var changes = _realized.Select(item => (OldIndex: item.Key, NewIndex: map(item.Key), Container: item.Value)).ToArray();
+        // 先重建完整的索引映射，再通知容器生成器，避免回调期间查到一半更新的索引。
         _realized.Clear();
         foreach (var (_, newIndex, container) in changes)
         {

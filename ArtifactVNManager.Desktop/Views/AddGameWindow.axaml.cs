@@ -456,6 +456,7 @@ public partial class AddGameWindow : Window
     private void ClearGallery()
     {
         var request = _galleryRequest;
+        // 先让旧请求失效，防止它在切换搜索结果后重新填充图集。
         _galleryRequest = null;
         request?.Cancel();
         request?.Dispose();

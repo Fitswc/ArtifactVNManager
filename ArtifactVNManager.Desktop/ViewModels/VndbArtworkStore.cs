@@ -139,6 +139,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             return new LocalVndbArtwork([], null);
 
         var result = Read(gameId, folder, cancellationToken);
+        // 保存选中的文件名，后续补图或重启时仍优先复用原来的主页背景。
         string homeMarker = Path.Combine(folder, HomeMarker);
         if (result.Home is { } home && !File.Exists(homeMarker))
             await ArtworkCacheFile.WriteAsync(homeMarker, Encoding.UTF8.GetBytes(Path.GetFileName(home)),
@@ -160,6 +161,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         if (!Directory.Exists(folder))
             return new([], null);
 
+        // 空图集也可能已下载完毕，用完成标记区分它与尚待重试的部分缓存。
         bool isComplete = File.Exists(Path.Combine(folder, CompleteMarker));
         var coverKeys = new HashSet<string>(StringComparer.Ordinal);
         try
