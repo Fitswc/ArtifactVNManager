@@ -4,7 +4,7 @@
         xmlns:library="using:ArtifactVNManager.Core.Library"
         xmlns:views="using:ArtifactVNManager.Views"
         x:Class="ArtifactVNManager.Views.AddGameWindow"
-        Title="添加游戏" Width="580" Height="286" MinWidth="480" MinHeight="286"
+        Title="Regalia" Width="580" Height="286" MinWidth="480" MinHeight="286"
         Classes="mica"
         CanResize="False" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Styles>

@@ -274,12 +274,16 @@
                             <Binding Path="!HasFeaturedGame" />
                         </MultiBinding>
                     </StackPanel.IsVisible>
-                    <TextBlock Text="请先添加游戏" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="27"
+                    <Image Source="avares://ArtifactVNManager/Assets/NonGamesMako.png"
+                           Width="240" Height="240" Stretch="Uniform"
+                           HorizontalAlignment="Center" Margin="0,0,0,4"
+                           AutomationProperties.Name="还没有游戏" />
+                    <TextBlock Text="啊咧？Artifacts去哪里了？" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="27"
                                HorizontalAlignment="Center" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Static vm:MainViewModel.LibraryEmptyDescription}" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                    <Button Theme="{StaticResource HomeButton}" Content="打开游戏库" HorizontalAlignment="Center"
-                            Command="{Binding OpenLibraryCommand}" />
+                    <!--<Button Theme="{StaticResource HomeButton}" Content="打开游戏库" HorizontalAlignment="Center"
+                            Command="{Binding OpenLibraryCommand}" /> -->
                 </StackPanel>
             </Grid>
 

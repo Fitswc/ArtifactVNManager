@@ -16,10 +16,15 @@ internal static class ScraperCover
 {
     internal static async Task<(byte[] Bytes, Bitmap Preview, ScraperCoverSource Source)?> LoadAsync(IMetadataScraper scraper,
         ScrapedGame game, int width, CancellationToken token, Action<Uri, string, Exception>? failed = null,
-        ScraperCoverSource? selected = null)
+        ScraperCoverSource? selected = null, bool preferOriginal = false)
     {
-        // 已有预览时锁定来源，入库时尝试保存同一张封面。参见 docs/scrapers.md。
-        IEnumerable<ScraperCoverSource> sources = selected is { } exact ? [exact] : Addresses(game);
+        // The picker previews a thumbnail; saving for the library passes preferOriginal so the stored
+        // cover is the full-size artwork whenever the source publishes one.
+        IEnumerable<ScraperCoverSource> sources = selected is { } exact && !preferOriginal
+            ? [exact]
+            : preferOriginal
+                ? Addresses(game).OrderBy(source => source.Original ? 0 : 1)
+                : Addresses(game);
         foreach (var source in sources)
         {
             (Uri address, bool original) = source;

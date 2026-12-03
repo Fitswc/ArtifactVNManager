@@ -22,7 +22,7 @@ namespace ArtifactVNManager.ViewModels;
 
 public sealed partial class MainViewModel : ViewModelBase
 {
-    public const string LibraryEmptyDescription = "入库后的视觉小说会显示在这里。";
+    public const string LibraryEmptyDescription = "入库后的游戏会显示在这里。";
 
     private readonly LocalDatabases _databases;
     private readonly GameRepository _gameRepository;
@@ -717,7 +717,7 @@ public sealed partial class MainViewModel : ViewModelBase
         var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
         byte[]? cover = null;
         if (row is not null && metadata is not null)
-            cover = previewCover ?? await ReadCoverForImportAsync(row.Scraper, metadata, request, selected: selected);
+            cover = await ReadCoverForImportAsync(row.Scraper, metadata, request) ?? previewCover;
 
         request.Token.ThrowIfCancellationRequested();
         bool coverUnavailable = cover is null && metadata is not null
@@ -787,24 +787,25 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task<(byte[] Bytes, Bitmap Preview, ScraperCoverSource Source)?> LoadScraperCoverAsync(IMetadataScraper scraper,
         ScrapedGame game, int width, CancellationTokenSource cancellation, bool showActivity = true,
-        Action<Uri, string, Exception>? failed = null, ScraperCoverSource? selected = null)
+        Action<Uri, string, Exception>? failed = null, ScraperCoverSource? selected = null, bool preferOriginal = false)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
         using var activity = showActivity ? BeginBackgroundActivity($"Downloading cover · {scraper.Name} · {game.Title}",
             cancellation: cancellation) : null;
         return await _imageDownloads.RunAsync(
-            () => ScraperCover.LoadAsync(scraper, game, width, request.Token, failed, selected), request.Token);
+            () => ScraperCover.LoadAsync(scraper, game, width, request.Token, failed, selected, preferOriginal), request.Token);
     }
 
     internal async Task<byte[]?> ReadCoverForImportAsync(IMetadataScraper scraper, ScrapedGame game, CancellationTokenSource cancellation,
-        bool showActivity = true, ScraperCoverSource? selected = null)
+        bool showActivity = true)
     {
-        if (selected is null && !ScraperCover.HasAddress(game))
+        if (!ScraperCover.HasAddress(game))
             return null;
 
+        // The library shows this file, so the original wins over the thumbnail the dialog previewed.
         var cover = await LoadScraperCoverAsync(scraper, game, 300, cancellation, showActivity,
             (address, stage, error) => Trace.TraceWarning($"{scraper.Name} · {game.Id} 封面{stage}失败（{address.IdnHost}）。{error.Message}"),
-            selected);
+            preferOriginal: true);
         if (cover is not { } result)
             return null;
         result.Preview.Dispose();

@@ -395,13 +395,40 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
 
         string errors = await errorsTask.ConfigureAwait(false);
         Trace.TraceWarning("{0} OP download: {1}", video.Source, errors);
-        bool bilibili = video.Source == OpeningVideoSource.Bilibili;
-        if (bilibili && HasBilibiliHttp412([errors]))
-            throw new IOException("bilibili 暂时拒绝下载请求（HTTP 412），请稍后重试。");
-        throw new IOException(bilibili
-            ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
-            : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
+        throw new IOException(DescribeDownloadFailure(errors, video.Source == OpeningVideoSource.Bilibili));
     }
+
+    // yt-dlp writes verbose English diagnostics; the notification shows one short Chinese sentence.
+    private static string DescribeDownloadFailure(string errors, bool bilibili)
+    {
+        if (bilibili && HasBilibiliHttp412([errors]))
+            return "Bilibili 拒绝下载请求（HTTP 412），请稍后重试或更新 yt-dlp";
+
+        string text = errors.ToLowerInvariant();
+        if (Mentions(text, "sign in to confirm", "not a bot", "--cookies"))
+            return "YouTube 要求登录验证，需要为 yt-dlp 配置 cookies";
+        if (Mentions(text, "members-only", "members only", "join this channel"))
+            return "视频仅限会员观看，无法下载";
+        if (Mentions(text, "age-restricted", "confirm your age", "inappropriate for some users"))
+            return "视频有年龄限制，需要登录后才能下载";
+        if (Mentions(text, "private video", "video unavailable", "has been removed", "no longer available"))
+            return "视频不可用或已被删除";
+        if (Mentions(text, "not available in your country", "geo-restricted", "geo restricted"))
+            return "视频在当前地区不可用";
+        if (Mentions(text, "requested format is not available"))
+            return "没有符合要求的视频格式，可能缺少 ffmpeg 或来源画质受限";
+        if (Mentions(text, "http error 401", "http error 403", "http error 404"))
+            return "视频地址返回错误（401/403/404），可能已删除或需要登录";
+        if (Mentions(text, "timed out", "timeout", "connection reset", "temporary failure", "getaddrinfo"))
+            return "网络超时或连接中断，请检查网络后重试";
+        if (Mentions(text, "ffmpeg"))
+            return "音视频合并失败，请确认 ffmpeg 可用";
+
+        return bilibili ? "Bilibili 下载失败，请确认视频可公开播放" : "YouTube 下载失败，请确认视频可公开播放，且近期没有频繁下载";
+    }
+
+    private static bool Mentions(string text, params string[] needles) =>
+        needles.Any(needle => text.Contains(needle, StringComparison.Ordinal));
 
     private static async Task ReadOpeningVideoProgressAsync(StreamReader output, IProgress<DownloadProgress>? progress)
     {

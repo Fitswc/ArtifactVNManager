@@ -4,7 +4,7 @@
         xmlns:library="using:ArtifactVNManager.Core.Library"
         xmlns:views="using:ArtifactVNManager.Views"
         x:Class="ArtifactVNManager.Views.BatchMetadataWindow"
-        Title="批量匹配游戏信息" Classes="mica"
+        Title="Regalia" Classes="mica"
         Width="1100" Height="620" MinWidth="820" MinHeight="460"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Window.Styles>

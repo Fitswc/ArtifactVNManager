@@ -417,8 +417,7 @@ public partial class BatchMetadataWindow : Window
             var selected = match.PreviewedCover;
             hasCover = selected is not null || ScraperCover.HasAddress(metadata);
             if (hasCover && downloadCover)
-                cover = await _library!.ReadCoverForImportAsync(match.Scraper, metadata, request,
-                    showActivity: false, selected: selected);
+                cover = await _library!.ReadCoverForImportAsync(match.Scraper, metadata, request, showActivity: false);
         }
 
         activity.Completed++;

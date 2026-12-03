@@ -150,7 +150,7 @@ public sealed partial class MainViewModel
                     UpdateHomeOpeningVideoPath(stored);
             }
             activity.ReportProgress(100);
-            Notify($"片头视频已保存 · {title}", NotificationSeverity.Information);
+            //Notify($"片头视频已保存 · {title}", NotificationSeverity.Information);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
