@@ -11,14 +11,17 @@ namespace ArtifactVNManager.ViewModels;
 internal sealed class ScraperSearchRow : ObservableObject
 {
     private readonly Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? _readThumbnailDetails;
+    private readonly Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? _trackThumbnailLoad;
     private bool _isBatchMatch;
 
     internal ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game,
-        Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? readThumbnailDetails = null)
+        Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? readThumbnailDetails = null,
+        Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? trackThumbnailLoad = null)
     {
         Scraper = scraper;
         Game = game;
         _readThumbnailDetails = scraper is IMetadataScraperWithDetails ? readThumbnailDetails : null;
+        _trackThumbnailLoad = trackThumbnailLoad;
         CoverThumbnailLoader = CreateCoverLoader(game);
     }
 
@@ -57,7 +60,9 @@ internal sealed class ScraperSearchRow : ObservableObject
 
     private Func<int, CancellationTokenSource, Task<Bitmap?>>? CreateCoverLoader(ScrapedGame metadata) =>
         ScraperCover.HasAddress(metadata) || _readThumbnailDetails is not null
-            ? (width, request) => LoadCoverThumbnailAsync(metadata, width, request)
+            ? (width, request) => _trackThumbnailLoad is null
+                ? LoadCoverThumbnailAsync(metadata, width, request)
+                : _trackThumbnailLoad(() => LoadCoverThumbnailAsync(metadata, width, request))
             : null;
 
     private async Task<Bitmap?> LoadCoverThumbnailAsync(ScrapedGame metadata, int width, CancellationTokenSource request)

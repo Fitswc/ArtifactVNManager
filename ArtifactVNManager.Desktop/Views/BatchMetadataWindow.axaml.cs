@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure.Metadata;
 using ArtifactVNManager.ViewModels;
@@ -25,6 +26,8 @@ public partial class BatchMetadataWindow : Window
     private readonly SemaphoreSlim _thumbnailDetailSlots = new(MaxParallelThumbnailDetails, MaxParallelThumbnailDetails);
     private readonly BatchMatchRow[] _rows = [];
     private CancellationTokenSource? _searchRequest;
+    private BackgroundActivity? _thumbnailActivity;
+    private int _activeThumbnailLoads;
     private BatchMatchRow? _queuedSelectionSearch;
     private bool _searchingAll;
     private bool _importing;
@@ -205,7 +208,7 @@ public partial class BatchMetadataWindow : Window
             var result = await _library!.SearchMetadataAsync(source, game.Query, request, showActivity: false);
             request.Token.ThrowIfCancellationRequested();
             game.Results = result.Games.Select(item => new ScraperSearchRow(source, item,
-                (row, cancellation) => ReadThumbnailDetailsAsync(game, row, cancellation))).ToArray();
+                (row, cancellation) => ReadThumbnailDetailsAsync(game, row, cancellation), TrackThumbnailLoadAsync)).ToArray();
             if (game.Match is { } previous && previous.Scraper.Id == source.Id
                 && game.Results.FirstOrDefault(row => row.Game.Id == previous.Game.Id) is { } refreshed)
                 game.Match = refreshed;
@@ -228,6 +231,30 @@ public partial class BatchMetadataWindow : Window
             game.SearchSummary = $"无法读取 {source.Name} 的结果，请重试。";
         }
         return true;
+    }
+
+    private async Task<Bitmap?> TrackThumbnailLoadAsync(Func<Task<Bitmap?>> load)
+    {
+        if (_closed)
+            return null;
+
+        _thumbnailActivity ??= _library!.BeginBackgroundActivity("正在加载缩略图");
+        _activeThumbnailLoads++;
+        try
+        {
+            return await load();
+        }
+        finally
+        {
+            if (--_activeThumbnailLoads == 0)
+                EndThumbnailActivity();
+        }
+    }
+
+    private void EndThumbnailActivity()
+    {
+        _thumbnailActivity?.Dispose();
+        _thumbnailActivity = null;
     }
 
     private async Task<ScrapedGame> ReadThumbnailDetailsAsync(BatchMatchRow game, ScraperSearchRow match, CancellationTokenSource request)
@@ -436,6 +463,7 @@ public partial class BatchMetadataWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        EndThumbnailActivity();
         _lifetime.Cancel();
         _lifetime.Dispose();
         base.OnClosed(e);
