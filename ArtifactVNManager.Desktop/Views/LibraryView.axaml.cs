@@ -22,8 +22,31 @@ public partial class LibraryView : UserControl
 
     private bool _librarySearchOpen;
     private int _librarySearchTransition;
+    private TopLevel? _searchDismissHost;
 
     public LibraryView() => InitializeComponent();
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (TopLevel.GetTopLevel(this) is not { } host)
+            return;
+
+        _searchDismissHost = host;
+        host.AddHandler(PointerReleasedEvent, HandleSearchPointerReleased, RoutingStrategies.Bubble,
+            handledEventsToo: true);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_searchDismissHost is { } host)
+        {
+            host.RemoveHandler(PointerReleasedEvent, HandleSearchPointerReleased);
+            _searchDismissHost = null;
+        }
+
+        base.OnDetachedFromVisualTree(e);
+    }
 
     private MainWindow Owner => TopLevel.GetTopLevel(this) as MainWindow
         ?? throw new InvalidOperationException("The game library must be attached to its main window.");
@@ -40,6 +63,22 @@ public partial class LibraryView : UserControl
         e.Handled = true;
         await SetLibrarySearchOpenAsync(false);
     }
+
+    private void HandleSearchPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_librarySearchOpen || IsInsideLibrarySearch(e.Source))
+            return;
+
+        // 等本次点击的 Tapped/Click 处理完再收起，避免列表回流把刚点中的卡片或按钮移走。
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_librarySearchOpen)
+                _ = SetLibrarySearchOpenAsync(false);
+        }, DispatcherPriority.Background);
+    }
+
+    private bool IsInsideLibrarySearch(object? source) => source is Visual visual
+        && (visual == LibrarySearchSlot || LibrarySearchSlot.IsVisualAncestorOf(visual));
 
     private async Task SetLibrarySearchOpenAsync(bool open)
     {

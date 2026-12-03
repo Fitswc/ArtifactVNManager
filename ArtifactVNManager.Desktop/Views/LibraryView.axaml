@@ -114,6 +114,15 @@
                 </Transitions>
             </Setter>
         </Style>
+        <Style Selector="TextBox#LibrarySearchBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
+        </Style>
+        <Style Selector="TextBox#LibrarySearchBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
+        </Style>
+        <Style Selector="TextBox#LibrarySearchBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
+        </Style>
         <Style Selector=":is(Button).libraryAction">
             <Setter Property="MinHeight" Value="34" />
             <Setter Property="Padding" Value="9,6" />
@@ -172,6 +181,7 @@
                                     </Button>
                                     <TextBox x:Name="LibrarySearchBox" IsVisible="False" Opacity="0"
                                              MinHeight="34"
+                                             Background="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}"
                                              IsHitTestVisible="False" IsTabStop="False"
                                              PlaceholderText="搜索游戏库" Text="{Binding SearchText, Mode=TwoWay}"
                                              KeyDown="HandleLibrarySearchKey" AutomationProperties.Name="搜索游戏库">
@@ -195,7 +205,7 @@
                                         <TextBlock Text="过滤" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight"
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2"
                                                     Opening="PopulateLibraryFilters">
                                             <MenuItem Header="全部游戏" ToggleType="Radio"
                                                       GroupName="LibraryFilter"
@@ -222,7 +232,7 @@
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
-                                <Button Classes="libraryAction accent" AutomationProperties.Name="添加游戏"
+                                <Button Classes="libraryAction quiet" AutomationProperties.Name="添加游戏"
                                         Click="AddGame">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <PathIcon Classes="actionIcon"
@@ -239,7 +249,7 @@
                                         <TextBlock Text="排序" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2">
                                             <MenuItem Header="最近活动" ToggleType="Radio" GroupName="LibrarySort"
                                                       Command="{Binding SetLibrarySortCommand}"
                                                       CommandParameter="{x:Static vm:LibrarySortOrder.Recent}"
@@ -265,7 +275,7 @@
                                     <PathIcon Classes="actionIcon"
                                               Data="{DynamicResource FluentIconMoreHorizontalRegular}" />
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2">
                                             <MenuItem Header="批量扫描游戏…" Click="ScanLibrary">
                                                 <MenuItem.Icon>
                                                     <PathIcon Classes="actionIcon"

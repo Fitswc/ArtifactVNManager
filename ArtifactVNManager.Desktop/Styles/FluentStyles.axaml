@@ -7,6 +7,14 @@
     <Style Selector="Window.mica[ActualTransparencyLevel=Mica]">
         <Setter Property="Background" Value="Transparent" />
     </Style>
+    <Style Selector="PopupRoot">
+        <Setter Property="TransparencyLevelHint" Value="AcrylicBlur, None" />
+        <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="FlyoutPresenter, MenuFlyoutPresenter, ContextMenu">
+        <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
+    </Style>
     <Style Selector="TextBlock.pageTitle">
         <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />
