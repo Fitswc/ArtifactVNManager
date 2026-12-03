@@ -35,7 +35,7 @@ public sealed class DesktopApplicationTests
     {
         await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
-        var prompt = Assert.Single(home.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "请先添加游戏");
+        var prompt = Assert.Single(home.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == MainViewModel.LibraryEmptyDescription);
         Assert.True(prompt.IsEffectivelyVisible);
         Assert.Null(desktop.Model.SelectedGame);
 
@@ -68,7 +68,7 @@ public sealed class DesktopApplicationTests
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var game = Assert.Single(desktop.Model.LibraryGames, item => item.Title == "原游戏");
         var other = Assert.Single(desktop.Model.LibraryGames, item => item.Title == "其他游戏");
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         desktop.Model.SelectedGame = other;
         string source = desktop.CreateFile("opening.mp4");
         File.WriteAllBytes(source, [1, 2, 3]);
@@ -76,7 +76,7 @@ public sealed class DesktopApplicationTests
         desktop.Model.SelectedGame = game;
         string video = Assert.IsType<string>(desktop.Model.HomeOpeningVideoPath);
 
-        Assert.False(home.IsEffectivelyVisible);
+        Assert.False(home.IsAttachedToVisualTree());
         // Finish the watcher's initial check before deleting the file.
         await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
         Assert.Empty(desktop.Model.Notifications);
@@ -160,7 +160,7 @@ public sealed class DesktopApplicationTests
         var detailsButton = Assert.Single(home.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "查看详情"));
         Click(detailsButton);
 
-        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "featured game details");
         var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
         var navigation = Assert.Single(desktop.Window.GetVisualDescendants().OfType<ListBox>(),
@@ -168,13 +168,13 @@ public sealed class DesktopApplicationTests
         Assert.Equal("游戏库", desktop.Model.SelectedPage?.Title);
         Assert.Same(desktop.Model.SelectedPage, navigation.SelectedItem);
         Assert.Equal(featured.Title, Control<SelectableTextBlock>(page, "DetailTitle").Text);
-        Assert.False(home.IsEffectivelyVisible);
+        Assert.False(home.IsAttachedToVisualTree());
 
         var back = Control<Button>(page, "BackToLibrary");
         Assert.Equal("返回主页", AutomationProperties.GetName(back));
         Click(back);
 
-        await desktop.WaitUntilAsync(() => home.IsEffectivelyVisible && !host.IsEffectivelyVisible, "return to home");
+        await desktop.WaitUntilAsync(() => home.IsAttachedToVisualTree() && !page.IsAttachedToVisualTree(), "return to home");
         Assert.Equal("主页", desktop.Model.SelectedPage?.Title);
         Assert.Same(desktop.Model.SelectedPage, navigation.SelectedItem);
         Assert.Same(featured, desktop.Model.SelectedGame);
@@ -215,7 +215,7 @@ public sealed class DesktopApplicationTests
     public Task PlayStatusUpdatesTheCardAndKeepsOtherContainersWhenFiltered() => RunAsync(async desktop =>
     {
         var model = desktop.Model;
-        model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         model.ShowLibraryPlayStatus = true;
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
         var changed = Assert.Single(model.LibraryGames, card => card.Title == "更改状态");
@@ -256,7 +256,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task BatchSelectionResetsAfterRemovingEveryGame() => RunAsync(async desktop =>
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
         var count = Control<TextBlock>(desktop.Window, "LibraryBatchCount");
         var edit = Control<Button>(desktop.Window, "LibraryBatchEdit");
@@ -267,6 +267,13 @@ public sealed class DesktopApplicationTests
 
         manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         grid.SelectAll();
+        Assert.Equal("已选 3 项", count.Text);
+        desktop.Model.OpenSettingsCommand.Execute(null);
+        await desktop.WaitUntilAsync(() => !grid.IsAttachedToVisualTree(), "settings replaces the library");
+        await desktop.OpenLibraryAsync();
+        Assert.Same(grid, Control<ListBox>(desktop.Window, "LibraryGrid"));
+        Assert.True(batch.IsEffectivelyVisible);
+        Assert.Equal(SelectionMode.Multiple | SelectionMode.Toggle, grid.SelectionMode);
         Assert.Equal("已选 3 项", count.Text);
         Click(remove);
         Window? dialog = null;
@@ -297,7 +304,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task SavingGameInformationExitsBatchSelection() => RunAsync(async desktop =>
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
         var batch = Control<StackPanel>(desktop.Window, "LibraryBatchActions");
         var edit = Control<Button>(desktop.Window, "LibraryBatchEdit");
@@ -330,7 +337,7 @@ public sealed class DesktopApplicationTests
     {
         var game = Assert.Single(desktop.Model.LibraryGames);
         await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
-        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");
         var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
         var tags = Control<Expander>(page, "DetailTagsExpander");
@@ -392,7 +399,7 @@ public sealed class DesktopApplicationTests
     {
         var game = Assert.Single(desktop.Model.LibraryGames);
         await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
-        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");
         var page = Assert.Single(host.GetVisualDescendants().OfType<GameDetailsView>());
         var rating = Control<StackPanel>(page, "DetailRating");
@@ -414,21 +421,19 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task GameDetailsFillsTheLibraryPaneAndShowsMetadata() => RunAsync(async desktop =>
         {
-            desktop.Model.OpenLibraryCommand.Execute(null);
+            await desktop.OpenLibraryAsync();
             desktop.Model.SearchText = "朝露";
             var library = Control<ListBox>(desktop.Window, "LibraryGrid");
             library.SelectedIndex = 0;
             library.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
 
-            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            var host = Control<ContentControl>(desktop.Window, "PageContentHost");
             GameDetailsView? details = null;
             await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
                 "game details page");
             var page = Assert.IsType<GameDetailsView>(details);
-            Assert.False(library.IsEffectivelyVisible);
-            var pageHost = Control<Grid>(desktop.Window, "PageContentHost");
-            Assert.Same(pageHost, host.Parent);
-            Assert.Equal(1, Grid.GetColumn(pageHost));
+            Assert.False(library.IsAttachedToVisualTree());
+            Assert.Equal(1, Grid.GetColumn(host));
             var title = Control<SelectableTextBlock>(page, "DetailTitle");
             Assert.Equal("朝露", title.Text);
             var hero = Control<Grid>(page, "DetailHero");
@@ -465,7 +470,7 @@ public sealed class DesktopApplicationTests
             var back = Control<Button>(page, "BackToLibrary");
             Assert.Equal("返回游戏库", AutomationProperties.GetName(back));
             Click(back);
-            Assert.True(library.IsEffectivelyVisible);
+            await desktop.WaitUntilAsync(library.IsAttachedToVisualTree, "return to the existing library");
             Assert.Equal("朝露", desktop.Model.SearchText);
         }, seed: desktop => desktop.Games.Add(new GameDraft("朝露", OriginalTitle: "Daybreak"),
             new VndbGame("v17", "朝露", "Daybreak", null, null, null, null, "测试游戏简介")),
@@ -503,7 +508,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task LibrarySearchFiltersByAlternateTitleAndEscapeRestoresTheResults() => RunAsync(async desktop =>
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         var searchButton = Control<Button>(desktop.Window, "LibrarySearchButton");
         Assert.Contains("quiet", searchButton.Classes);
         var input = Control<TextBox>(desktop.Window, "LibrarySearchBox");
@@ -642,7 +647,7 @@ public sealed class DesktopApplicationTests
             picker.SelectedItem = steam;
 
         // Keep the homepage player out of the test. The assertions target the saved path and its binding.
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         Click(downloadRequested ? download : skipVideo);
         await desktop.WaitUntilAsync(() => !wizard.IsVisible && desktop.Model.LibraryGames.Count == 1, "merged library record");
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
@@ -933,7 +938,7 @@ public sealed class DesktopApplicationTests
         desktop.Games.Add(new GameDraft("已入库", InstallDirectory: Path.GetDirectoryName(existing), ExecutablePath: existing));
         await desktop.Model.RefreshLibraryAsync();
 
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         var more = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
         var scan = Assert.Single(more.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量扫描游戏…"));
         scan.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -1162,7 +1167,7 @@ public sealed class DesktopApplicationTests
         Click(desktop.Action("设置"));
         Assert.True(desktop.Model.IsSettings);
         Assert.True(dialog.IsVisible);
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         desktop.Model.SelectedLibraryGame = Assert.Single(desktop.Model.LibraryGames, game => game.Title == "其他游戏");
 
         var results = Control<ListBox>(dialog, "SearchResults");
@@ -1264,7 +1269,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task BatchCheckboxesFollowSelectionInGridAndList() => RunAsync(async desktop =>
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
         var more = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
         var batch = Assert.Single(more.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量管理"));
@@ -1316,9 +1321,10 @@ public sealed class DesktopApplicationTests
         Assert.Equal(3, progress.Maximum);
         Assert.Equal(1, progress.Value);
         var row = Assert.IsType<Grid>(progress.Parent);
-        var title = Assert.Single(row.Children.OfType<TextBlock>());
+        var header = Assert.Single(row.Children.OfType<StackPanel>(), panel => Grid.GetRow(panel) == 0);
+        var title = Assert.Single(header.Children.OfType<TextBlock>(), text => text.IsEffectivelyVisible);
         Assert.Equal("批量搜索游戏信息", title.Text);
-        Assert.Equal(0, Grid.GetRow(title));
+        Assert.Equal(0, Grid.GetRow(header));
         Assert.Equal(1, Grid.GetRow(progress));
         activity.Completed = 2;
         Assert.Equal(2, progress.Value);
@@ -1476,7 +1482,7 @@ public sealed class DesktopApplicationTests
             Assert.NotNull(input);
             Assert.NotEqual('\0', input.PasswordChar);
             input.Text = "example-token";
-            Click(Assert.Single(desktop.Window.GetVisualDescendants().OfType<Button>(),
+            Click(Assert.Single(Assert.IsType<Grid>(input.Parent).Children.OfType<Button>(),
                 button => button.IsEffectivelyVisible && Equals(button.Content, "保存")));
             await desktop.WaitUntilAsync(() => desktop.Model.VndbTokenNotice == "VNDB Token 已保存。", "save token");
 
@@ -1503,7 +1509,7 @@ public sealed class DesktopApplicationTests
 
     private static async Task<ContextMenu> OpenGameMenuAsync(TestDesktop desktop, string title)
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         ContextMenu? menu = null;
         using var subscription = MenuBase.OpenedEvent.AddClassHandler<ContextMenu>((current, _) => menu = current);
         var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
@@ -1522,7 +1528,7 @@ public sealed class DesktopApplicationTests
 
     private static async Task<AddGameWindow> OpenAddGameAsync(TestDesktop desktop)
     {
-        desktop.Model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         Click(desktop.Action("添加游戏"));
         return await desktop.DialogAsync<AddGameWindow>();
     }

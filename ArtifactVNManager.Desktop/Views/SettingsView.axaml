@@ -1,0 +1,115 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ArtifactVNManager.ViewModels"
+             x:Class="ArtifactVNManager.Views.SettingsView"
+             x:DataType="vm:MainViewModel">
+    <Border Classes="mainPageSurface">
+        <Grid RowDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+            <TextBlock Text="设置" Classes="pageTitle" VerticalAlignment="Center" Margin="24,18,24,16"
+                       TextTrimming="CharacterEllipsis" />
+            <ScrollViewer Grid.Row="1"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Margin="24,0,24,0">
+                <StackPanel MaxWidth="680" HorizontalAlignment="Left" Spacing="20" Margin="0,0,0,12">
+                    <Border Classes="surfaceCard" Padding="16">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                            <TextBlock Text="界面主题" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" MinWidth="136" ItemsSource="{Binding ThemeOptions}"
+                                      SelectedItem="{Binding SelectedTheme}"
+                                      IsEnabled="{Binding CanChooseTheme}"
+                                      AutomationProperties.Name="界面主题">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ThemeOption">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                            <TextBlock Text="OP 主页" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <ToggleSwitch Grid.Column="1" x:Name="HomeOpeningVideoSwitch"
+                                          IsChecked="{Binding HomeOpeningVideoEnabled, Mode=OneWay}"
+                                          Command="{Binding ToggleHomeOpeningVideoCommand}"
+                                          OnContent="开" OffContent="关" AutomationProperties.Name="OP 主页" />
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="打开来源配置"
+                                        Command="{Binding OpenScrapersConfigCommand}" />
+                            </Grid>
+                            <TextBlock Text="VNDB API Token" FontWeight="SemiBold" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBox Text="{Binding VndbTokenInput, Mode=TwoWay}" PasswordChar="●"
+                                         PlaceholderText="输入带有 listread 权限的 Token"
+                                         AutomationProperties.Name="VNDB API Token" />
+                                <Button Grid.Column="1" Content="保存" Command="{Binding SaveVndbTokenCommand}" />
+                            </Grid>
+                            <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                       Text="用于从 VNDB 下载游玩状态和个人评分。留空保存可移除 Token。" />
+                            <TextBlock Classes="secondary" Text="{Binding VndbTokenNotice}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="下载并发" FontWeight="SemiBold" />
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24"
+                                  RowSpacing="8">
+                                <TextBlock Text="图片下载（VNDB 图片与角色图像共用）" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" MinWidth="96"
+                                          ItemsSource="{Binding DownloadConcurrencyOptions}"
+                                          SelectedItem="{Binding ImageDownloadConcurrencyInput, Mode=TwoWay}"
+                                          AutomationProperties.Name="图片下载并发上限" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="片头视频下载" VerticalAlignment="Center" />
+                                <ComboBox Grid.Row="1" Grid.Column="1" MinWidth="96"
+                                          ItemsSource="{Binding VideoDownloadConcurrencyOptions}"
+                                          SelectedItem="{Binding VideoDownloadConcurrencyInput, Mode=TwoWay}"
+                                          AutomationProperties.Name="片头视频下载并发上限" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Classes="secondary" Text="{Binding DownloadSettingsNotice}"
+                                           VerticalAlignment="Center"
+                                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                <Button Grid.Column="1" Content="保存"
+                                        Command="{Binding SaveDownloadSettingsCommand}"
+                                        AutomationProperties.Name="保存下载设置" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
+                        <TextBlock Text="插件管理" Classes="sectionTitle" />
+                        <ItemsControl ItemsSource="{Binding PluginOptions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PluginOption">
+                                    <Border Classes="surfaceCard" Padding="16" Margin="0,0,0,8">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Info.Name}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Info.Description}"
+                                                           Classes="secondary"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1"
+                                                          IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                          IsEnabled="{Binding !IsChanging}" OnContent=""
+                                                          OffContent=""
+                                                          AutomationProperties.Name="{Binding Info.Name}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="2" Spacing="4" Margin="24,0,24,0">
+                <TextBlock Text="{Binding Status}" Classes="secondary" IsVisible="{Binding !IsReady}" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

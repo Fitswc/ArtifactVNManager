@@ -46,11 +46,15 @@ public partial class MainWindow
         ObserveNavigationRail(model);
         if (model is not null)
             model.PropertyChanged += OnNavigationChanged;
+        UpdateOpeningVideoWatcher();
     }
 
     private void OnNavigationChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!IsVisible || e.PropertyName is not (nameof(MainViewModel.SelectedPage) or nameof(MainViewModel.GameDetails)))
+        if (e.PropertyName == nameof(MainViewModel.HomeOpeningVideoPath))
+            UpdateOpeningVideoWatcher();
+
+        if (!IsVisible || e.PropertyName != nameof(MainViewModel.CurrentPage))
             return;
 
         _pageTransition?.Cancel();
@@ -63,7 +67,7 @@ public partial class MainWindow
     {
         try
         {
-            // Opening details can change both navigation properties in the same dispatcher turn.
+            // Let the content presenter apply the current page before starting its entrance.
             await Dispatcher.Yield(DispatcherPriority.Normal);
             if (request.IsCancellationRequested || !IsVisible || !PageAnimationsEnabled())
                 return;

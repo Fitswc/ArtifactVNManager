@@ -39,6 +39,10 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly NavigationPage _home = new("home", "主页", "", "FluentIconHomeRegular");
     private readonly NavigationPage _library = new("library", "游戏库", "还没有入库的游戏。", "FluentIconBookOpenRegular");
     private readonly NavigationPage _settingsPage = new("settings", "设置", "", "FluentIconSettingsRegular");
+    private readonly HomePage _homeContent;
+    private readonly LibraryPage _libraryContent;
+    private readonly SettingsPage _settingsContent;
+    private NavigationPage? _selectedPage;
     private readonly int _builtInPageCount;
     private readonly SemaphoreSlim _settingsWrite = new(1);
     private readonly SemaphoreSlim _libraryViewUpdate = new(1);
@@ -79,6 +83,9 @@ public sealed partial class MainViewModel : ViewModelBase
             new("stats", "统计", "还没有游玩记录。", "FluentIconDataBarVerticalRegular")
         ];
         _builtInPageCount = Pages.Count;
+        _homeContent = new HomePage(this);
+        _libraryContent = new LibraryPage(this);
+        _settingsContent = new SettingsPage(this);
         SelectedPage = _home;
         PluginOptions = pluginHost.Plugins.Select(plugin => new PluginOption(this, plugin.Info)).ToArray();
     }
@@ -95,10 +102,17 @@ public sealed partial class MainViewModel : ViewModelBase
         new("dark", "深色", ThemeVariant.Dark)
     ];
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSettings), nameof(IsLibrary), nameof(IsHome), nameof(IsOtherPage),
-        nameof(PageTitle), nameof(PageMessage), nameof(SelectedNavigation), nameof(IsHomeShowcase), nameof(ShowsStandardPage))]
-    public partial NavigationPage? SelectedPage { get; set; }
+    public NavigationPage? SelectedPage
+    {
+        get => _selectedPage;
+        set
+        {
+            if (_selectedPage != value)
+                NavigateTo(value);
+        }
+    }
+
+    public object? CurrentPage { get; private set; }
 
     [ObservableProperty] public partial string? SearchText { get; set; }
 
@@ -122,11 +136,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasGameDetails), nameof(IsHomeShowcase), nameof(ShowsStandardPage))]
-    public partial GameDetailsViewModel? GameDetails { get; private set; }
-
-    public bool HasGameDetails => GameDetails is not null;
+    public GameDetailsViewModel? GameDetails => CurrentPage as GameDetailsViewModel;
 
     internal async Task OpenGameDetailsAsync(GameCard card, Func<GameCard, Task> edit, Func<GameCard, Task> search)
     {
@@ -134,26 +144,48 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
 
         var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
-        if (details.ReturnToHome)
-            SelectedPage = _library;
-
-        GameDetails = details;
+        NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
         await details.RefreshAsync(card);
     }
 
     [RelayCommand]
     private void BackFromGameDetails()
     {
-        if (GameDetails is { ReturnToHome: true })
-            SelectedPage = _home;
-        else
-            GameDetails = null;
+        NavigateTo(GameDetails is { ReturnToHome: true } ? _home : SelectedPage);
     }
 
-    partial void OnSelectedPageChanged(NavigationPage? value)
+    private void NavigateTo(NavigationPage? page, GameDetailsViewModel? details = null)
     {
-        GameDetails = null;
-        QueueHomeArtworkLoad();
+        bool selectionChanged = _selectedPage != page;
+        var previousDetails = GameDetails;
+        bool wasHomeShowcase = IsHomeShowcase;
+        object? content = details is not null ? details : page switch
+        {
+            null => null,
+            _ when page == _home => _homeContent,
+            _ when page == _library => _libraryContent,
+            _ when page == _settingsPage => _settingsContent,
+            _ => new NavigationPageContent(this, page)
+        };
+        if (Equals(CurrentPage, content) && !selectionChanged)
+            return;
+
+        _selectedPage = page;
+        CurrentPage = content;
+        if (selectionChanged)
+        {
+            OnPropertyChanged(nameof(SelectedPage));
+            OnPropertyChanged(nameof(IsSettings));
+            OnPropertyChanged(nameof(IsHome));
+            OnPropertyChanged(nameof(SelectedNavigation));
+            QueueHomeArtworkLoad();
+        }
+
+        if (!ReferenceEquals(previousDetails, details))
+            OnPropertyChanged(nameof(GameDetails));
+        if (wasHomeShowcase != IsHomeShowcase)
+            OnPropertyChanged(nameof(IsHomeShowcase));
+        OnPropertyChanged(nameof(CurrentPage));
     }
 
     [ObservableProperty] public partial bool ShowLibraryPlayStatus { get; set; }
@@ -228,11 +260,8 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
 
     public bool IsSettings => SelectedPage == _settingsPage;
-    public bool IsLibrary => SelectedPage == _library;
     public bool IsHome => SelectedPage == _home;
-    public bool IsHomeShowcase => IsHome && !HasGameDetails;
-    public bool ShowsStandardPage => !IsHome && !HasGameDetails;
-    public bool IsOtherPage => !IsHome && !IsLibrary && !IsSettings;
+    public bool IsHomeShowcase => CurrentPage is HomePage;
     public bool HasGames => LibraryGames.Count > 0;
     public bool HasDisplayedGames => DisplayedGames.Count > 0;
     public bool CanBrowseGames => LibraryGames.Count > 1;
@@ -395,8 +424,6 @@ public sealed partial class MainViewModel : ViewModelBase
     public string EmptyTitle => HasGames ? "没有符合条件的游戏" : "还没有入库的游戏";
     public string EmptyDescription => HasGames ? "试试调整搜索或过滤条件。" : "可以添加本地游戏或仅添加记录。";
     public bool CanChooseTheme => IsReady && !IsSavingTheme;
-    public string? PageTitle => IsHome ? "今天玩点什么" : SelectedPage?.Title;
-    public string? PageMessage => SelectedPage?.Message;
 
     public NavigationPage? SelectedNavigation
     {
@@ -1266,11 +1293,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void OpenLibrary()
-    {
-        GameDetails = null;
-        SelectedPage = _library;
-    }
+    private void OpenLibrary() => NavigateTo(_library);
 
     [RelayCommand]
     private void OpenSettings() => SelectedPage = _settingsPage;
@@ -1608,6 +1631,14 @@ public enum LibrarySortOrder
 }
 
 public sealed record NavigationPage(string Id, string Title, string Message, string IconResourceKey);
+
+internal sealed record HomePage(MainViewModel Model);
+
+internal sealed record LibraryPage(MainViewModel Model);
+
+internal sealed record SettingsPage(MainViewModel Model);
+
+public sealed record NavigationPageContent(MainViewModel Model, NavigationPage Page);
 
 public sealed record ThemeOption(string Id, string Label, ThemeVariant Variant);
 

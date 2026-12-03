@@ -50,6 +50,28 @@ public sealed partial class MainViewModel
 
     private readonly SemaphoreSlim _videoToolInstall = new(1);
 
+    internal bool CheckHomeOpeningVideo(string path)
+    {
+        if (path != HomeOpeningVideoPath)
+            return false;
+
+        try
+        {
+            _ = File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            ReportMissingHomeOpeningVideo(path);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning($"无法检查 OP 视频文件：{error.Message}");
+            return false;
+        }
+    }
+
     internal void ReportMissingHomeOpeningVideo(string path)
     {
         if (path != HomeOpeningVideoPath || SelectedGame is not { } game)

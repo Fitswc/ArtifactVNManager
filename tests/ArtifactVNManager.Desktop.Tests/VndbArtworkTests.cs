@@ -119,7 +119,7 @@ public sealed class VndbArtworkTests
         RunAsync(async desktop =>
         {
             var model = desktop.Model;
-            model.OpenLibraryCommand.Execute(null);
+            await desktop.OpenLibraryAsync();
             model.ShowNonLocalGames = true;
             var card = Assert.Single(model.DisplayedGames);
             var artwork = await model.ReadVndbArtworkAsync(card.Game.Id, "v17", card.Title);
@@ -133,7 +133,7 @@ public sealed class VndbArtworkTests
                 .Any(image => image.FilePath == savedCover && image.Source is Bitmap), "library renders the saved cover");
 
             await model.OpenGameDetailsAsync(card, _ => Task.CompletedTask, _ => Task.CompletedTask);
-            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            var host = Control<ContentControl>(desktop.Window, "PageContentHost");
             GameDetailsView? details = null;
             await desktop.WaitUntilAsync(() => (details = host.GetVisualDescendants().OfType<GameDetailsView>()
                 .SingleOrDefault()) is not null, "details page is displayed");
@@ -164,9 +164,9 @@ public sealed class VndbArtworkTests
         {
             var model = desktop.Model;
             var game = Assert.Single(model.LibraryGames);
-            model.OpenLibraryCommand.Execute(null);
+            await desktop.OpenLibraryAsync();
             await model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
-            var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+            var host = Control<ContentControl>(desktop.Window, "PageContentHost");
             GameDetailsView? page = null;
             await desktop.WaitUntilAsync(() => (page = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
                 "details page is displayed");
@@ -213,9 +213,9 @@ public sealed class VndbArtworkTests
     {
         var model = desktop.Model;
         var game = Assert.Single(model.LibraryGames);
-        model.OpenLibraryCommand.Execute(null);
+        await desktop.OpenLibraryAsync();
         await model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
-        var host = Control<ContentControl>(desktop.Window, "GameDetailsHost");
+        var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         GameDetailsView? page = null;
         await desktop.WaitUntilAsync(() => (page = host.GetVisualDescendants().OfType<GameDetailsView>().SingleOrDefault()) is not null,
             "details page is displayed");

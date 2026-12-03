@@ -1,0 +1,249 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ArtifactVNManager.ViewModels"
+             x:Class="ArtifactVNManager.Views.NotificationCenterView"
+             x:DataType="vm:MainViewModel">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ActivityErrorBackground" Color="#FDE7E9" />
+                    <SolidColorBrush x:Key="ActivityErrorForeground" Color="#A4262C" />
+                    <SolidColorBrush x:Key="ActivityWarningBackground" Color="#FFF4CC" />
+                    <SolidColorBrush x:Key="ActivityWarningForeground" Color="#8B5C00" />
+                    <SolidColorBrush x:Key="ActivityInformationForeground" Color="#005FB8" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ActivityErrorBackground" Color="#482328" />
+                    <SolidColorBrush x:Key="ActivityErrorForeground" Color="#FF9A9F" />
+                    <SolidColorBrush x:Key="ActivityWarningBackground" Color="#473814" />
+                    <SolidColorBrush x:Key="ActivityWarningForeground" Color="#FFCF70" />
+                    <SolidColorBrush x:Key="ActivityInformationForeground" Color="#75B9FF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <ControlTheme x:Key="SidebarActivityRing" TargetType="ProgressBar">
+                <Setter Property="Width" Value="26" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Panel Background="Transparent">
+                            <Ellipse x:Name="ActivityTrack"
+                                     Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                     StrokeThickness="2" />
+                            <Border x:Name="PART_Indicator" MinWidth="{TemplateBinding Width}">
+                                <Ellipse x:Name="ActivityArc" Stroke="{TemplateBinding Foreground}"
+                                         StrokeThickness="2" StrokeDashArray="8,34" StrokeLineCap="Round"
+                                         RenderTransformOrigin="50%,50%" IsVisible="{TemplateBinding IsIndeterminate}">
+                                    <Ellipse.RenderTransform>
+                                        <RotateTransform />
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
+                            </Border>
+                        </Panel>
+                    </ControlTemplate>
+                </Setter>
+                <Style Selector="^.withNotification">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityErrorForeground}" />
+                </Style>
+                <Style Selector="^.withNotification.warning">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityWarningForeground}" />
+                </Style>
+                <Style Selector="^.withNotification.information">
+                    <Setter Property="Foreground" Value="{DynamicResource ActivityInformationForeground}" />
+                </Style>
+                <Style Selector="^:indeterminate /template/ Ellipse#ActivityArc">
+                    <Style.Animations>
+                        <Animation Duration="0:0:1" IterationCount="Infinite">
+                            <KeyFrame Cue="0%">
+                                <Setter Property="RotateTransform.Angle" Value="0" />
+                            </KeyFrame>
+                            <KeyFrame Cue="100%">
+                                <Setter Property="RotateTransform.Angle" Value="360" />
+                            </KeyFrame>
+                        </Animation>
+                    </Style.Animations>
+                </Style>
+            </ControlTheme>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Border.notificationBadge">
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="Background" Value="{DynamicResource ActivityErrorBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityErrorForeground}" />
+        </Style>
+        <Style Selector="Border.notificationBadge.warning">
+            <Setter Property="Background" Value="{DynamicResource ActivityWarningBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityWarningForeground}" />
+        </Style>
+        <Style Selector="Border.notificationBadge.information">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ActivityInformationForeground}" />
+        </Style>
+        <Style Selector="Border.notificationBadge.working">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityErrorForeground}" />
+        </Style>
+        <Style Selector="Border.warning TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityWarningForeground}" />
+        </Style>
+        <Style Selector="Border.information TextBlock.notificationLevel">
+            <Setter Property="Foreground" Value="{DynamicResource ActivityInformationForeground}" />
+        </Style>
+        <Style Selector="Border.notificationCard">
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <Button x:Name="BackgroundStatusButton" Classes="quiet" Width="38" Height="38" Padding="0"
+            HorizontalAlignment="Center" HorizontalContentAlignment="Center"
+            VerticalContentAlignment="Center"
+            ToolTip.Tip="{Binding BackgroundStatusLabel}"
+            AutomationProperties.Name="{Binding BackgroundStatusLabel}">
+        <Panel Width="34" Height="34" IsHitTestVisible="False">
+            <ProgressBar x:Name="BackgroundActivityRing" Theme="{StaticResource SidebarActivityRing}"
+                         Classes.withNotification="{Binding HasUnreadNotifications}"
+                         Classes.warning="{Binding ShowsWarningBadge}"
+                         Classes.information="{Binding ShowsInformationBadge}"
+                         IsVisible="{Binding ShowsActivityRing}"
+                         IsIndeterminate="{Binding IsBackgroundActivityRunning}" />
+            <Border x:Name="NotificationSeverityBadge" Classes="notificationBadge"
+                    Classes.warning="{Binding ShowsWarningBadge}"
+                    Classes.information="{Binding ShowsInformationBadge}"
+                    Classes.working="{Binding IsBackgroundActivityRunning}"
+                    Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    CornerRadius="13" IsVisible="{Binding HasUnreadNotifications}">
+                <Panel>
+                    <Ellipse x:Name="NotificationInformationDot" Width="6" Height="6"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center"
+                             Fill="{DynamicResource ActivityInformationForeground}"
+                             IsVisible="{Binding ShowsInformationBadge}" />
+                    <TextBlock Text="!" Classes="notificationLevel" FontWeight="Bold" FontSize="14"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding !ShowsInformationBadge}" />
+                </Panel>
+            </Border>
+        </Panel>
+        <Button.Flyout>
+            <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
+                    Opened="OnNotificationFlyoutOpened">
+                <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="quiet" Content="清除通知" Padding="6,2"
+                                Command="{Binding ClearNotificationsCommand}"
+                                IsVisible="{Binding HasNotifications}" />
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" MaxHeight="560" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock Text="暂无通知或正在进行的工作" Classes="secondary"
+                                       IsVisible="{Binding IsNotificationCenterEmpty}" />
+                            <ItemsControl ItemsSource="{Binding Notifications}"
+                                          IsVisible="{Binding HasNotifications}" Margin="0,0,0,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:BackgroundNotification">
+                                        <Border Classes="notificationCard"
+                                                Classes.warning="{Binding IsWarning}"
+                                                Classes.information="{Binding IsInformation}">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                                    <TextBlock Text="{Binding Level}"
+                                                               Classes="notificationLevel"
+                                                               FontWeight="SemiBold"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Time}"
+                                                               Classes="secondary"
+                                                               FontSize="12" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="2" Classes="quiet"
+                                                            Width="24" Height="24" Padding="4"
+                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ClearNotificationCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="清除此条通知"
+                                                            ToolTip.Tip="清除此条通知">
+                                                        <PathIcon
+                                                            Data="{DynamicResource FluentIconDismissRegular}"
+                                                            Width="12" Height="12" />
+                                                    </Button>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
+                                                           AutomationProperties.LiveSetting="Polite" />
+                                                <Button Classes="quiet" Content="重试"
+                                                        HorizontalAlignment="Right" MinHeight="28"
+                                                        Padding="8,4" FontSize="12" FontWeight="SemiBold"
+                                                        IsVisible="{Binding HasRetry}"
+                                                        AutomationProperties.Name="{Binding RetryLabel}"
+                                                        Command="{Binding RetryCommand}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ItemsControl x:Name="BackgroundTaskList"
+                                          ItemsSource="{Binding BackgroundActivities}"
+                                          IsVisible="{Binding IsBackgroundActivityRunning}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:BackgroundActivity">
+                                        <Border Classes="notificationCard"
+                                                Classes.information="{Binding IsInformation}">
+                                            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
+                                                  RowSpacing="4" ColumnSpacing="8">
+                                                <StackPanel Grid.ColumnSpan="2" Spacing="4">
+                                                    <TextBlock Text="Info." Classes="notificationLevel"
+                                                               FontWeight="SemiBold"
+                                                               IsVisible="{Binding IsInformation}" />
+                                                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <ProgressBar Grid.Row="1" Height="4"
+                                                             VerticalAlignment="Center"
+                                                             AutomationProperties.Name="{Binding Title}"
+                                                             Maximum="{Binding Maximum}"
+                                                             Value="{Binding Completed}"
+                                                             IsIndeterminate="{Binding IsIndeterminate}" />
+                                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal"
+                                                            Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding ProgressText}" Classes="secondary"
+                                                               FontSize="12" VerticalAlignment="Center" />
+                                                    <Button Classes="quiet"
+                                                            Width="26" Height="26"
+                                                            Padding="4" CornerRadius="13"
+                                                            Command="{Binding CancelCommand}"
+                                                            IsVisible="{Binding CanCancel}"
+                                                            AutomationProperties.Name="取消任务"
+                                                            ToolTip.Tip="取消任务">
+                                                        <PathIcon
+                                                            Data="{DynamicResource FluentIconDismissRegular}"
+                                                            Width="14" Height="14" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Flyout>
+        </Button.Flyout>
+    </Button>
+</UserControl>

@@ -96,11 +96,17 @@ internal sealed class TestDesktop : IAsyncDisposable
     internal GameScanCandidate CreateBatchCandidate(int index) =>
         CreateScanCandidate($"游戏 {index}", Path.Combine($"game-{index}", "start.exe"));
 
+    internal async Task OpenLibraryAsync()
+    {
+        Model.OpenLibraryCommand.Execute(null);
+        await WaitUntilAsync(() => Window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "LibraryGrid"), "library page");
+    }
+
     internal Button Action(string automationName) => Window.GetVisualDescendants().OfType<Button>().Single(button =>
         button.IsEffectivelyVisible && AutomationProperties.GetName(button) == automationName);
 
     internal static T Control<T>(Control scope, string name) where T : Control =>
-        Assert.IsType<T>(scope.FindControl<T>(name));
+        Assert.IsType<T>(scope.FindControl<T>(name) ?? scope.GetVisualDescendants().OfType<T>().SingleOrDefault(control => control.Name == name));
 
     internal static void Click(Button button)
     {
