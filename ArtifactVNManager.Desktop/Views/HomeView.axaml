@@ -105,7 +105,7 @@
             <Setter Property="Margin" Value="0,16,0,0" />
         </Style>
         <Style Selector="TextBlock#FeatureDescription">
-            <Setter Property="MaxLines" Value="3" />
+            <Setter Property="MaxLines" Value="6" />
         </Style>
         <Style Selector="Grid#ShelfHeading, ListBox#FeaturedCovers">
             <Setter Property="Margin" Value="44,0,0,0" />
@@ -126,7 +126,7 @@
             <Setter Property="MaxLines" Value="1" />
         </Style>
         <Style Selector=":is(UserControl).compact TextBlock#FeatureDescription">
-            <Setter Property="MaxLines" Value="2" />
+            <Setter Property="MaxLines" Value="3" />
         </Style>
         <Style Selector=":is(UserControl).compact Grid#ShelfHeading, :is(UserControl).compact ListBox#FeaturedCovers">
             <Setter Property="Margin" Value="24,0,0,0" />

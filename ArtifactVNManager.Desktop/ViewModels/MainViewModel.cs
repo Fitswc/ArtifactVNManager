@@ -31,7 +31,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly YmgalScraper _ymgalScraper;
     private readonly OpeningVideos _openingVideos;
     private readonly VndbArtworkStore _vndbArtwork;
-    private readonly ImageDownloadSlots _imageDownloads = new();
+    private readonly DownloadSlots _imageDownloads = new(AppSettings.DefaultImageDownloadConcurrency);
     private readonly Dictionary<(string GameId, string VndbId), Task<LocalVndbArtwork>> _vndbArtworkRequests = [];
     private readonly ScraperManager _scrapers;
     private readonly JsonConfigStore _config;
@@ -46,8 +46,9 @@ public sealed partial class MainViewModel : ViewModelBase
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _featuredVndbArtwork;
-    // A failed VNDB artwork download is retried once after the cooldown before giving up.
-    private const int ArtworkRetryAttempts = 2;
+
+    private const int ArtworkRetryAttempts = 3;
+    private const string RetryArtworkLabel = "重试 VNDB 图片下载";
 
     // Resolved once per selection change: FindOpeningVideo walks the game directory, and the home
     // bindings used to re-query it several times per notification.
@@ -105,7 +106,7 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty] public partial string? VndbTokenNotice { get; set; }
 
     public int[] DownloadConcurrencyOptions { get; } =
-        [.. Enumerable.Range(ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum - ImageDownloadSlots.Minimum + 1)];
+        [.. Enumerable.Range(DownloadSlots.Minimum, DownloadSlots.Maximum - DownloadSlots.Minimum + 1)];
     [ObservableProperty] public partial int ImageDownloadConcurrencyInput { get; set; } = AppSettings.DefaultImageDownloadConcurrency;
     [ObservableProperty] public partial string? DownloadSettingsNotice { get; set; }
     internal int ImageDownloadConcurrency => _imageDownloads.Limit;
@@ -218,10 +219,10 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool IsNotificationCenterEmpty => !HasNotifications && !IsBackgroundActivityRunning;
     public string BackgroundStatusLabel => HighestUnreadNotificationSeverity switch
     {
-        NotificationSeverity.Error => "通知 · 有错误",
-        NotificationSeverity.Warning => "通知 · 有警告",
-        NotificationSeverity.Information => "通知 · 有新消息",
-        _ => "通知"
+        NotificationSeverity.Error => "Notify · 有错误",
+        NotificationSeverity.Warning => "Notify · 有警告",
+        NotificationSeverity.Information => "Notify · 有消息",
+        _ => "Notify"
     };
 
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
@@ -373,15 +374,18 @@ public sealed partial class MainViewModel : ViewModelBase
             Trace.TraceWarning($"Failed to read the home page description: {error.Message}");
         }
     }
-    public string? HomeOpeningVideoPath => IsReady && SelectedGame is not null ? _featuredOpeningVideo : null;
-    public string? HomeVideoPath => HomeOpeningVideoPath ?? (IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null);
+    public string? HomeOpeningVideoPath => HomeOpeningVideoEnabled && IsReady && SelectedGame is not null
+        ? _featuredOpeningVideo : null;
+    public string? HomeVideoPath => HomeOpeningVideoEnabled
+        ? HomeOpeningVideoPath ?? (IsHomeVideo(HomeMediaPath) ? HomeMediaPath : null) : null;
 
     public bool HasHomeVideo => HomeVideoPath is not null;
     // With an OP video the hero is video-only: returning null keeps LocalArtwork from decoding the
     // full-size backdrop at all, instead of loading it and hiding it behind the player.
     public string? HomeArtworkPath => HomeOpeningVideoPath is not null
         ? null
-        : _featuredVndbArtwork ?? (HasHomeVideo ? null : HomeMediaPath) ?? SelectedGame?.HeroPath;
+        : _featuredVndbArtwork ?? (IsHomeVideo(HomeMediaPath) ? null : HomeMediaPath) ?? SelectedGame?.HeroPath
+        ?? (HomeOpeningVideoEnabled ? null : SelectedGame?.CoverPath);
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
         || _libraryPlayStatus is not null || _libraryTag is not null || _libraryMinimumRating is not null;
     internal string? LibraryPlayStatus => _libraryPlayStatus;
@@ -434,6 +438,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }, shutdown);
 
             _settings = settings;
+            HomeOpeningVideoEnabled = settings.HomeOpeningVideoEnabled;
             ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
@@ -622,12 +627,15 @@ public sealed partial class MainViewModel : ViewModelBase
         }, cancellation);
     }
 
-    internal async Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games)
+    internal async Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games,
+        IReadOnlyDictionary<string, OpeningVideoChoice>? openingVideos = null)
     {
-        var imported = await RunLibraryIoAsync("写入批量扫描结果", () => _gameRepository.ImportScannedGames(games));
+        var imported = await RunLibraryIoAsync("写入批量扫描结果", () => _gameRepository.ImportScannedGamesWithExecutables(games));
         foreach (var game in imported)
             StartSavedArtworkDownloads(game.Id, game.VndbId, game.Title);
 
+        if (HomeOpeningVideoEnabled && openingVideos is { Count: > 0 })
+            QueueBatchOpeningVideos(imported, openingVideos);
         return [.. imported.Select(game => game.Id)];
     }
 
@@ -653,7 +661,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void StartSavedArtworkDownloads(string id, string? vndbId, string title)
     {
-        if (vndbId is not null && !_vndbArtworkRequests.ContainsKey((id, vndbId)))
+        if (vndbId is not null && !_vndbArtworkRequests.ContainsKey((id, vndbId))
+            && !_artworkRetryLoops.Contains((id, vndbId)))
             _ = EnsureVndbArtworkAsync(id, vndbId, title, notifyFailure: true);
         else
             _ = PrefetchCharacterPortraitsAsync(id, title);
@@ -694,6 +703,16 @@ public sealed partial class MainViewModel : ViewModelBase
     internal async Task<string> SaveSelectedGameAsync(string title, ScraperSearchRow? row, string? targetGameId,
         string? executablePath, byte[]? previewCover, CancellationTokenSource request, string? openingVideo = null)
     {
+        using var update = targetGameId is { } gameId ? TryBeginGameDownload(gameId, request.Token) : null;
+        if (targetGameId is not null && update is null)
+            request.Cancel();
+        request.Token.ThrowIfCancellationRequested();
+        using var stopUpdate = update?.Token.Register(() =>
+        {
+            if (!request.IsCancellationRequested)
+                request.Cancel();
+        }) ?? default;
+
         var selected = row?.PreviewedCover;
         var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
         byte[]? cover = null;
@@ -706,6 +725,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (targetGameId is { } target && metadata is not null)
         {
             await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
+            request.Token.ThrowIfCancellationRequested();
             if (coverUnavailable)
                 Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning);
             else if (openingVideo is null)
@@ -804,8 +824,12 @@ public sealed partial class MainViewModel : ViewModelBase
         if (_vndbArtworkRequests.TryGetValue(key, out var existing))
             return await existing;
 
+        using var operation = TryBeginGameDownload(id);
+        if (operation is null)
+            return new LocalVndbArtwork([], null);
+
         _ = PrefetchCharacterPortraitsAsync(id, title);
-        var download = LoadVndbArtworkAsync(id, vndbId, title);
+        var download = LoadVndbArtworkAsync(id, vndbId, title, operation.Token);
         _vndbArtworkRequests.Add(key, download);
         try
         {
@@ -817,71 +841,111 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title)
+    private async Task<LocalVndbArtwork> LoadVndbArtworkAsync(string id, string vndbId, string title, CancellationToken token)
     {
         using var activity = BeginGameImageActivity(id, title);
-        await activity.Admitted;
-        using var lane = ImageDownloadScope.Enter();
-        var artwork = await _vndbArtwork.GetAsync(id, vndbId, _shutdown, activity.ReportImage, activity.AddTotal);
-        LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
-            ?.ApplyVndbArtwork(artwork);
-        PresentHomeArtwork();
-        return artwork;
-    }
-
-    // One warning per game per window: re-imports and detail visits would otherwise repeat it.
-    private readonly Dictionary<string, long> _artworkNotified = [];
-
-    private bool ShouldReportArtworkFailure(string id)
-    {
-        long now = Stopwatch.GetTimestamp();
-        if (_artworkNotified.TryGetValue(id, out long last)
-            && Stopwatch.GetElapsedTime(last, now) < TimeSpan.FromSeconds(30))
-            return false;
-
-        _artworkNotified[id] = now;
-        return true;
-    }
-
-    private async Task EnsureVndbArtworkAsync(string id, string vndbId, string title, bool notifyFailure = false)
-    {
-        // A partial download starts a cooldown, so retry after it expires instead of giving up: this
-        // is what keeps a freshly imported game from sitting in the library without any artwork.
-        int attempts = notifyFailure ? ArtworkRetryAttempts : 1;
-        for (int attempt = 0; attempt < attempts; attempt++)
+        try
         {
-            try
+            await activity.Admitted.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            using var lane = ImageDownloadScope.Enter();
+            var artwork = await _vndbArtwork.GetAsync(id, vndbId, token, activity.ReportImage, activity.AddTotal);
+            token.ThrowIfCancellationRequested();
+            LibraryGames.FirstOrDefault(card => card.Game.Id == id && card.Game.VndbId == vndbId)
+                ?.ApplyVndbArtwork(artwork);
+            PresentHomeArtwork();
+            return artwork;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new LocalVndbArtwork([], null);
+        }
+    }
+
+    private readonly HashSet<(string Id, string VndbId)> _artworkRetryLoops = [];
+
+    private async Task EnsureVndbArtworkAsync(string id, string vndbId, string title, bool notifyFailure = false,
+        bool retryNow = false)
+    {
+        using var operation = TryBeginGameDownload(id);
+        var key = (id, vndbId);
+        if (operation is null || notifyFailure && !_artworkRetryLoops.Add(key))
+            return;
+
+        var token = operation.Token;
+        try
+        {
+            int attempts = notifyFailure ? ArtworkRetryAttempts : 1;
+            for (int attempt = 1; attempt <= attempts; attempt++)
             {
+                token.ThrowIfCancellationRequested();
+                if (retryNow)
+                    _vndbArtwork.ClearCooldown(id, vndbId);
+
                 var artwork = await ReadVndbArtworkAsync(id, vndbId, title);
+                token.ThrowIfCancellationRequested();
                 if (artwork.IsComplete)
+                {
+                    ClearDownloadRetries(id, RetryArtworkLabel);
+                    return;
+                }
+                if (!notifyFailure)
                     return;
 
-                var remaining = _vndbArtwork.GetCooldownRemaining(id, vndbId);
-                bool last = attempt == attempts - 1;
-                if (notifyFailure && ShouldReportArtworkFailure(id))
+                if (attempt == attempts)
                 {
-                    Notify(last
-                            ? $"{title} · VNDB 图片下载失败，已重试 {attempts} 次，稍后会自动再试。"
-                            : $"{title} · VNDB 图片下载失败，{(int)Math.Ceiling(Math.Max(remaining.TotalSeconds, 1))} 秒后自动重试。",
-                        NotificationSeverity.Warning);
+                    NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，已尝试 {attempts} 次。",
+                        NotificationSeverity.Warning, RetryAsync);
+                    return;
                 }
 
-                if (last)
-                    return;
+                retryNow = await WaitForArtworkRetryAsync(id, vndbId, title, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
+            if (notifyFailure && !token.IsCancellationRequested)
+                NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败：{error.Message}",
+                    NotificationSeverity.Warning, RetryAsync);
+        }
+        finally
+        {
+            if (notifyFailure)
+                _artworkRetryLoops.Remove(key);
+        }
 
-                await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(5), _shutdown);
-            }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        return;
+
+        Task RetryAsync() => EnsureVndbArtworkAsync(id, vndbId, title, notifyFailure: true, retryNow: true);
+    }
+
+    private async Task<bool> WaitForArtworkRetryAsync(string id, string vndbId, string title, CancellationToken token)
+    {
+        var remaining = _vndbArtwork.GetCooldownRemaining(id, vndbId);
+        var delay = remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(5);
+        var retryRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，{Math.Ceiling(delay.TotalSeconds)} 秒后自动重试。",
+            NotificationSeverity.Warning, () =>
             {
-                return;
-            }
-            catch (Exception error)
-            {
-                Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
-                if (notifyFailure)
-                    Notify($"{title} · VNDB 图片下载失败：{error.Message}", NotificationSeverity.Warning);
-                return;
-            }
+                retryRequested.TrySetResult();
+                return Task.CompletedTask;
+            });
+        try
+        {
+            await retryRequested.Task.WaitAsync(delay, token);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        finally
+        {
+            ClearDownloadRetries(id, RetryArtworkLabel);
         }
     }
 
@@ -1001,25 +1065,41 @@ public sealed partial class MainViewModel : ViewModelBase
     // Lets the home view release the video file it is playing before the game directory is cleaned up.
     public event EventHandler? HomePlaybackStopRequested;
 
-    // In-flight opening-video downloads, keyed by game, so removal can cancel them first.
-    private readonly Dictionary<string, CancellationTokenSource> _openingDownloads = [];
-
     internal async Task RemoveGamesAsync(IReadOnlyList<string> ids)
     {
-        foreach (string id in ids)
+        var targets = ids.Where(_removingGameIds.Add).ToArray();
+        if (targets.Length == 0)
+            return;
+
+        try
         {
-            if (_openingDownloads.Remove(id, out var download))
-                download.Cancel();
+            string title = $"正在删除 {targets.Length} 款游戏";
+            using var activity = BeginBackgroundActivity(title, isInformation: true);
+            await StopGameDownloadsAsync(targets);
+
+            // A playing OP can keep its file open on Windows while the repository tries to delete it.
+            HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
+
+            var deferred = await RunBackgroundAsync(title,
+                token => Task.Run(() => _gameRepository.RemoveMany(targets), token), showActivity: false);
+            foreach (string id in targets)
+                ClearDownloadRetries(id);
+            if (deferred.Count > 0)
+            {
+                Notify($"{DescribeRemovedGames(targets)}已从库中移除，有 {deferred.Count} 个数据文件夹将于下次启动时重试清理。",
+                    NotificationSeverity.Warning);
+            }
         }
-
-        // A playing OP can keep its file open on Windows while the repository tries to delete it.
-        HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
-
-        var deferred = await RunLibraryIoAsync("从游戏库移除游戏", () => _gameRepository.RemoveMany(ids));
-        if (deferred.Count > 0)
+        finally
         {
-            Notify($"{DescribeRemovedGames(ids)}已从库中移除，有 {deferred.Count} 个数据文件夹将于下次启动时重试清理。",
-                NotificationSeverity.Warning);
+            try
+            {
+                await RefreshLibraryAsync();
+            }
+            finally
+            {
+                _removingGameIds.ExceptWith(targets);
+            }
         }
     }
 
@@ -1065,71 +1145,6 @@ public sealed partial class MainViewModel : ViewModelBase
         return string.IsNullOrEmpty(appId) ? null : await _steamStore.ReadOpeningMovieAsync(appId, token);
     }
 
-    internal async Task DownloadSteamOpeningVideoAsync(string gameId, ScrapedGame metadata, SteamStoreClient.SteamTrailer? trailer)
-    {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
-        using var activity = BeginBackgroundActivity($"下载 Steam 片头视频 · {metadata.Title}", total: 100, cancellation);
-        _openingDownloads[gameId] = cancellation;
-        string? pending = null;
-        try
-        {
-            var token = cancellation.Token;
-            trailer ??= await FindSteamOpeningVideoAsync(metadata, token);
-            if (trailer is null)
-                return;
-
-            pending = Path.Combine(_databases.Paths.MediaDirectory, "pending", $"{Guid.NewGuid():N}{trailer.Extension}");
-            if (trailer.IsStream)
-            {
-                var reporter = new Progress<double>(value => activity.Completed = (int)Math.Round(value * 100));
-                await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, pending, reporter, token);
-            }
-            else
-            {
-                await _steamStore.DownloadAsync(trailer.Address, pending, token);
-                activity.Completed = 100;
-            }
-
-            string source = pending;
-            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token))
-            {
-                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), token);
-                if (SelectedGame?.Game.Id == gameId)
-                {
-                    _featuredOpeningVideo = stored;
-                    OnPropertyChanged(nameof(HomeOpeningVideoPath));
-                    OnPropertyChanged(nameof(HomeVideoPath));
-                    OnPropertyChanged(nameof(HasHomeVideo));
-                    OnPropertyChanged(nameof(HomeArtworkPath));
-                }
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-        }
-        catch (Exception error)
-        {
-            Notify($"无法下载 Steam 片头视频 · {metadata.Title}。{error.Message}");
-        }
-        finally
-        {
-            if (_openingDownloads.TryGetValue(gameId, out var current) && ReferenceEquals(current, cancellation))
-                _openingDownloads.Remove(gameId);
-
-            if (pending is not null)
-            {
-                try
-                {
-                    File.Delete(pending);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    Trace.TraceWarning("Cannot clean up Steam opening video: {0}", error.Message);
-                }
-            }
-        }
-    }
-
     private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
         CancellationTokenSource? cancellation = null, bool showActivity = true, bool notifyErrors = true)
     {
@@ -1170,12 +1185,13 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    internal BackgroundActivity BeginBackgroundActivity(string title, int? total = null, CancellationTokenSource? cancellation = null)
+    internal BackgroundActivity BeginBackgroundActivity(string title, int? total = null,
+        CancellationTokenSource? cancellation = null, bool isInformation = false)
     {
 #if DEBUG
         Trace.TraceInformation($"Started: {title}");
 #endif
-        var activity = new BackgroundActivity(this, title, total, cancellation);
+        var activity = new BackgroundActivity(this, title, total, cancellation, isInformation);
         BackgroundActivities.Add(activity);
         IsBackgroundActivityRunning = true;
         return activity;
@@ -1359,14 +1375,17 @@ public sealed partial class MainViewModel : ViewModelBase
     private void ApplyDownloadSettings()
     {
         _imageDownloads.SetLimit(_settings.ImageDownloadConcurrency);
+        _videoDownloads.SetLimit(Math.Clamp(_settings.VideoDownloadConcurrency, 1, MaximumVideoDownloadConcurrency));
         ImageDownloadConcurrencyInput = _imageDownloads.Limit;
+        VideoDownloadConcurrencyInput = _videoDownloads.Limit;
     }
 
     [RelayCommand]
     private async Task SaveDownloadSettingsAsync()
     {
         DownloadSettingsNotice = null;
-        int images = Math.Clamp(ImageDownloadConcurrencyInput, ImageDownloadSlots.Minimum, ImageDownloadSlots.Maximum);
+        int images = Math.Clamp(ImageDownloadConcurrencyInput, DownloadSlots.Minimum, DownloadSlots.Maximum);
+        int videos = Math.Clamp(VideoDownloadConcurrencyInput, 1, MaximumVideoDownloadConcurrency);
         try
         {
             await SaveSettingsAsync(settings => settings with
@@ -1374,7 +1393,8 @@ public sealed partial class MainViewModel : ViewModelBase
                 ImageDownloadConcurrency = images,
                 // Character art shares the same queue now; keep the legacy field in sync so an old
                 // config file cannot disagree with the single limit shown in settings.
-                PortraitDownloadConcurrency = images
+                PortraitDownloadConcurrency = images,
+                VideoDownloadConcurrency = videos
             });
             ApplyDownloadSettings();
             DownloadSettingsNotice = "下载设置已保存。";
@@ -1474,7 +1494,8 @@ public sealed partial class MainViewModel : ViewModelBase
         AddNotification($"{message}。{error.Message}", NotificationSeverity.Error);
     }
 
-    internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error)
+    internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error,
+        NotificationRetry? retry = null)
     {
 #if DEBUG
         if (severity == NotificationSeverity.Information)
@@ -1484,15 +1505,42 @@ public sealed partial class MainViewModel : ViewModelBase
         else
             Trace.TraceError(message);
 #endif
-        AddNotification(message, severity);
+        AddNotification(message, severity, retry);
     }
 
-    private void AddNotification(string message, NotificationSeverity severity)
+    private void NotifyDownloadFailure(string id, string retryLabel, string message, NotificationSeverity severity,
+        Func<Task> retry)
     {
-        if (_notifications.Any(entry => !entry.IsRead && entry.Message == message && entry.Severity == severity))
+        ClearDownloadRetries(id, retryLabel);
+        AsyncRelayCommand? command = null;
+        command = new AsyncRelayCommand(() =>
+        {
+            if (_shutdown.IsCancellationRequested || _removingGameIds.Contains(id))
+                return Task.CompletedTask;
+
+            return RemoveNotification(entry => entry.Retry is { } action && ReferenceEquals(action.Command, command))
+                ? retry()
+                : Task.CompletedTask;
+        });
+        Notify(message, severity, new NotificationRetry(id, retryLabel, command));
+    }
+
+    private void ClearDownloadRetries(string id, string? retryLabel = null)
+    {
+        for (int i = 0; i < _notifications.Count; i++)
+        {
+            var entry = _notifications[i];
+            if (entry.Retry is { } retry && retry.GameId == id && (retryLabel is null || retry.Label == retryLabel))
+                _notifications[i] = entry with { Retry = null };
+        }
+    }
+
+    private void AddNotification(string message, NotificationSeverity severity, NotificationRetry? retry = null)
+    {
+        if (retry is null && _notifications.Any(entry => !entry.IsRead && entry.Message == message && entry.Severity == severity))
             return;
 
-        var notification = new BackgroundNotification(message, severity, DateTime.Now);
+        var notification = new BackgroundNotification(message, severity, DateTime.Now) { Retry = retry };
         int index = _notifications.TakeWhile(entry => entry.Severity > severity).Count();
         _notifications.Insert(index, notification);
         HasNotifications = true;
@@ -1511,6 +1559,26 @@ public sealed partial class MainViewModel : ViewModelBase
                 _notifications[index] = _notifications[index] with { IsRead = true };
 
         HighestUnreadNotificationSeverity = null;
+    }
+
+    [RelayCommand]
+    private void ClearNotification(BackgroundNotification? notification) =>
+        RemoveNotification(entry => ReferenceEquals(entry, notification));
+
+    private bool RemoveNotification(Predicate<BackgroundNotification> matches)
+    {
+        for (int index = 0; index < _notifications.Count; index++)
+        {
+            if (!matches(_notifications[index]))
+                continue;
+
+            _notifications.RemoveAt(index);
+            HasNotifications = _notifications.Count != 0;
+            HighestUnreadNotificationSeverity = _notifications.FirstOrDefault(entry => !entry.IsRead)?.Severity;
+            return true;
+        }
+
+        return false;
     }
 
     [RelayCommand]

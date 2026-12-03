@@ -13,11 +13,14 @@ namespace ArtifactVNManager.Infrastructure.Data;
 public sealed record AppSettings
 {
     public const int DefaultImageDownloadConcurrency = 3;
+    public const int DefaultVideoDownloadConcurrency = 2;
 
     public string Theme { get; init; } = "system";
     public string? HomeMediaPath { get; init; }
+    public bool HomeOpeningVideoEnabled { get; init; } = true;
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
+    public int VideoDownloadConcurrency { get; init; } = DefaultVideoDownloadConcurrency;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? VndbToken { get; init; }
 

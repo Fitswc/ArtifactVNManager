@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -48,12 +49,19 @@ public partial class BatchMetadataWindow : Window
         SearchSource.SelectedIndex = sources.Count == 0 ? -1 : 0;
         PendingGames.ItemsSource = _rows;
         PendingGames.SelectedIndex = _rows.Length == 0 ? -1 : 0;
+        library.PropertyChanged += OnLibraryPropertyChanged;
         UpdateActions();
         ShowMatchCount();
     }
 
     private BatchMatchRow? CurrentGame => PendingGames.SelectedItem as BatchMatchRow;
     private IMetadataScraper? CurrentSource => SearchSource.SelectedItem as IMetadataScraper;
+
+    private void OnLibraryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.HomeOpeningVideoEnabled))
+            UpdateActions();
+    }
 
     private async void SelectGame(object? sender, SelectionChangedEventArgs e)
     {
@@ -320,11 +328,22 @@ public partial class BatchMetadataWindow : Window
         _importing = true;
         Failure.IsVisible = false;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        BeginProgress(_rows.Length);
         UpdateActions();
         var token = request.Token;
         try
         {
+            IReadOnlyDictionary<string, OpeningVideoChoice>? openingVideos = null;
+            if (_library.HomeOpeningVideoEnabled)
+            {
+                var picker = new AddGameWindow(_library, _rows) { RequestedThemeVariant = ActualThemeVariant };
+                await picker.ShowOwnedAsync(this);
+                token.ThrowIfCancellationRequested();
+                openingVideos = picker.BatchOpeningVideoChoices;
+                if (openingVideos is null)
+                    return;
+            }
+
+            BeginProgress(_rows.Length);
             // 预算限制随整批条目保留到提交的封面字节。超额时丢弃封面数据，仍保留待入库条目。
             int remainingCoverBytes = CoverCacheBudget;
             bool hasUncachedCovers = false;
@@ -359,7 +378,7 @@ public partial class BatchMetadataWindow : Window
             _committing = true;
             BatchStatus.Text = "正在写入游戏库…";
             UpdateActions();
-            var ids = await _library.ImportScannedGamesAsync(imports);
+            var ids = await _library.ImportScannedGamesAsync(imports, openingVideos);
             ImportResult = new GameScanImportResult(ids, imports.Count, hasUncachedCovers);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -427,6 +446,7 @@ public partial class BatchMetadataWindow : Window
         SearchAllButton.IsEnabled = !_importing && (searching || CurrentSource is not null
             && _rows.Any(row => row.Match is null && !string.IsNullOrWhiteSpace(row.Query)));
         ClearMatchButton.IsEnabled = idle && CurrentGame?.Match is not null;
+        ImportButton.Content = _library?.HomeOpeningVideoEnabled == true ? "下一步" : "添加到游戏库";
         ImportButton.IsEnabled = idle && _rows.Length > 0;
         BackButton.IsEnabled = !_committing;
     }
@@ -463,6 +483,8 @@ public partial class BatchMetadataWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        if (_library is not null)
+            _library.PropertyChanged -= OnLibraryPropertyChanged;
         EndThumbnailActivity();
         _lifetime.Cancel();
         _lifetime.Dispose();

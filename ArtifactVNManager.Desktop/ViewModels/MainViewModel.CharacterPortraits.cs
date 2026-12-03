@@ -22,7 +22,11 @@ public sealed partial class MainViewModel
 
     internal async Task PrefetchCharacterPortraitsAsync(string gameId, string title, GameCharacter[]? characters = null)
     {
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        using var operation = TryBeginGameDownload(gameId);
+        if (operation is null)
+            return;
+
+        var request = operation.Request;
         try
         {
             var missing = await Task.Run(() =>
@@ -42,7 +46,7 @@ public sealed partial class MainViewModel
             {
                 // Shares the game's single image notification row with the VNDB artwork download.
                 using var activity = BeginGameImageActivity(gameId, title);
-                await activity.Admitted;
+                await activity.Admitted.WaitAsync(request.Token);
                 using var lane = ImageDownloadScope.Enter();
                 activity.AddTotal(pending.Length);
                 int failures = 0;
@@ -84,7 +88,11 @@ public sealed partial class MainViewModel
     internal async Task<Bitmap?> LoadCharacterPortraitAsync(string gameId, Uri address, int width,
         CancellationTokenSource cancellation)
     {
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
+        using var operation = TryBeginGameDownload(gameId, cancellation.Token);
+        if (operation is null)
+            return null;
+
+        var request = operation.Request;
         string path = CharacterPortraitPath(gameId, address);
         byte[]? bytes;
         lock (_portraitBytes)

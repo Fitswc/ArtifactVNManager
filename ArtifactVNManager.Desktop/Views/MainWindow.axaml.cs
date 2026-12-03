@@ -165,10 +165,18 @@ public partial class MainWindow : Window
 
     private void EndLibraryBatch(object? sender, RoutedEventArgs e)
     {
+        if (DataContext is MainViewModel viewModel)
+            ExitLibraryBatch(viewModel);
+    }
+
+    private void ExitLibraryBatch(MainViewModel viewModel)
+    {
+        if (!viewModel.IsLibraryBatchMode)
+            return;
+
         LibraryGrid.UnselectAll();
         LibraryGrid.SelectionMode = SelectionMode.Single;
-        if (DataContext is MainViewModel viewModel)
-            viewModel.IsLibraryBatchMode = false;
+        viewModel.IsLibraryBatchMode = false;
     }
 
     private void UpdateLibraryBatchActions(object? sender, SelectionChangedEventArgs e)
@@ -323,7 +331,10 @@ public partial class MainWindow : Window
         dialog.RequestedThemeVariant = ActualThemeVariant;
         await dialog.ShowOwnedAsync(this);
         if (dialog.Saved)
+        {
+            ExitLibraryBatch(viewModel);
             await viewModel.RefreshLibraryAsync(id);
+        }
     });
 
     private Task ChangePlayStatusAsync(GameCard card, string status) => RunLibraryActionAsync(viewModel => viewModel.SetGamePlayStatusAsync(card.Game.Id, status));
@@ -337,12 +348,10 @@ public partial class MainWindow : Window
         try
         {
             await viewModel.RemoveGamesAsync([.. cards.Select(card => card.Game.Id)]);
-            if (viewModel.IsLibraryBatchMode)
-                LibraryGrid.UnselectAll();
+            ExitLibraryBatch(viewModel);
         }
         finally
         {
-            await viewModel.RefreshLibraryAsync();
             UpdateLibraryBatchActions();
         }
     });

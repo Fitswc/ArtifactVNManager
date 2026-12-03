@@ -33,6 +33,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task HomeShowsEmptyMediaAndManualImportCreatesTheFirstGame() => RunAsync(async desktop =>
     {
+        await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
         var prompt = Assert.Single(home.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "请先添加游戏");
         Assert.True(prompt.IsEffectivelyVisible);
@@ -272,22 +273,57 @@ public sealed class DesktopApplicationTests
         await desktop.WaitUntilAsync(() => (dialog = desktop.Window.OwnedWindows
             .SingleOrDefault(window => window.Title == "从库中移除游戏")) is not null, "batch removal confirmation");
         Click(Assert.Single(dialog!.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "从库中移除")));
-        await desktop.WaitUntilAsync(() => grid.Items.Count == 0, "library emptied after removal");
+        await desktop.WaitUntilAsync(() => grid.Items.Count == 0 && !batch.IsEffectivelyVisible,
+            "library emptied and batch mode exited after removal");
         Assert.Equal("已选 0 项", count.Text);
         Assert.False(remove.IsEnabled);
+        Assert.Equal(SelectionMode.Single, grid.SelectionMode);
 
-        Click(Assert.Single(batch.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "完成")));
         manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Assert.True(batch.IsEffectivelyVisible);
         Assert.Equal("已选 0 项", count.Text);
         Assert.False(edit.IsEnabled);
         Assert.False(remove.IsEnabled);
+        Click(Assert.Single(batch.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "完成")));
+        Assert.False(batch.IsEffectivelyVisible);
+        Assert.Equal(SelectionMode.Single, grid.SelectionMode);
     }, seed: desktop =>
     {
         desktop.Games.Add(new GameDraft("甲"));
         desktop.Games.Add(new GameDraft("乙"));
         desktop.Games.Add(new GameDraft("丙"));
     });
+
+    [Fact]
+    public Task SavingGameInformationExitsBatchSelection() => RunAsync(async desktop =>
+    {
+        desktop.Model.OpenLibraryCommand.Execute(null);
+        var grid = Control<ListBox>(desktop.Window, "LibraryGrid");
+        var batch = Control<StackPanel>(desktop.Window, "LibraryBatchActions");
+        var edit = Control<Button>(desktop.Window, "LibraryBatchEdit");
+        var flyout = Assert.IsType<MenuFlyout>(desktop.Action("更多操作").Flyout);
+        var manage = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, "批量管理"));
+        manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        grid.SelectedIndex = 0;
+
+        Click(edit);
+        await desktop.WaitUntilAsync(() => desktop.Window.OwnedWindows.OfType<GameEditorWindow>().Any(), "game editor opened");
+        var editor = Assert.Single(desktop.Window.OwnedWindows.OfType<GameEditorWindow>());
+        Click(Control<Button>(editor, "CancelButton"));
+        await desktop.WaitUntilAsync(() => !editor.IsVisible, "editor cancelled");
+        Assert.True(batch.IsEffectivelyVisible);
+        Assert.Single(grid.SelectedItems!);
+
+        Click(edit);
+        await desktop.WaitUntilAsync(() => desktop.Window.OwnedWindows.OfType<GameEditorWindow>().Any(), "game editor reopened");
+        editor = Assert.Single(desktop.Window.OwnedWindows.OfType<GameEditorWindow>());
+        Control<TextBox>(editor, "GameTitle").Text = "已修改";
+        Click(Control<Button>(editor, "SaveButton"));
+        await desktop.WaitUntilAsync(() => !batch.IsEffectivelyVisible
+            && grid.Items[0] is GameCard { Title: "已修改" }, "saved game and batch mode exited");
+        Assert.Same(grid.Items[0], Assert.Single(grid.SelectedItems!));
+        Assert.Equal(SelectionMode.Single, grid.SelectionMode);
+    }, seed: desktop => desktop.Games.Add(new GameDraft("待修改")));
 
     [Fact]
     public Task DetailsShowsCharacterPortraitsWithThemeAwareCaptions() => RunAsync(async desktop =>
@@ -696,6 +732,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task SwitchingMetadataSourcesClearsTheOldChoiceAndImportsACachedCover() => RunAsync(async desktop =>
     {
+        await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         await File.WriteAllTextAsync(desktop.Config.ScrapersPath, """
                                                                   {"sources":[{"id":"catalog","name":"测试目录","searchUrl":"https://catalog.example/?q={query}"}]}
                                                                   """, desktop.Cancellation);
@@ -771,6 +808,7 @@ public sealed class DesktopApplicationTests
     [InlineData(true)]
     public Task YmgalSelectionPreviewsAndSavesTheGameDescriptionAndWebpCover(bool searchHasCover) => RunAsync(async desktop =>
     {
+        await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         var wizard = await OpenAddGameAsync(desktop);
         CheckNotLocal(wizard);
         Click(Control<Button>(wizard, "NextButton"));
@@ -838,6 +876,7 @@ public sealed class DesktopApplicationTests
     [InlineData(true)]
     public Task BangumiUsesTheOriginalWhenSearchCoverIsMissingOrThumbnailIsUnreadable(bool missingImages) => RunAsync(async desktop =>
     {
+        await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         var wizard = await OpenAddGameAsync(desktop);
         CheckNotLocal(wizard);
         Click(Control<Button>(wizard, "NextButton"));
@@ -942,7 +981,18 @@ public sealed class DesktopApplicationTests
             Assert.Equal(1, Grid.GetColumn(matchCoverFrame));
             Assert.Equal(new Size(40, 52), matchCoverFrame.Bounds.Size);
         }
-        Click(Control<Button>(matching, "ImportButton"));
+        var next = Control<Button>(matching, "ImportButton");
+        Assert.Equal("下一步", next.Content);
+        Click(next);
+        var picker = Assert.Single(matching.OwnedWindows.OfType<AddGameWindow>());
+        var skip = Control<Button>(picker, "SkipOpeningVideoButton");
+        await desktop.WaitUntilAsync(() => skip.IsEffectivelyVisible && skip.IsEnabled, "batch opening video step");
+        Click(skip);
+        var openingGames = Control<ListBox>(picker, "BatchOpeningGameList");
+        Assert.Equal("已跳过", Assert.Single(openingGames.Items.OfType<BatchOpeningVideoRow>()).Status);
+        Assert.True(picker.IsVisible);
+        Assert.Null(matching.ImportResult);
+        Click(Control<Button>(picker, "BatchSaveOpeningVideosButton"));
         await desktop.WaitUntilAsync(() => !dialog.IsVisible && desktop.Model.LibraryGames.Count == 2, "batch import");
         var saved = Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation), game => game.ExecutablePath == candidate);
         if (matchYmgal)
@@ -975,6 +1025,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task BatchMixedSearchShowsAndSavesTheCoverForTheCheckedResult() => RunAsync(async desktop =>
     {
+        await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
         var candidate = desktop.CreateScanCandidate("扫描文件名", Path.Combine("Scan", "start.exe"));
         var (sources, warning) = await desktop.Model.ReadScraperSourcesAsync();
         var dialog = new BatchMetadataWindow(desktop.Model, [candidate], sources, warning);

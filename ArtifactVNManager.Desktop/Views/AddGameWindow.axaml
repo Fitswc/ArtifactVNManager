@@ -15,6 +15,9 @@
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
             <Setter Property="FontWeight" Value="Medium" />
         </Style>
+        <Style Selector="ListBox.openingGameList ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
     </Window.Styles>
     <Grid RowDefinitions="Auto,*,Auto" Margin="24" RowSpacing="20">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -242,61 +245,112 @@
             </Grid>
         </Grid>
 
-        <Grid x:Name="OpeningVideoStep" Grid.Row="1" ColumnDefinitions="184,*" ColumnSpacing="20" IsVisible="False">
-            <StackPanel VerticalAlignment="Top" Spacing="8">
-                <Border Height="104" CornerRadius="{DynamicResource ControlCornerRadius}"
-                        Background="{DynamicResource SubtleFillColorSecondaryBrush}" ClipToBounds="True">
-                    <Panel>
-                        <views:RemoteArtworkThumbnail x:Name="OpeningVideoThumbnail" DecodeWidth="320"
-                                                      Stretch="Uniform"
-                                                      AutomationProperties.Name="视频封面" />
-                        <TextBlock Text="选择视频后预览封面" Classes="secondary"
-                                   IsVisible="{Binding !#OpeningVideoCaption.IsVisible}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBlock Text="封面暂不可用" Classes="secondary"
-                                   IsVisible="{Binding #OpeningVideoThumbnail.HasFailed}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Panel>
-                </Border>
-                <TextBlock x:Name="OpeningVideoCaption" Classes="fieldLabel" TextWrapping="Wrap" MaxLines="3"
-                           IsVisible="False"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #OpeningVideoCaption.Text}" />
-            </StackPanel>
-            <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="12">
-                <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                        <ComboBox x:Name="OpeningVideoSourcePicker" MinWidth="106"
-                                  SelectionChanged="ChangeOpeningVideoSource" AutomationProperties.Name="视频来源">
-                            <ComboBoxItem x:Name="SteamOpeningVideoSource" Content="Steam" IsEnabled="False" />
-                            <ComboBoxItem x:Name="YouTubeOpeningVideoSource" Content="YouTube" />
-                            <ComboBoxItem x:Name="BilibiliOpeningVideoSource" Content="Bilibili" />
-                        </ComboBox>
-                        <TextBox x:Name="OpeningVideoQuery" Grid.Column="1" PlaceholderText="输入 YouTube 搜索词"
-                                 AutomationProperties.Name="视频搜索词" TextChanged="ChangeOpeningVideoQuery"
-                                 KeyDown="SearchOpeningVideoOnEnter" />
-                        <Button x:Name="SearchOpeningVideoButton" Grid.Column="2" Content="搜索"
-                                Click="SubmitOpeningVideoSearch"
-                                IsEnabled="False" AutomationProperties.Name="搜索视频" />
+        <Grid x:Name="OpeningVideoStep" Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="16"
+              IsVisible="False" SizeChanged="ResizeOpeningVideoPreview">
+            <Border x:Name="BatchOpeningRail" Classes="surfaceCard" Width="264" Padding="12" IsVisible="False">
+                <Grid RowDefinitions="Auto,*" RowSpacing="8">
+                    <TextBlock Text="待入库游戏" FontWeight="SemiBold" Margin="8,4,8,0" />
+                    <ListBox Grid.Row="1" x:Name="BatchOpeningGameList" Classes="openingGameList"
+                             SelectionChanged="SelectBatchOpeningGame" AutoScrollToSelectedItem="True"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="Transparent"
+                             AutomationProperties.Name="选择要设置片头的游戏">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BatchOpeningVideoRow">
+                                <StackPanel Spacing="4" Margin="4,6">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                                    <TextBlock Text="{Binding Status}" Classes="secondary" FontSize="12"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+            <Border Grid.Column="1" Classes="surfaceCard" Padding="16">
+                <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                    <TextBlock x:Name="BatchOpeningGameTitle" IsVisible="False" FontSize="18" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #BatchOpeningGameTitle.Text}" />
+                    <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="16">
+                        <StackPanel x:Name="OpeningVideoPreview" Width="184" VerticalAlignment="Top" Spacing="8">
+                            <Border Height="104" CornerRadius="{DynamicResource ControlCornerRadius}"
+                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}" ClipToBounds="True">
+                                <Panel>
+                                    <views:RemoteArtworkThumbnail x:Name="OpeningVideoThumbnail" DecodeWidth="320"
+                                                                  Stretch="Uniform"
+                                                                  AutomationProperties.Name="视频封面" />
+                                    <Image x:Name="SteamOpeningVideoIcon" Source="avares://ArtifactVNManager/Assets/steam-source.png"
+                                           Width="56" Height="56" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           IsVisible="False" AutomationProperties.Name="Steam" />
+                                    <TextBlock x:Name="OpeningVideoPlaceholder" Text="选择视频后预览封面" Classes="secondary"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <TextBlock Text="封面暂不可用" Classes="secondary"
+                                               IsVisible="{Binding #OpeningVideoThumbnail.HasFailed}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Panel>
+                            </Border>
+                            <TextBlock x:Name="OpeningVideoCaption" Classes="fieldLabel" TextWrapping="Wrap"
+                                       MaxLines="3"
+                                       IsVisible="False"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding #OpeningVideoCaption.Text}" />
+                        </StackPanel>
+                        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="12">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <ComboBox x:Name="OpeningVideoSourcePicker" MinWidth="106"
+                                              SelectionChanged="ChangeOpeningVideoSource"
+                                              AutomationProperties.Name="视频来源">
+                                        <ComboBoxItem x:Name="SteamOpeningVideoSource" Content="Steam"
+                                                      IsEnabled="False" />
+                                        <ComboBoxItem x:Name="YouTubeOpeningVideoSource" Content="YouTube" />
+                                        <ComboBoxItem x:Name="BilibiliOpeningVideoSource" Content="Bilibili" />
+                                    </ComboBox>
+                                    <TextBox x:Name="OpeningVideoQuery" Grid.Column="1"
+                                             PlaceholderText="输入 YouTube 搜索词"
+                                             AutomationProperties.Name="视频搜索词" TextChanged="ChangeOpeningVideoQuery"
+                                             KeyDown="SearchOpeningVideoOnEnter" />
+                                    <Button x:Name="SearchOpeningVideoButton" Grid.Column="2" Content="搜索"
+                                            Click="SubmitOpeningVideoSearch"
+                                            IsEnabled="False" AutomationProperties.Name="搜索视频" />
+                                </Grid>
+                                <TextBlock x:Name="OpeningVideoStatus" Classes="secondary" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" />
+                                <CheckBox x:Name="SteamOpeningVideoCheckBox" Content="采用 Steam 预告片"
+                                          Click="ToggleSteamOpeningVideo" IsVisible="False" />
+                            </StackPanel>
+                            <DataGrid x:Name="OpeningVideoResults" Grid.Row="1" IsVisible="False"
+                                      AutomationProperties.Name="OP候选" AutoGenerateColumns="False"
+                                      IsReadOnly="True" SelectionMode="Single" CanUserSortColumns="False"
+                                      GridLinesVisibility="Horizontal" SelectionChanged="SelectOpeningVideo">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="采用" Width="56" IsVisible="False">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate x:DataType="vm:OpeningVideoCandidate">
+                                                <CheckBox IsChecked="{Binding IsChosen, Mode=OneWay}"
+                                                          AutomationProperties.Name="{Binding Video.Title}"
+                                                          HorizontalAlignment="Center" Click="ToggleBatchOpeningVideo" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="视频标题" Binding="{ReflectionBinding Video.Title}"
+                                                        Width="3*" />
+                                    <DataGridTextColumn Header="频道" Binding="{ReflectionBinding Video.Channel}"
+                                                        Width="*" />
+                                    <DataGridTextColumn Header="时长" Binding="{ReflectionBinding Video.Duration}"
+                                                        Width="90" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <Button x:Name="PreviewOpeningVideoButton" Grid.Row="2" Content="在 YouTube 查看"
+                                    Click="PreviewOpeningVideo"
+                                    IsVisible="False" />
+                            <Button x:Name="OpenBilibiliSearchButton" Grid.Row="2" Content="在 Bilibili 网页搜索"
+                                    Click="OpenBilibiliSearch" IsVisible="False" />
+                        </Grid>
                     </Grid>
-                    <TextBlock x:Name="OpeningVideoStatus" Classes="secondary" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-                <DataGrid x:Name="OpeningVideoResults" Grid.Row="1" IsVisible="False"
-                          AutomationProperties.Name="OP候选" AutoGenerateColumns="False"
-                          IsReadOnly="True" SelectionMode="Single" CanUserSortColumns="False"
-                          GridLinesVisibility="Horizontal" SelectionChanged="SelectOpeningVideo">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="视频标题" Binding="{ReflectionBinding Title}" Width="3*" />
-                        <DataGridTextColumn Header="频道" Binding="{ReflectionBinding Channel}" Width="*" />
-                        <DataGridTextColumn Header="时长" Binding="{ReflectionBinding Duration}" Width="90" />
-                    </DataGrid.Columns>
-                </DataGrid>
-                <Button x:Name="PreviewOpeningVideoButton" Grid.Row="2" Content="在 YouTube 查看"
-                        Click="PreviewOpeningVideo"
-                        IsVisible="False" />
-                <Button x:Name="OpenBilibiliSearchButton" Grid.Row="2" Content="在 Bilibili 网页搜索"
-                        Click="OpenBilibiliSearch" IsVisible="False" />
-            </Grid>
+                </Grid>
+            </Border>
         </Grid>
 
         <StackPanel Grid.Row="2" Spacing="10">
@@ -305,7 +359,7 @@
             <TextBlock x:Name="SaveError" Classes="error" TextWrapping="Wrap" IsVisible="False"
                        AutomationProperties.LiveSetting="Polite" />
             <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" />
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
                 <Button x:Name="BackButton" Content="上一步" Click="Back" IsVisible="False" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
                     <Button x:Name="CancelButton" Content="取消" Click="Cancel" IsCancel="True" />
@@ -318,6 +372,8 @@
                     <Button x:Name="DownloadOpeningVideoButton" Content="保存" Click="DownloadOpeningVideo"
                             IsVisible="False" IsEnabled="False" Classes="accent" />
                 </StackPanel>
+                <Button Grid.Column="3" x:Name="BatchSaveOpeningVideosButton" Content="保存并添加"
+                        Click="SaveBatchOpeningVideos" IsVisible="False" Classes="accent" />
             </Grid>
         </StackPanel>
     </Grid>

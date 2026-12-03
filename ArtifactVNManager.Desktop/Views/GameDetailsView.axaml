@@ -106,6 +106,13 @@
                   MinHeight="{Binding #DetailScroll.Bounds.Height}" ClipToBounds="True">
                 <Canvas Grid.RowSpan="4" IsHitTestVisible="False" ClipToBounds="True">
                     <Panel Width="{Binding #DetailHero.Bounds.Width}" Height="{Binding #DetailScroll.Bounds.Height}">
+                        <Panel.OpacityMask>
+                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                <GradientStop Offset="0" Color="White" />
+                                <GradientStop Offset="0.68" Color="White" />
+                                <GradientStop Offset="0.96" Color="Transparent" />
+                            </LinearGradientBrush>
+                        </Panel.OpacityMask>
                         <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
                                             RenderOptions.BitmapInterpolationMode="HighQuality" />
                         <Image x:Name="DetailBackdrop" Stretch="UniformToFill"

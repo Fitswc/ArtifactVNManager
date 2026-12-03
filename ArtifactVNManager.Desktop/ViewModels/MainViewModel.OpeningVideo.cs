@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ArtifactVNManager.Core.Library;
+using ArtifactVNManager.Infrastructure.Data;
 using ArtifactVNManager.Infrastructure.Metadata;
 using YoutubeDLSharp;
 
@@ -10,6 +15,39 @@ namespace ArtifactVNManager.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private const int MaximumVideoDownloadConcurrency = 8;
+    private const string RetryOpeningVideoLabel = "重试片头视频下载";
+    private readonly DownloadSlots _videoDownloads = new(AppSettings.DefaultVideoDownloadConcurrency);
+    private readonly HashSet<string> _openingDownloads = [];
+
+    public int[] VideoDownloadConcurrencyOptions { get; } = [1, 2, 3, 4, 5, 6, 7, MaximumVideoDownloadConcurrency];
+    [ObservableProperty] public partial int VideoDownloadConcurrencyInput { get; set; } = AppSettings.DefaultVideoDownloadConcurrency;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo), nameof(HomeArtworkPath))]
+    public partial bool HomeOpeningVideoEnabled { get; private set; } = true;
+
+    [RelayCommand]
+    private async Task ToggleHomeOpeningVideoAsync()
+    {
+        bool enabled = !HomeOpeningVideoEnabled;
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { HomeOpeningVideoEnabled = enabled });
+            if (!enabled)
+                HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
+            HomeOpeningVideoEnabled = enabled;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            OnPropertyChanged(nameof(HomeOpeningVideoEnabled));
+            ReportError("无法保存 OP 主页设置", error);
+        }
+    }
+
     private readonly SemaphoreSlim _videoToolInstall = new(1);
 
     internal void ReportMissingHomeOpeningVideo(string path)
@@ -38,45 +76,99 @@ public sealed partial class MainViewModel
             token => OpeningVideos.SearchAsync(ytDlp, source, title, query, token), cancellation);
     }
 
-    // The game is already in the library by the time this runs, so the OP is attached afterwards.
-    internal async Task DownloadPickedOpeningVideoAsync(string gameId, OpeningVideo video, string title)
+    private void QueueBatchOpeningVideos(
+        IReadOnlyList<(string Id, string Title, string? VndbId, string ExecutablePath)> imported,
+        IReadOnlyDictionary<string, OpeningVideoChoice> choices)
     {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
-        _openingDownloads[gameId] = cancellation;
+        foreach (var game in imported)
+        {
+            if (_shutdown.IsCancellationRequested)
+                return;
+            if (!choices.TryGetValue(game.ExecutablePath, out var choice))
+                continue;
+
+            if (choice.Video is { } video)
+                _ = DownloadPickedOpeningVideoAsync(game.Id, video, game.Title);
+            else if (choice.Steam is { } trailer)
+                _ = DownloadSteamOpeningVideoAsync(game.Id, choice.Metadata with { Title = game.Title }, trailer);
+        }
+    }
+
+    internal Task DownloadPickedOpeningVideoAsync(string gameId, OpeningVideo video, string title) =>
+        RunOpeningVideoDownloadAsync(gameId, title, $"下载片头视频 · {title}", "未能保存片头视频",
+            (directory, activity, request) => DownloadOpeningVideoAsync(video, directory, activity, request));
+
+    internal Task DownloadSteamOpeningVideoAsync(string gameId, ScrapedGame metadata, SteamStoreClient.SteamTrailer? trailer) =>
+        RunOpeningVideoDownloadAsync(gameId, metadata.Title, $"下载 Steam 片头视频 · {metadata.Title}", "无法下载 Steam 片头视频",
+            async (directory, activity, request) =>
+            {
+                var movie = trailer ?? await FindSteamOpeningVideoAsync(metadata, request.Token);
+                if (movie is null)
+                    return null;
+
+                string path = Path.Combine(directory, "opening" + movie.Extension);
+                if (movie.IsStream)
+                {
+                    var progress = new Progress<double>(value => activity.ReportProgress((int)Math.Round(value * 100)));
+                    await Views.OpeningVideoRecorder.RecordAsync(movie.Address, path, progress, request.Token);
+                }
+                else
+                    await _steamStore.DownloadAsync(movie.Address, path, request.Token);
+                return path;
+            });
+
+    private async Task RunOpeningVideoDownloadAsync(string gameId, string title, string activityTitle, string failureTitle,
+        Func<string, BackgroundActivity, CancellationTokenSource, Task<string?>> download, bool isRetry = false)
+    {
+        using var operation = TryBeginGameDownload(gameId);
+        if (operation is null || !_openingDownloads.Add(gameId))
+            return;
+
+        var cancellation = operation.Request;
+        using var activity = BeginBackgroundActivity($"排队中 · 片头视频 · {title}", cancellation: cancellation);
+        bool admitted = false;
         DirectoryInfo? staging = null;
         try
         {
-            staging = Directory.CreateTempSubdirectory("ArtifactVNManager-OP-");
-            string videoPath = await DownloadOpeningVideoAsync(video, staging.FullName, cancellation);
-            string source = videoPath;
-            if (await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), cancellation.Token))
+            ClearDownloadRetries(gameId, RetryOpeningVideoLabel);
+            var token = cancellation.Token;
+            if (isRetry && await Task.Run(() => HasOpeningVideo(gameId), token))
+                return;
+            await _videoDownloads.WaitAsync(token);
+            admitted = true;
+            token.ThrowIfCancellationRequested();
+            activity.Title = activityTitle;
+            staging = Directory.CreateDirectory(Path.Combine(_databases.Paths.MediaDirectory, "pending", Guid.NewGuid().ToString("N")));
+            string? source = await download(staging.FullName, activity, cancellation);
+            if (source is null || !await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token))
+                return;
+
+            if (SelectedGame?.Game.Id == gameId)
             {
-                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), cancellation.Token);
+                string? stored = await Task.Run(() => _gameRepository.FindOpeningVideo(gameId), token);
                 if (SelectedGame?.Game.Id == gameId)
                     UpdateHomeOpeningVideoPath(stored);
             }
-
-            await RefreshLibraryAsync();
+            activity.ReportProgress(100);
             Notify($"片头视频已保存 · {title}", NotificationSeverity.Information);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!_shutdown.IsCancellationRequested)
+            if (!_shutdown.IsCancellationRequested && !_removingGameIds.Contains(gameId))
                 Notify($"片头视频下载已取消 · {title}", NotificationSeverity.Information);
         }
         catch (OperationCanceledException)
         {
-            Notify($"片头视频下载超时 · {title}");
+            NotifyDownloadFailure(gameId, RetryOpeningVideoLabel, $"片头视频下载超时 · {title}",
+                NotificationSeverity.Error, RetryAsync);
         }
         catch (Exception error)
         {
-            Notify($"未能保存片头视频 · {title}。{error.Message}");
+            NotifyDownloadFailure(gameId, RetryOpeningVideoLabel, $"{failureTitle} · {title}。{error.Message}",
+                NotificationSeverity.Error, RetryAsync);
         }
         finally
         {
-            if (_openingDownloads.TryGetValue(gameId, out var current) && ReferenceEquals(current, cancellation))
-                _openingDownloads.Remove(gameId);
-
             try
             {
                 staging?.Delete(recursive: true);
@@ -85,22 +177,29 @@ public sealed partial class MainViewModel
             {
                 Trace.TraceWarning("Cannot clean up OP download: {0}", error.Message);
             }
+            finally
+            {
+                _openingDownloads.Remove(gameId);
+                if (admitted)
+                    _videoDownloads.Release();
+            }
         }
+
+        return;
+
+        Task RetryAsync() => RunOpeningVideoDownloadAsync(gameId, title, activityTitle, failureTitle, download, isRetry: true);
     }
 
-    private async Task<string> DownloadOpeningVideoAsync(OpeningVideo video, string stagingDirectory,
-        CancellationTokenSource cancellation)
+    private async Task<string?> DownloadOpeningVideoAsync(OpeningVideo video, string stagingDirectory,
+        BackgroundActivity activity, CancellationTokenSource cancellation)
     {
         string ytDlp = await EnsureYtDlpAsync(cancellation);
         string? ffmpeg = _openingVideos.FindFfmpeg();
         if (ffmpeg is null && video.NeedsFfmpeg)
             ffmpeg = await EnsureVideoToolAsync("FFmpeg", _openingVideos.FindFfmpeg, _openingVideos.InstallFfmpegAsync, cancellation);
 
-        string title = $"下载片头视频 · {video.Title}";
-        using var activity = BeginBackgroundActivity(title, cancellation: cancellation);
         var progress = ObserveVideoProgress(activity);
-        return await RunBackgroundAsync(title, token => OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress, token),
-            cancellation, showActivity: false);
+        return await OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress, cancellation.Token);
     }
 
     private static Progress<DownloadProgress> ObserveVideoProgress(BackgroundActivity activity) => new(update => activity.ReportProgress(
@@ -164,3 +263,8 @@ public sealed partial class MainViewModel
         }
     }
 }
+
+internal sealed record OpeningVideoChoice(
+    ScrapedGame Metadata,
+    SteamStoreClient.SteamTrailer? Steam = null,
+    OpeningVideo? Video = null);

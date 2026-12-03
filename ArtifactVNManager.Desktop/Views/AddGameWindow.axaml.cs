@@ -46,7 +46,14 @@ public partial class AddGameWindow : Window
         BrowseBundleButton.IsVisible = OperatingSystem.IsMacOS();
         Opened += async (_, _) =>
         {
-            if (IsUpdating)
+            if (_batchOpeningGames is not null)
+            {
+                if (_library?.HomeOpeningVideoEnabled == true)
+                    ShowBatchOpeningVideos();
+                else
+                    Close();
+            }
+            else if (IsUpdating)
             {
                 SearchTitle.Focus();
                 await SearchAsync();
@@ -99,6 +106,18 @@ public partial class AddGameWindow : Window
     {
         if (e.PropertyName == nameof(MainViewModel.LibraryGames))
             UpdateActions();
+        else if (e.PropertyName == nameof(MainViewModel.HomeOpeningVideoEnabled) && !_saving)
+        {
+            if (_library?.HomeOpeningVideoEnabled == false && OpeningVideoStep.IsVisible)
+            {
+                if (_batchOpeningGames is not null)
+                    Close();
+                else
+                    LeaveOpeningVideoStep();
+            }
+            else
+                UpdateActions();
+        }
     }
 
     private async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
@@ -607,9 +626,9 @@ public partial class AddGameWindow : Window
         SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
         SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
-        bool needsVideo = selected is not null && NeedsOpeningVideoStep(selected);
+        bool needsVideo = NeedsOpeningVideoStep;
         AddButton.IsEnabled = ready && selected is not null && existing is null && (needsVideo || _detailsRequest is null);
-        AddButton.Content = needsVideo ? "下一步" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
+        AddButton.Content = selected is not null && needsVideo ? "下一步" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
         if (SearchStep.IsVisible)
             StepNumber.Text = needsVideo ? "2 / 3" : "2 / 2";
         SearchResults.IsEnabled = ready;
@@ -621,16 +640,29 @@ public partial class AddGameWindow : Window
     {
         if (!AddButton.IsEnabled || SearchResults.SelectedItem is not ScraperSearchRow row)
             return;
-        if (NeedsOpeningVideoStep(row))
-            await EnterOpeningVideoStepAsync(row);
+        if (NeedsOpeningVideoStep)
+        {
+            _openingVideoRow = row;
+            await EnterOpeningVideoStepAsync(row.Metadata);
+        }
         else
             await SaveAsync(row.Title, row);
     }
 
-    private async void AddManual(object? sender, RoutedEventArgs e) => await SaveAsync(CurrentTitle, null);
+    private async void AddManual(object? sender, RoutedEventArgs e)
+    {
+        if (!ManualButton.IsEnabled)
+            return;
+        if (NeedsOpeningVideoStep)
+        {
+            await EnterOpeningVideoStepAsync(new ScrapedGame("local", "", CurrentTitle));
+            return;
+        }
 
-    private async Task SaveAsync(string title, ScraperSearchRow? row,
-        SteamStoreClient.SteamTrailer? steamTrailer = null, OpeningVideo? pickedVideo = null)
+        await SaveAsync(CurrentTitle, null);
+    }
+
+    private async Task SaveAsync(string title, ScraperSearchRow? row, OpeningVideoChoice? openingVideo = null)
     {
         if (_library is null || _saving || _searchRequest is not null || title.Length == 0 || (IsUpdating && row is null))
             return;
@@ -644,11 +676,10 @@ public partial class AddGameWindow : Window
             if (row is not null && _detailsRequest is not null)
                 await _detailsLoad;
             SavedGameId = await _library.SaveSelectedGameAsync(title, row, _targetGameId, _executablePath, _coverBytes, request);
-            if (pickedVideo is not null)
-                _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, pickedVideo, title);
-            else if ((row?.LoadedDetails ?? row?.Metadata) is { } metadata && !_targetHasOpeningVideo
-                     && (steamTrailer is not null || !OpeningVideoStep.IsVisible))
-                _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, metadata, steamTrailer);
+            if (_library.HomeOpeningVideoEnabled && openingVideo?.Video is { } picked)
+                _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, picked, title);
+            else if (_library.HomeOpeningVideoEnabled && openingVideo?.Steam is { } trailer)
+                _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, openingVideo.Metadata, trailer);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

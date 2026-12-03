@@ -9,10 +9,12 @@ public sealed partial class BackgroundActivity(
     MainViewModel owner,
     string title,
     int? total,
-    CancellationTokenSource? cancellation) : ObservableObject, IDisposable
+    CancellationTokenSource? cancellation,
+    bool isInformation = false) : ObservableObject, IDisposable
 {
     private bool _disposed;
 
+    public bool IsInformation { get; } = isInformation;
     [ObservableProperty] public partial string Title { get; internal set; } = title;
     // Grows as pipelines report how many images they will fetch, so a bar that starts indeterminate
     // turns into a real 0..N progress once the work is measured.

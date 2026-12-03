@@ -39,6 +39,7 @@ public sealed class BatchArtworkDownloadTests
 
         return RunAsync(async desktop =>
         {
+            await desktop.Model.ToggleHomeOpeningVideoCommand.ExecuteAsync(null);
             var candidates = Enumerable.Range(0, 4).Select(desktop.CreateBatchCandidate).ToArray();
             var window = new BatchMetadataWindow(desktop.Model, candidates, [scraper], null);
             var rows = Control<ListBox>(window, "PendingGames").Items.Cast<BatchMatchRow>().ToArray();

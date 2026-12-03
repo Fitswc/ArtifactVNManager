@@ -344,25 +344,37 @@ public sealed class VndbArtworkTests
     public Task RemovingAGameWhileArtworkDownloadsDoesNotRecreateItsDataDirectory()
     {
         var imageRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var imageCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var portraitRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var portraitCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishDownload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var portrait = new Uri("https://cdn.ymgal.games/removal-portrait.png");
         return RunAsync(async desktop =>
         {
             var game = Assert.Single(desktop.Model.LibraryGames);
             string id = game.Game.Id;
             var download = desktop.Model.ReadVndbArtworkAsync(id, "v17", game.Title);
+            Task removal;
             try
             {
-                await imageRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
-                await desktop.Model.RemoveGamesAsync([id]);
+                await Task.WhenAll(imageRequested.Task, portraitRequested.Task).WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+                removal = desktop.Model.RemoveGamesAsync([id]);
+                await Task.WhenAll(imageCancelled.Task, portraitCancelled.Task).WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
+                Assert.False(removal.IsCompleted);
+                Assert.Single(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
             }
             finally
             {
                 finishDownload.TrySetResult();
             }
 
+            await removal.WaitAsync(TimeSpan.FromSeconds(5), desktop.Cancellation);
             Assert.Empty((await download).Images);
+            Assert.Empty(desktop.Databases.ReadLibraryGames(desktop.Cancellation));
             Assert.False(Directory.Exists(Path.GetDirectoryName(desktop.Games.VndbArtworkDirectory(id, "v17"))));
-        }, seed: AddVndbGame, reply: async (request, token) =>
+        }, seed: desktop => desktop.Games.AddScrapedGame(new GameDraft("VNDB 游戏"),
+            new ScrapedGame("vndb", "v17", "VNDB 游戏", Details: new ScrapedGameDetails(
+                Characters: [new GameCharacter("角色", null, Image: portrait)]))), reply: async (request, token) =>
         {
             switch (request.RequestUri?.AbsolutePath)
             {
@@ -376,12 +388,30 @@ public sealed class VndbArtworkTests
                     return Json("""{"results":[],"more":false}""");
                 case "/sf/01/1.png":
                     imageRequested.TrySetResult();
-                    await finishDownload.Task.WaitAsync(token);
-                    return Png(LandscapePng);
+                    await WaitForCancellationAsync(imageCancelled, token);
+                    throw new InvalidOperationException("The artwork download must be cancelled.");
+                case "/removal-portrait.png":
+                    portraitRequested.TrySetResult();
+                    await WaitForCancellationAsync(portraitCancelled, token);
+                    throw new InvalidOperationException("The portrait download must be cancelled.");
                 default:
                     throw new InvalidOperationException($"Unexpected request to {request.RequestUri}.");
             }
         });
+
+        async Task WaitForCancellationAsync(TaskCompletionSource cancelled, CancellationToken token)
+        {
+            try
+            {
+                await finishDownload.Task.WaitAsync(token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                cancelled.TrySetResult();
+                await finishDownload.Task;
+                throw;
+            }
+        }
     }
 
     private static void AddVndbGame(TestDesktop desktop) => desktop.Games.Add(new GameDraft("VNDB 游戏"),

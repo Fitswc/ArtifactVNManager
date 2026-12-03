@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -336,31 +337,84 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        var downloader = new YoutubeDL
-        {
-            YoutubeDLPath = ytDlp,
-            OutputFolder = stagingDirectory,
-            OutputFileTemplate = "opening.%(ext)s"
-        };
         var options = Options();
         options.NoPlaylist = true;
         options.FfmpegLocation = ffmpeg;
-        string format = ffmpeg is null ? "b[ext=mp4]" : "bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]";
-        var result = await downloader.RunVideoDownload(video.Address, format, mergeFormat: DownloadMergeFormat.Mp4,
-            ct: timeout.Token, progress: ffmpeg is null ? progress : null, overrideOptions: options).ConfigureAwait(false);
-        timeout.Token.ThrowIfCancellationRequested();
+        options.Format = ffmpeg is null ? "b[ext=mp4]" : "bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]";
+        options.MergeOutputFormat = DownloadMergeFormat.Mp4;
+        options.Output = Path.Combine(stagingDirectory, "opening.%(ext)s");
+        options.Downloader = "m3u8:native";
+        options.DownloaderArgs = "ffmpeg:-nostats -loglevel 0";
+        options.NoOverwrites = true;
+        options.NoPart = true;
+        options.Progress = true;
 
+        using var process = new Process();
+        process.StartInfo = new ProcessStartInfo(ytDlp)
+        {
+            Arguments = $"{options} --newline --progress-template \"download:op-progress:%(progress._percent_str)s\" -- \"{video.Address}\"",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        timeout.Token.ThrowIfCancellationRequested();
+        if (!process.Start())
+            throw new IOException("无法启动 yt-dlp。");
+
+        var errorsTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var outputTask = ReadOpeningVideoProgressAsync(process.StandardOutput, ffmpeg is null ? progress : null);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+            }
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        finally
+        {
+            await Task.WhenAll(outputTask, errorsTask).ConfigureAwait(false);
+        }
+
+        timeout.Token.ThrowIfCancellationRequested();
         string path = Path.Combine(stagingDirectory, "opening.mp4");
-        if (result.Success && File.Exists(path) && new FileInfo(path).Length != 0)
+        if (process.ExitCode == 0 && File.Exists(path) && new FileInfo(path).Length != 0)
             return path;
 
-        Trace.TraceWarning("{0} OP download: {1}", video.Source, string.Join(Environment.NewLine, result.ErrorOutput));
+        string errors = await errorsTask.ConfigureAwait(false);
+        Trace.TraceWarning("{0} OP download: {1}", video.Source, errors);
         bool bilibili = video.Source == OpeningVideoSource.Bilibili;
-        if (bilibili && HasBilibiliHttp412(result.ErrorOutput))
+        if (bilibili && HasBilibiliHttp412([errors]))
             throw new IOException("bilibili 暂时拒绝下载请求（HTTP 412），请稍后重试。");
         throw new IOException(bilibili
             ? "bilibili 下载失败。请确认视频可公开播放、网络正常且 yt-dlp 已更新。"
             : "下载失败。请确认 YouTube 视频可播放、yt-dlp 已更新，并已配置 Deno 等 JavaScript 运行时。");
+    }
+
+    private static async Task ReadOpeningVideoProgressAsync(StreamReader output, IProgress<DownloadProgress>? progress)
+    {
+        const string prefix = "op-progress:";
+        while (await output.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            if (progress is null || !line.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+
+            var percent = line.AsSpan(prefix.Length).Trim().TrimEnd('%');
+            if (float.TryParse(percent, CultureInfo.InvariantCulture, out float value))
+                progress.Report(new DownloadProgress(DownloadState.Downloading, progress: value / 100));
+        }
     }
 
     private static bool IsVideoId(OpeningVideoSource source, string id) => source == OpeningVideoSource.Bilibili

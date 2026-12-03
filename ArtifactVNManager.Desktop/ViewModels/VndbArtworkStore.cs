@@ -16,13 +16,13 @@ using ArtifactVNManager.Views;
 
 namespace ArtifactVNManager.ViewModels;
 
-internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper scraper, ImageDownloadSlots? downloads = null)
+internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper scraper, DownloadSlots? downloads = null)
 {
     private const string HomeMarker = "home-png.txt";
     internal const string CompleteMarker = "complete-png";
     // After a partial download the game is skipped for a while so a broken source is not hammered.
     internal static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(1);
-    private readonly ImageDownloadSlots _downloads = downloads ?? new ImageDownloadSlots();
+    private readonly DownloadSlots _downloads = downloads ?? new DownloadSlots(AppSettings.DefaultImageDownloadConcurrency);
     private readonly ConcurrentDictionary<string, long> _failedAt = new(StringComparer.Ordinal);
 
     internal LocalVndbArtwork GetLocal(string gameId, string vndbId, CancellationToken token) =>
@@ -31,6 +31,9 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
     /// <summary>Time left before a failed download may be retried; zero when it is free to try again.</summary>
     internal TimeSpan GetCooldownRemaining(string gameId, string vndbId) =>
         GetCooldownRemaining(repository.VndbArtworkDirectory(gameId, vndbId));
+
+    internal void ClearCooldown(string gameId, string vndbId) =>
+        _failedAt.TryRemove(repository.VndbArtworkDirectory(gameId, vndbId), out _);
 
     private TimeSpan GetCooldownRemaining(string folder)
     {

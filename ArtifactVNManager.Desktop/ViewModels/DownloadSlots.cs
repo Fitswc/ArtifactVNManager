@@ -2,18 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using ArtifactVNManager.Infrastructure.Data;
 
 namespace ArtifactVNManager.ViewModels;
 
-internal sealed class ImageDownloadSlots
+internal sealed class DownloadSlots(int initialLimit)
 {
     internal const int Minimum = 1;
     internal const int Maximum = 8;
 
     private readonly Lock _gate = new();
     private readonly LinkedList<TaskCompletionSource> _waiting = [];
-    private int _limit = AppSettings.DefaultImageDownloadConcurrency;
+    private int _limit = Math.Clamp(initialLimit, Minimum, Maximum);
     private int _active;
 
     internal int Limit

@@ -239,7 +239,11 @@ public sealed class GameRepository(AppDataPaths paths)
         [.. ImportScannedGames(imports).Select(game => game.Id)];
 
     public IReadOnlyList<(string Id, string Title, string? VndbId)> ImportScannedGames(IReadOnlyList<ScannedGameImport> imports) =>
-        WriteLibraryFiles<IReadOnlyList<(string Id, string Title, string? VndbId)>>((connection, transaction, created) =>
+        [.. ImportScannedGamesWithExecutables(imports).Select(game => (game.Id, game.Title, game.VndbId))];
+
+    public IReadOnlyList<(string Id, string Title, string? VndbId, string ExecutablePath)> ImportScannedGamesWithExecutables(
+        IReadOnlyList<ScannedGameImport> imports) =>
+        WriteLibraryFiles<IReadOnlyList<(string Id, string Title, string? VndbId, string ExecutablePath)>>((connection, transaction, created) =>
         {
             var known = new HashSet<string>(LocalGameScanner.PathComparer);
             using (var command = connection.CreateCommand())
@@ -269,7 +273,7 @@ public sealed class GameRepository(AppDataPaths paths)
                 newGames.Add((draft, Validate(draft, previous: null), import));
             }
 
-            var imported = new List<(string Id, string Title, string? VndbId)>(newGames.Count);
+            var imported = new List<(string Id, string Title, string? VndbId, string ExecutablePath)>(newGames.Count);
             var names = ReadGameNames(connection, transaction);
             foreach (var (game, localStatus, import) in newGames)
             {
@@ -279,7 +283,7 @@ public sealed class GameRepository(AppDataPaths paths)
                     continue;
 
                 string id = Insert(connection, transaction, created, game, localStatus, metadata, import.Cover);
-                imported.Add((id, game.Title, metadata?.VndbId));
+                imported.Add((id, game.Title, metadata?.VndbId, import.Candidate.ExecutablePath));
                 foreach (string key in keys)
                     names.TryAdd(key, game.Title);
             }

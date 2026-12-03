@@ -376,16 +376,33 @@
                                                             Classes.warning="{Binding IsWarning}"
                                                             Classes.information="{Binding IsInformation}">
                                                         <StackPanel Spacing="4">
-                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                                                 <TextBlock Text="{Binding Level}"
                                                                            Classes="notificationLevel"
-                                                                           FontWeight="SemiBold" />
+                                                                           FontWeight="SemiBold"
+                                                                           VerticalAlignment="Center" />
                                                                 <TextBlock Grid.Column="1" Text="{Binding Time}"
                                                                            Classes="secondary"
                                                                            FontSize="12" VerticalAlignment="Center" />
+                                                                <Button Grid.Column="2" Classes="quiet"
+                                                                        Width="24" Height="24" Padding="4"
+                                                                        Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ClearNotificationCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        AutomationProperties.Name="清除此条通知"
+                                                                        ToolTip.Tip="清除此条通知">
+                                                                    <PathIcon
+                                                                        Data="{DynamicResource FluentIconDismissRegular}"
+                                                                        Width="12" Height="12" />
+                                                                </Button>
                                                             </Grid>
                                                             <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
                                                                        AutomationProperties.LiveSetting="Polite" />
+                                                            <Button Classes="quiet" Content="重试"
+                                                                    HorizontalAlignment="Right" MinHeight="28"
+                                                                    Padding="8,4" FontSize="12" FontWeight="SemiBold"
+                                                                    IsVisible="{Binding HasRetry}"
+                                                                    AutomationProperties.Name="{Binding RetryLabel}"
+                                                                    Command="{Binding RetryCommand}" />
                                                         </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
@@ -401,11 +418,16 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:BackgroundActivity">
-                                                    <Border Classes="notificationCard">
+                                                    <Border Classes="notificationCard"
+                                                            Classes.information="{Binding IsInformation}">
                                                         <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
                                                               RowSpacing="4" ColumnSpacing="8">
-                                                            <TextBlock Grid.ColumnSpan="2" Text="{Binding Title}"
-                                                                       TextWrapping="Wrap" />
+                                                            <StackPanel Grid.ColumnSpan="2" Spacing="4">
+                                                                <TextBlock Text="Info." Classes="notificationLevel"
+                                                                           FontWeight="SemiBold"
+                                                                           IsVisible="{Binding IsInformation}" />
+                                                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                                            </StackPanel>
                                                             <ProgressBar Grid.Row="1" Height="4"
                                                                          VerticalAlignment="Center"
                                                                          AutomationProperties.Name="{Binding Title}"
@@ -749,6 +771,15 @@
                                 </Grid>
                             </Border>
                             <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                    <TextBlock Text="OP 主页" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <ToggleSwitch Grid.Column="1" x:Name="HomeOpeningVideoSwitch"
+                                                  IsChecked="{Binding HomeOpeningVideoEnabled, Mode=OneWay}"
+                                                  Command="{Binding ToggleHomeOpeningVideoCommand}"
+                                                  OnContent="开" OffContent="关" AutomationProperties.Name="OP 主页" />
+                                </Grid>
+                            </Border>
+                            <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                                 <StackPanel Spacing="10">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
                                         <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -770,13 +801,19 @@
                             </Border>
                             <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                                 <StackPanel Spacing="10">
-                                    <TextBlock Text="图片下载并发" FontWeight="SemiBold" />
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" RowSpacing="8">
+                                    <TextBlock Text="下载并发" FontWeight="SemiBold" />
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24"
+                                          RowSpacing="8">
                                         <TextBlock Text="图片下载（VNDB 图片与角色图像共用）" VerticalAlignment="Center" />
                                         <ComboBox Grid.Column="1" MinWidth="96"
                                                   ItemsSource="{Binding DownloadConcurrencyOptions}"
                                                   SelectedItem="{Binding ImageDownloadConcurrencyInput, Mode=TwoWay}"
                                                   AutomationProperties.Name="图片下载并发上限" />
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="片头视频下载" VerticalAlignment="Center" />
+                                        <ComboBox Grid.Row="1" Grid.Column="1" MinWidth="96"
+                                                  ItemsSource="{Binding VideoDownloadConcurrencyOptions}"
+                                                  SelectedItem="{Binding VideoDownloadConcurrencyInput, Mode=TwoWay}"
+                                                  AutomationProperties.Name="片头视频下载并发上限" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="secondary" Text="{Binding DownloadSettingsNotice}"
@@ -784,7 +821,7 @@
                                                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                                         <Button Grid.Column="1" Content="保存"
                                                 Command="{Binding SaveDownloadSettingsCommand}"
-                                                AutomationProperties.Name="保存图片下载设置" />
+                                                AutomationProperties.Name="保存下载设置" />
                                     </Grid>
                                 </StackPanel>
                             </Border>

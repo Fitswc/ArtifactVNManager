@@ -13,7 +13,7 @@ namespace ArtifactVNManager.ViewModels;
 internal sealed class GameImageActivity : IDisposable
 {
     private readonly MainViewModel _owner;
-    private readonly ImageDownloadSlots _slots;
+    private readonly DownloadSlots _slots;
     private readonly BackgroundActivity _activity;
     private readonly CancellationTokenSource _cancellation;
     private readonly Task _admitted;
@@ -21,7 +21,7 @@ internal sealed class GameImageActivity : IDisposable
     private int _disposed;
     private int _holdsSlot;
 
-    internal GameImageActivity(MainViewModel owner, ImageDownloadSlots slots, string gameId, string title,
+    internal GameImageActivity(MainViewModel owner, DownloadSlots slots, string gameId, string title,
         CancellationToken shutdown)
     {
         _owner = owner;
