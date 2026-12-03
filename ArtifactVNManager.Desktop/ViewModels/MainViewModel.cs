@@ -583,14 +583,14 @@ public sealed partial class MainViewModel : ViewModelBase
         SelectedGame = LibraryGames.FirstOrDefault(card => card.Game.Id == homeSelectionId) ?? LibraryGames.FirstOrDefault();
         ApplySearch();
         SelectedLibraryGame = DisplayedGames.FirstOrDefault(card => card.Game.Id == librarySelectionId);
-        if (GameDetails is { } details)
-        {
-            var card = LibraryGames.FirstOrDefault(item => item.Game.Id == details.Card.Game.Id);
-            if (card is null)
-                BackFromGameDetails();
-            else
-                _ = details.RefreshAsync(card);
-        }
+        if (GameDetails is not { } details)
+            return;
+
+        var card = LibraryGames.FirstOrDefault(item => item.Game.Id == details.Card.Game.Id);
+        if (card is null)
+            BackFromGameDetails();
+        else
+            _ = details.RefreshAsync(card);
     }
 
     internal Task<(GameDraft Original, GameDraft Form)> ReadGameForEditAsync(string id) =>

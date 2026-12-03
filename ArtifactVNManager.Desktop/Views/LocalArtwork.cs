@@ -87,11 +87,7 @@ public sealed class LocalArtwork : Image
         var width = DecodeWidth;
         if (CacheThumbnail)
         {
-            var lease = await LocalThumbnailCache.GetAsync(path, width);
-            if (request == _request)
-                Swap(lease?.Bitmap, lease);
-            else
-                lease?.Dispose();
+            ApplyLease(await LocalThumbnailCache.GetAsync(path, width), request);
             return;
         }
 
@@ -105,18 +101,21 @@ public sealed class LocalArtwork : Image
 
             // The artwork cache keeps a few decoded backdrops alive, so switching back is free.
             var lease = await LocalThumbnailCache.GetArtworkAsync(path, width);
-            if (lease is null)
-                return;
-
-            if (request == _request)
-                Swap(lease.Bitmap, lease);
-            else
-                lease.Dispose();
+            if (lease is not null)
+                ApplyLease(lease, request);
         }
         finally
         {
             DecodeSlots.Release();
         }
+    }
+
+    private void ApplyLease(ArtworkCache.Lease? lease, int request)
+    {
+        if (request == _request)
+            Swap(lease?.Bitmap, lease);
+        else
+            lease?.Dispose();
     }
 
     private void Swap(Bitmap? next, IDisposable? owner = null)

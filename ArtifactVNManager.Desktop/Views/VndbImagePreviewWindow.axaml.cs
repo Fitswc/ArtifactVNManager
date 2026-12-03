@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
 
@@ -130,11 +131,7 @@ public partial class VndbImagePreviewWindow : Window
         try
         {
             var bytes = await download(address, request);
-            return await Task.Run(() =>
-            {
-                using var stream = new MemoryStream(bytes, writable: false);
-                return new Bitmap(stream);
-            }, request.Token);
+            return await ScraperCover.DecodeAsync(bytes, width: 0, request.Token);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or ArgumentException
                                           or InvalidOperationException or NotSupportedException || (error is OperationCanceledException

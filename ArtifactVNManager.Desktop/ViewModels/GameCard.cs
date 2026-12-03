@@ -28,8 +28,20 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     internal static bool IsNonLocalGame(LibraryGame game) =>
         string.IsNullOrWhiteSpace(game.InstallDirectory) && string.IsNullOrWhiteSpace(game.ExecutablePath);
     public string? HeroPath => Game.BannerPath;
-    public string Metadata => string.Join("  ·  ", new[] { Game.Developer, ReleaseYear }
-        .Where(value => !string.IsNullOrWhiteSpace(value)));
+
+    public string Metadata
+    {
+        get
+        {
+            string? developer = Game.Developer;
+            string? year = ReleaseYear;
+            if (string.IsNullOrWhiteSpace(developer))
+                return year ?? "";
+
+            return year is null ? developer : $"{developer}  ·  {year}";
+        }
+    }
+
     public string? Rating => Game.Rating?.ToString("0.0", CultureInfo.CurrentCulture);
     public string? Developer => Game.Developer;
     public string? Playtime => Game.PlaytimeSeconds > 0

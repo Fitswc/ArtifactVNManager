@@ -29,7 +29,7 @@ public sealed class MetadataScraperTests : IDisposable
     [InlineData("[{\"id\":1},{\"id\":2}]", null)]
     public async Task VndbDownloadsOnlyTheRequestedPlayState(string labels, string? expectedStatus)
     {
-        using var client = new HttpClient(new StubHandler(async (request, cancellationToken) =>
+        using var client = new HttpClient(new FixtureHttpHandler(async (request, cancellationToken) =>
         {
             Assert.Equal(new Uri("https://api.vndb.org/kana/ulist"), request.RequestUri);
             Assert.Equal(HttpMethod.Post, request.Method);
@@ -51,10 +51,10 @@ public sealed class MetadataScraperTests : IDisposable
     [Fact]
     public async Task VndbEmptyListAndAuthorizationFailureLeaveNoStateToApply()
     {
-        using var emptyClient = new HttpClient(new StubHandler((_, _) => Task.FromResult(Json("""{"results":[]}"""))));
+        using var emptyClient = new HttpClient(new FixtureHttpHandler((_, _) => Task.FromResult(Json("""{"results":[]}"""))));
         Assert.Null(await new VndbClient(emptyClient).ReadPlayStateAsync("v17", "example-token", Cancellation));
 
-        using var rejectedClient = new HttpClient(new StubHandler((_, _) =>
+        using var rejectedClient = new HttpClient(new FixtureHttpHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden))));
         var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
             new VndbClient(rejectedClient).ReadPlayStateAsync("v17", "example-token", Cancellation));
@@ -65,7 +65,7 @@ public sealed class MetadataScraperTests : IDisposable
     [Fact]
     public async Task BangumiMapsGameResultsAndUsesOnlyTheGameSubjectType()
     {
-        using var client = new HttpClient(new StubHandler(async (request, cancellationToken) =>
+        using var client = new HttpClient(new FixtureHttpHandler(async (request, cancellationToken) =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             Assert.Equal(new Uri("https://api.bgm.tv/v0/search/subjects?limit=30"), request.RequestUri);
@@ -98,7 +98,7 @@ public sealed class MetadataScraperTests : IDisposable
     public async Task BangumiCoverEndpointDoesNotFetchUnknownHostsOrTheDefaultCover(string target)
     {
         var cover = new Uri("https://api.bgm.tv/v0/subjects/13/image?type=large");
-        using var client = new HttpClient(new StubHandler((request, _) =>
+        using var client = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             Assert.Equal(cover, request.RequestUri);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found)
@@ -117,7 +117,7 @@ public sealed class MetadataScraperTests : IDisposable
         const string gameId = "9007199254740993";
         var cover = new Uri("https://cdn.ymgal.games/archive/main/cover.webp");
         string? previousPath = null;
-        using var client = new HttpClient(new StubHandler((request, _) =>
+        using var client = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             var address = request.RequestUri!;
             Assert.Equal(HttpMethod.Get, request.Method);
@@ -183,7 +183,7 @@ public sealed class MetadataScraperTests : IDisposable
     {
         int authorizations = 0;
         int searches = 0;
-        using var client = new HttpClient(new StubHandler((request, _) =>
+        using var client = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             if (request.RequestUri?.AbsolutePath == "/oauth/token")
                 return Task.FromResult(Json($$"""{"access_token":"token-{{++authorizations}}"}"""));
@@ -203,7 +203,7 @@ public sealed class MetadataScraperTests : IDisposable
     [Fact]
     public async Task MixedSearchMergesUniqueNamesAndKeepsAmbiguousVersionsSeparate()
     {
-        using var client = new HttpClient(new StubHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        using var client = new HttpClient(new FixtureHttpHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
         {
             "/kana/vn" => Json(
                 """{"results":[{"id":"v17","title":"Novel","rating":90,"released":"2025-02-01","length_minutes":600,"developers":[{"name":"Studio"}],"tags":[{"name":"Drama","spoiler":0},{"name":"Twist","spoiler":2}],"image":{"url":"https://t.vndb.org/cover.jpg"}},{"id":"v38","title":"Twin"},{"id":"v39","title":"Twin"}]}"""),
@@ -267,7 +267,7 @@ public sealed class MetadataScraperTests : IDisposable
     [Fact]
     public async Task CustomHttpEncodesTheTitleAndMapsNestedFieldsAndSameOriginArtwork()
     {
-        using var client = new HttpClient(new StubHandler((request, _) =>
+        using var client = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("?q=%E7%AD%89%26page%3D2", request.RequestUri?.Query);
@@ -299,9 +299,4 @@ public sealed class MetadataScraperTests : IDisposable
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
-    private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            send(request, cancellationToken);
-    }
 }

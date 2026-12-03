@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -6,8 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure.Data;
-using Microsoft.Data.Sqlite;
 using Xunit;
+using static ArtifactVNManager.Core.Tests.SqliteFixture;
 
 namespace ArtifactVNManager.Core.Tests;
 
@@ -24,7 +25,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         var reopened = new GameRepository(Paths).ReadForEdit(id);
         Assert.Equal(new GameDraft("海边:来信"), reopened);
-        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        var game = Assert.Single(ReadLibraryGames());
         Assert.Equal(id, game.Id);
         Assert.Equal("not_installed", game.LocalStatus);
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
@@ -291,7 +292,7 @@ public sealed class GameRepositoryTests : IDisposable
         File.Delete(executable);
         repository.Update(id, original, original with { Title = "新的标题", Rating = 8.5, Status = "completed" });
 
-        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        var game = Assert.Single(ReadLibraryGames());
         Assert.Equal(id, game.Id);
         Assert.Equal("新的标题", game.Title);
         Assert.Equal(executable, game.ExecutablePath);
@@ -326,7 +327,7 @@ public sealed class GameRepositoryTests : IDisposable
         File.Move(executable, moved);
         new LocalDatabases(Paths).InitializeLibrary();
 
-        var missing = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        var missing = Assert.Single(ReadLibraryGames());
         Assert.Equal("missing_path", missing.LocalStatus);
         Assert.Equal(executable, missing.ExecutablePath);
         string walkthrough = Path.Combine(other, "攻略.md");
@@ -337,7 +338,7 @@ public sealed class GameRepositoryTests : IDisposable
             ExecutablePath = moved, InstallDirectory = other, WalkthroughPath = walkthrough, MonitoredProcessName = null
         });
 
-        var installed = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        var installed = Assert.Single(ReadLibraryGames());
         Assert.Equal(id, installed.Id);
         Assert.Equal("installed", installed.LocalStatus);
         Assert.Equal("Studio", installed.Developer);
@@ -362,7 +363,7 @@ public sealed class GameRepositoryTests : IDisposable
         var missing = new GameScanCandidate("已移动", Paths.RootDirectory, missingPath, null, false, false, false);
 
         Assert.Throws<ArgumentException>(() => repository.AddScannedGames([.. stalePreview, missing]));
-        Assert.Equal(id, Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None)).Id);
+        Assert.Equal(id, Assert.Single(ReadLibraryGames()).Id);
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
 
         var imported = Assert.Single(repository.AddScannedGames([.. stalePreview, .. stalePreview]));
@@ -395,7 +396,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         repository.Remove(id);
 
-        Assert.Equal(other, Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None)).Id);
+        Assert.Equal(other, Assert.Single(ReadLibraryGames()).Id);
         Assert.Throws<InvalidOperationException>(() => repository.ReadForEdit(id));
         Assert.True(File.Exists(executable));
         Assert.Equal("# 原有笔记", File.ReadAllText(note));
@@ -418,7 +419,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.Equal(before with { Status = "completed" }, repository.ReadForEdit(target));
         Assert.Equal("want_to_play", repository.ReadForEdit(other).Status);
-        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None), game => game.Id == target);
+        var game = Assert.Single(ReadLibraryGames(), game => game.Id == target);
         Assert.Equal("completed", game.Status);
         Assert.Throws<ArgumentException>(() => repository.SetPlayStatus(target, "unknown"));
         Assert.Throws<InvalidOperationException>(() => repository.SetPlayStatus("missing", "playing"));
@@ -440,7 +441,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         repository.RemoveMany([first, second]);
 
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(ReadLibraryGames());
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(Paths.RootDirectory, "games")));
     }
 
@@ -456,7 +457,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.Equal(second, Assert.Single(repository.RemoveMany([first, second])));
 
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(ReadLibraryGames());
         Assert.False(File.Exists(MetadataPath(first)));
         Assert.Equal("冲突文件", File.ReadAllText(secondDirectory));
 
@@ -487,7 +488,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.ThrowsAny<IOException>(() => repository.Add(new GameDraft("无法保存")));
 
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(ReadLibraryGames());
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         Assert.Equal("用户已有文件", File.ReadAllText(games));
     }
@@ -500,7 +501,7 @@ public sealed class GameRepositoryTests : IDisposable
             ExecutablePath: Path.Combine(Paths.RootDirectory, "missing.exe"));
 
         Assert.Throws<ArgumentException>(() => repository.Add(draft));
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(ReadLibraryGames());
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
     }
 
@@ -529,7 +530,7 @@ public sealed class GameRepositoryTests : IDisposable
 
         Assert.Throws<ArgumentException>(() => repository.Add(new GameDraft(title, ReleaseDate: releaseDate)));
 
-        Assert.Empty(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        Assert.Empty(ReadLibraryGames());
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "games")));
     }
@@ -546,7 +547,7 @@ public sealed class GameRepositoryTests : IDisposable
         Assert.Throws<ArgumentException>(() => repository.Update(id, original, draft));
 
         Assert.Equal(original, repository.ReadForEdit(id));
-        Assert.Equal("not_installed", Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None)).LocalStatus);
+        Assert.Equal("not_installed", Assert.Single(ReadLibraryGames()).LocalStatus);
         Assert.True(File.Exists(executable));
     }
 
@@ -587,7 +588,7 @@ public sealed class GameRepositoryTests : IDisposable
         start.SetResult();
 
         string id = Assert.Single((await Task.WhenAll(first, second)).SelectMany(ids => ids));
-        var game = Assert.Single(new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None));
+        var game = Assert.Single(ReadLibraryGames());
         Assert.Equal(id, game.Id);
         Assert.Equal("ja", new GameRepository(Paths).ReadForEdit(id).MetadataLanguage);
         Assert.False(Directory.Exists(Path.Combine(Paths.RootDirectory, "notes")));
@@ -630,21 +631,14 @@ public sealed class GameRepositoryTests : IDisposable
         return note;
     }
 
-    private string MetadataPath(string id) => Path.Combine(Paths.RootDirectory, "games", id, "metadata.json");
+    private IReadOnlyList<LibraryGame> ReadLibraryGames() => new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None);
 
-    private static SqliteConnection Open(string path)
-    {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        connection.Open();
-        return connection;
-    }
+    private string MetadataPath(string id) => Path.Combine(Paths.RootDirectory, "games", id, "metadata.json");
 
     private static object? Scalar(string path, string fixture)
     {
         using var connection = Open(path);
-        using var command = connection.CreateCommand();
-        command.CommandText = ReadSql(fixture);
-        return command.ExecuteScalar();
+        return ExecuteScalar(connection, ReadSql(fixture));
     }
 
     private static string ReadSql(string fixture)

@@ -85,8 +85,11 @@ internal static class OpeningVideoRecorder
         {
             if (!line.StartsWith("#EXTINF:", StringComparison.Ordinal))
                 continue;
-            string value = line["#EXTINF:".Length..].Split(',')[0].Trim();
-            if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+            var duration = line.AsSpan("#EXTINF:".Length);
+            int separator = duration.IndexOf(',');
+            if (separator >= 0)
+                duration = duration[..separator];
+            if (double.TryParse(duration.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
                 seconds += parsed;
         }
 

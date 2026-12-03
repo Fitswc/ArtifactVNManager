@@ -107,19 +107,12 @@ public partial class AddGameWindow : Window
         {
             Patterns = OperatingSystem.IsWindows() ? ["*.exe"] : ["*.sh", "*.app"]
         };
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "选择游戏启动文件",
-            FileTypeFilter = OperatingSystem.IsWindows() ? [types] : [types, FilePickerFileTypes.All]
-        });
-        return files.Count == 0 ? null : files[0].TryGetLocalPath() ?? throw new ArgumentException("请选择本地文件。");
+        return await StorageProvider.PickLocalFileAsync("选择游戏启动文件",
+            OperatingSystem.IsWindows() ? [types] : [types, FilePickerFileTypes.All]);
     });
 
-    private async void BrowseBundle(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
-    {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "选择 .app 应用" });
-        return folders.Count == 0 ? null : folders[0].TryGetLocalPath() ?? throw new ArgumentException("请选择本地目录。");
-    });
+    private async void BrowseBundle(object? sender, RoutedEventArgs e) =>
+        await PickPathAsync(() => StorageProvider.PickLocalDirectoryAsync("选择 .app 应用"));
 
     private async Task PickPathAsync(Func<Task<string?>> pick)
     {

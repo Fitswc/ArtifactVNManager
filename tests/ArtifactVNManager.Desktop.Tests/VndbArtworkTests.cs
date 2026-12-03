@@ -17,13 +17,13 @@ using ArtifactVNManager.ViewModels;
 using ArtifactVNManager.Views;
 using Xunit;
 using static ArtifactVNManager.Desktop.Tests.TestDesktop;
+using static ArtifactVNManager.Desktop.Tests.TestArtwork;
 
 namespace ArtifactVNManager.Desktop.Tests;
 
 [Collection("Avalonia desktop")]
 public sealed class VndbArtworkTests
 {
-    private const string LandscapePng = "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg==";
     private const string PortraitPng = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII=";
     private const string LandscapeBmp = "Qk1OAAAAAAAAADYAAAAoAAAAAwAAAAIAAAABABgAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8A/wAAAAAAAAD/AP8A/wAAAAAA";
 
@@ -79,7 +79,8 @@ public sealed class VndbArtworkTests
             model.SelectedGame = game;
             await desktop.WaitUntilAsync(() => hero.FilePath == path && hero.Source is Bitmap, "home restores the fixed background");
 
-            using var offline = new HttpClient(new OfflineHandler());
+            using var offline = CreateHttpClient((request, _) =>
+                throw new InvalidOperationException($"The completed gallery should not request {request.RequestUri}."));
             var reopened = new VndbArtworkStore(desktop.Games, new VndbScraper(new VndbClient(offline)));
             var cached = await reopened.GetAsync(game.Game.Id, "v17", desktop.Cancellation);
             Assert.Equal(path, cached.Home);
@@ -267,9 +268,7 @@ public sealed class VndbArtworkTests
                         await model.ApplyScrapedMetadataAsync(id, metadata, cover);
                         break;
                     case "batch":
-                        string executable = desktop.CreateFile(Path.Combine("game", "start.exe"));
-                        string directory = Path.GetDirectoryName(executable)!;
-                        var candidate = new GameScanCandidate(draft.Title, directory, executable, null, false, false, false);
+                        var candidate = desktop.CreateScanCandidate(draft.Title, Path.Combine("game", "start.exe"));
                         id = Assert.Single(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata, cover)]));
                         Assert.Empty(await model.ImportScannedGamesAsync([new ScannedGameImport(candidate, metadata with { Id = "v99" })]));
                         break;
@@ -392,13 +391,4 @@ public sealed class VndbArtworkTests
     {
         Content = new ByteArrayContent(Convert.FromBase64String(base64))
     };
-
-    private static void AssertPng(string path) =>
-        Assert.Equal("89504E470D0A1A0A", Convert.ToHexString(File.ReadAllBytes(path).AsSpan(0, 8)));
-
-    private sealed class OfflineHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException($"The completed gallery should not request {request.RequestUri}.");
-    }
 }

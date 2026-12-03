@@ -6,9 +6,9 @@ using System.Threading.Tasks;
 using ArtifactVNManager.Core.Plugins;
 using ArtifactVNManager.Infrastructure;
 using ArtifactVNManager.Infrastructure.Data;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using static ArtifactVNManager.Core.Tests.SqliteFixture;
 
 namespace ArtifactVNManager.Core.Tests;
 
@@ -28,15 +28,15 @@ public sealed class Phase1InfrastructureTests : IDisposable
         using (var library = Open(paths.LibraryDatabase))
         using (var telemetry = Open(paths.TelemetryDatabase))
         {
-            Assert.Equal("wal", Sql(library, "PRAGMA journal_mode;"));
-            Assert.Equal("wal", Sql(telemetry, "PRAGMA journal_mode;"));
-            Assert.Equal(0L, Sql(telemetry, "SELECT count(*) FROM sqlite_master WHERE name = 'games';"));
-            Assert.Equal(0L, Sql(library, "SELECT count(*) FROM sqlite_master WHERE name = 'play_sessions';"));
-            Sql(library, """
+            Assert.Equal("wal", ExecuteScalar(library, "PRAGMA journal_mode;"));
+            Assert.Equal("wal", ExecuteScalar(telemetry, "PRAGMA journal_mode;"));
+            Assert.Equal(0L, ExecuteScalar(telemetry, "SELECT count(*) FROM sqlite_master WHERE name = 'games';"));
+            Assert.Equal(0L, ExecuteScalar(library, "SELECT count(*) FROM sqlite_master WHERE name = 'play_sessions';"));
+            ExecuteScalar(library, """
                          INSERT INTO games(id, title, notes_file_path, created_at, updated_at)
                          VALUES ('id', '待安装作品', 'notes/id.md', '2026-11-30', '2026-11-30');
                          """);
-            Sql(telemetry, """
+            ExecuteScalar(telemetry, """
                            INSERT INTO play_sessions(id, game_id, started_at, ended_at, duration_sec)
                            VALUES ('session', 'id', '2026-11-30', '2026-11-30', 60);
                            """);
@@ -46,8 +46,8 @@ public sealed class Phase1InfrastructureTests : IDisposable
         databases.InitializeTelemetry();
         using var reopenedLibrary = Open(paths.LibraryDatabase);
         using var reopenedTelemetry = Open(paths.TelemetryDatabase);
-        Assert.Equal("not_installed", Sql(reopenedLibrary, "SELECT local_status FROM games;"));
-        Assert.Equal(60L, Sql(reopenedTelemetry, "SELECT duration_sec FROM play_sessions;"));
+        Assert.Equal("not_installed", ExecuteScalar(reopenedLibrary, "SELECT local_status FROM games;"));
+        Assert.Equal(60L, ExecuteScalar(reopenedTelemetry, "SELECT duration_sec FROM play_sessions;"));
     }
 
     [Fact]
@@ -57,9 +57,9 @@ public sealed class Phase1InfrastructureTests : IDisposable
         var databases = new LocalDatabases(paths);
         databases.InitializeLibrary();
         using var library = Open(paths.LibraryDatabase);
-        Sql(library, "PRAGMA user_version = 42;");
+        ExecuteScalar(library, "PRAGMA user_version = 42;");
         Assert.Throws<InvalidDataException>(databases.InitializeLibrary);
-        Assert.Equal(42L, Sql(library, "PRAGMA user_version;"));
+        Assert.Equal(42L, ExecuteScalar(library, "PRAGMA user_version;"));
     }
 
     [Fact]
@@ -356,13 +356,6 @@ public sealed class Phase1InfrastructureTests : IDisposable
         return (host, provider.GetRequiredService<PluginProbe>());
     }
 
-    private static SqliteConnection Open(string path)
-    {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        connection.Open();
-        return connection;
-    }
-
     private static void SeedLibrary(string databasePath, string installDirectory, string executable, string banner)
     {
         using var fixture = typeof(Phase1InfrastructureTests).Assembly
@@ -376,13 +369,6 @@ public sealed class Phase1InfrastructureTests : IDisposable
         command.Parameters.AddWithValue("$executable", executable);
         command.Parameters.AddWithValue("$banner", banner);
         command.ExecuteNonQuery();
-    }
-
-    private static object? Sql(SqliteConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        return command.ExecuteScalar();
     }
 
     public void Dispose() => _directory.Delete(recursive: true);

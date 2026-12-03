@@ -20,7 +20,7 @@ namespace ArtifactVNManager.Desktop.Tests;
 public sealed class BatchArtworkDownloadTests
 {
     private static readonly byte[] Landscape =
-        Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg==");
+        Convert.FromBase64String(TestArtwork.LandscapePng);
 
     [Fact]
     public Task PreparingBatchDownloadsCoversInParallelAndImportsRowsWithoutACover()
@@ -39,7 +39,7 @@ public sealed class BatchArtworkDownloadTests
 
         return RunAsync(async desktop =>
         {
-            var candidates = Enumerable.Range(0, 4).Select(index => Candidate(desktop, index)).ToArray();
+            var candidates = Enumerable.Range(0, 4).Select(desktop.CreateBatchCandidate).ToArray();
             var window = new BatchMetadataWindow(desktop.Model, candidates, [scraper], null);
             var rows = Control<ListBox>(window, "PendingGames").Items.Cast<BatchMatchRow>().ToArray();
             for (int index = 0; index < rows.Length; index++)
@@ -95,7 +95,7 @@ public sealed class BatchArtworkDownloadTests
 
             var batch = Enumerable.Range(0, gameCount).Select(index =>
             {
-                var candidate = Candidate(desktop, index);
+                var candidate = desktop.CreateBatchCandidate(index);
                 var character = new GameCharacter("主角", null, Image: new Uri($"https://cdn.ymgal.games/portrait-{index}.png"));
                 var metadata = new ScrapedGame("vndb", $"v{17 + index}", candidate.Title,
                     Details: new ScrapedGameDetails(Characters: [character]));
@@ -168,12 +168,6 @@ public sealed class BatchArtworkDownloadTests
             await release.Task.WaitAsync(token);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Landscape) };
         });
-    }
-
-    private static GameScanCandidate Candidate(TestDesktop desktop, int index)
-    {
-        string executable = desktop.CreateFile(Path.Combine($"game-{index}", "start.exe"));
-        return new GameScanCandidate($"游戏 {index}", Path.GetDirectoryName(executable)!, executable, null, false, false, false);
     }
 
     private sealed class CoverScraper(Func<Uri, CancellationToken, Task<byte[]>> download) : IMetadataScraper

@@ -12,6 +12,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.VisualTree;
+using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure;
 using ArtifactVNManager.Infrastructure.Data;
 using ArtifactVNManager.Infrastructure.Metadata;
@@ -33,7 +34,7 @@ internal sealed class TestDesktop : IAsyncDisposable
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply)
     {
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _http = new HttpClient(new FixtureHttpHandler(reply));
+        _http = CreateHttpClient(reply);
         _services = new ServiceCollection()
             .AddArtifactVNManagerInfrastructure(new AppDataPaths(_directory.FullName))
             .AddSingleton(new VndbClient(_http))
@@ -86,6 +87,15 @@ internal sealed class TestDesktop : IAsyncDisposable
         return path;
     }
 
+    internal GameScanCandidate CreateScanCandidate(string title, string relativeExecutable)
+    {
+        string executable = CreateFile(relativeExecutable);
+        return new GameScanCandidate(title, Path.GetDirectoryName(executable)!, executable, null, false, false, false);
+    }
+
+    internal GameScanCandidate CreateBatchCandidate(int index) =>
+        CreateScanCandidate($"游戏 {index}", Path.Combine($"game-{index}", "start.exe"));
+
     internal Button Action(string automationName) => Window.GetVisualDescendants().OfType<Button>().Single(button =>
         button.IsEffectivelyVisible && AutomationProperties.GetName(button) == automationName);
 
@@ -111,6 +121,9 @@ internal sealed class TestDesktop : IAsyncDisposable
             await Task.Delay(15, Cancellation);
         Assert.True(condition(), $"Timed out waiting for {description}. Notification: {Model.Notifications.FirstOrDefault()?.Message}");
     }
+
+    internal static HttpClient CreateHttpClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply) =>
+        new(new FixtureHttpHandler(reply));
 
     internal static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
     {

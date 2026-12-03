@@ -60,15 +60,15 @@ public sealed partial class GameDetailsViewModel(
         try
         {
             var (description, details) = await library.ReadScrapedDetailsAsync(current.Game.Id);
-            if (revision == _refreshRevision)
-            {
-                Description = ScrapedDetailsText.Format(description, details, forPreview: false);
-                RatingSources = ScrapedDetailsText.FormatRatingSources(details);
-                EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
-                var characters = details?.Characters ?? [];
-                _ = library.PrefetchCharacterPortraitsAsync(current.Game.Id, current.Title, characters);
-                Characters = [.. characters.Select(character => new CharacterCard(character, library, current.Game.Id))];
-            }
+            if (revision != _refreshRevision)
+                return;
+
+            Description = ScrapedDetailsText.Format(description, details, forPreview: false);
+            RatingSources = ScrapedDetailsText.FormatRatingSources(details);
+            EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
+            var characters = details?.Characters ?? [];
+            _ = library.PrefetchCharacterPortraitsAsync(current.Game.Id, current.Title, characters);
+            Characters = [.. characters.Select(character => new CharacterCard(character, library, current.Game.Id))];
         }
         catch (Exception error)
         {
@@ -122,16 +122,19 @@ public sealed partial class GameDetailsViewModel(
     {
         if (game.VndbId is { Length: > 1 } vndb && vndb[0] == 'v' && vndb.Skip(1).All(char.IsAsciiDigit))
             return $"https://vndb.org/{vndb}";
-        if (game is { ExternalSource: "mixed", ExternalId: { } mixed })
+        string? source = game.ExternalSource;
+        string? id = game.ExternalId;
+        if (source == "mixed" && id is not null)
         {
-            var link = mixed.Split(':', 2);
-            if (link is [var source, { Length: > 0 } id] && id.All(char.IsAsciiDigit))
-                return source switch { "bangumi" => $"https://bgm.tv/subject/{id}", "ymgal" => $"https://www.ymgal.games/GA{id}", _ => null };
+            if (id.Split(':', 2) is not [var mixedSource, var mixedId])
+                return null;
+            source = mixedSource;
+            id = mixedId;
         }
-        if (game.ExternalSource == "bangumi" && game.ExternalId is { Length: > 0 } bangumi && bangumi.All(char.IsAsciiDigit))
-            return $"https://bgm.tv/subject/{bangumi}";
-        if (game.ExternalSource == YmgalScraper.SourceId && game.ExternalId is { Length: > 0 } ymgal && ymgal.All(char.IsAsciiDigit))
-            return $"https://www.ymgal.games/GA{ymgal}";
-        return null;
+
+        if (source is not ("bangumi" or YmgalScraper.SourceId) || id is not { Length: > 0 } || !id.All(char.IsAsciiDigit))
+            return null;
+
+        return source == "bangumi" ? $"https://bgm.tv/subject/{id}" : $"https://www.ymgal.games/GA{id}";
     }
 }

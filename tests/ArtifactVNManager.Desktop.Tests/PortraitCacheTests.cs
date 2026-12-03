@@ -38,7 +38,7 @@ public sealed class PortraitCacheTests
 
             string file = Assert.Single(Directory.GetFiles(cache));
             Assert.Equal(hash + ".png", Path.GetFileName(file));
-            Assert.Equal("89504E470D0A1A0A", Convert.ToHexString(File.ReadAllBytes(file).AsSpan(0, 8)));
+            TestArtwork.AssertPng(file);
 
             var coldModel = desktop.CreateIndependentModel();
             using var second = await coldModel.LoadCharacterPortraitAsync(id, address, 0, cancellation);

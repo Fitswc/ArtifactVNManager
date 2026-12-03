@@ -120,20 +120,20 @@ public partial class GameEditorWindow : Window
 
     private Task ChooseImageAsync(TextBox field, string title) => PickAsync(async () =>
     {
-        if (await PickFileAsync(title, [FilePickerFileTypes.ImageAll]) is { } path)
+        if (await StorageProvider.PickLocalFileAsync(title, [FilePickerFileTypes.ImageAll]) is { } path)
             field.Text = path;
     });
 
     private async void ChooseExecutable(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         var types = new FilePickerFileType("启动文件") { Patterns = ["*.exe", "*.sh", "*.app"] };
-        if (await PickFileAsync("选择启动文件", [types, FilePickerFileTypes.All]) is { } path)
+        if (await StorageProvider.PickLocalFileAsync("选择启动文件", [types, FilePickerFileTypes.All]) is { } path)
             SetExecutable(path);
     });
 
     private async void ChooseBundle(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
-        if (await PickDirectoryAsync("选择 .app 应用") is not { } path)
+        if (await StorageProvider.PickLocalDirectoryAsync("选择 .app 应用") is not { } path)
             return;
         if (!Path.GetExtension(path).Equals(".app", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("请选择 .app 应用包。");
@@ -142,7 +142,7 @@ public partial class GameEditorWindow : Window
 
     private async void ChooseDirectory(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
-        if (await PickDirectoryAsync("选择游戏目录") is { } path)
+        if (await StorageProvider.PickLocalDirectoryAsync("选择游戏目录") is { } path)
             InstallDirectory.Text = path;
     });
 
@@ -168,7 +168,7 @@ public partial class GameEditorWindow : Window
     private async void ChooseWalkthrough(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         var type = new FilePickerFileType("攻略文件") { Patterns = ["*.txt", "*.md", "*.pdf"] };
-        if (await PickFileAsync("选择本地攻略文件", [type]) is { } path)
+        if (await StorageProvider.PickLocalFileAsync("选择本地攻略文件", [type]) is { } path)
             WalkthroughPath.Text = path;
     });
 
@@ -178,18 +178,6 @@ public partial class GameEditorWindow : Window
     {
         MonitoredProcess.Text = null;
         ExistingProcess.IsVisible = false;
-    }
-
-    private async Task<string?> PickFileAsync(string title, FilePickerFileType[] fileTypes)
-    {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, FileTypeFilter = fileTypes });
-        return files.Count == 0 ? null : files[0].TryGetLocalPath() ?? throw new ArgumentException("请选择本地文件。");
-    }
-
-    private async Task<string?> PickDirectoryAsync(string title)
-    {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
-        return folders.Count == 0 ? null : folders[0].TryGetLocalPath() ?? throw new ArgumentException("请选择本地目录。");
     }
 
     private async Task PickAsync(Func<Task> pick)

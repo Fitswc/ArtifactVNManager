@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -90,11 +89,7 @@ public sealed class BatchMetadataAutoSearchTests
 
     private static BatchMetadataWindow OpenWindow(TestDesktop desktop, IMetadataScraper source, int count)
     {
-        var candidates = Enumerable.Range(0, count).Select(index =>
-        {
-            string executable = desktop.CreateFile(Path.Combine($"game-{index}", "start.exe"));
-            return new GameScanCandidate($"游戏 {index}", Path.GetDirectoryName(executable)!, executable, null, false, false, false);
-        }).ToArray();
+        var candidates = Enumerable.Range(0, count).Select(desktop.CreateBatchCandidate).ToArray();
         var window = new BatchMetadataWindow(desktop.Model, candidates, [source], null);
         window.Show(desktop.Window);
         return window;

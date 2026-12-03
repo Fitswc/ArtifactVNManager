@@ -23,11 +23,10 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
                 var entry = node.Value;
                 if (entry.Key.Path != path || entry.Key.Width != width
                     || !entry.Load.IsCompletedSuccessfully || entry.Load.Result is not { } bitmap
-                    || (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height > maxCachedPixels)
+                    || !FitsCache(bitmap))
                     continue;
 
-                _recent.Remove(node);
-                _recent.AddFirst(node);
+                Touch(node);
                 entry.Leases++;
                 return new Lease(this, entry, bitmap);
             }
@@ -48,8 +47,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
             if (_entries.TryGetValue(key.Value, out var current))
             {
                 node = current;
-                _recent.Remove(node);
-                _recent.AddFirst(node);
+                Touch(node);
             }
             else
             {
@@ -65,11 +63,12 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
         try
         {
             var bitmap = await node.Value.Load;
-            if (bitmap is not null && (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height <= maxCachedPixels)
-                return new Lease(this, node.Value, bitmap);
+            if (bitmap is null || !FitsCache(bitmap))
+            {
+                lock (_gate)
+                    Evict(node);
+            }
 
-            lock (_gate)
-                Evict(node);
             if (bitmap is not null)
                 return new Lease(this, node.Value, bitmap);
         }
@@ -83,6 +82,14 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
 
         Release(node.Value);
         return null;
+    }
+
+    private bool FitsCache(Bitmap bitmap) => (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height <= maxCachedPixels;
+
+    private void Touch(LinkedListNode<Entry> node)
+    {
+        _recent.Remove(node);
+        _recent.AddFirst(node);
     }
 
     private static Key? ReadKey(string path, int width)

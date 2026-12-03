@@ -259,22 +259,19 @@ public partial class MainWindow : Window
             status.Items.Add(choice);
         }
 
-        var details = GameMenuItem("查看详情", "FluentIconBookOpenRegular");
+        var details = GameMenuItem("查看详情", "FluentIconBookOpenRegular", () => OpenGameDetailsAsync(card));
         details.IsVisible = DataContext is MainViewModel { IsLibraryBatchMode: false };
-        details.Click += async (_, _) => await OpenGameDetailsAsync(card);
 
-        var edit = GameMenuItem("修改游戏信息", "FluentIconEditRegular");
-        edit.Click += async (_, _) => await EditGameAsync(card);
+        var edit = GameMenuItem("修改游戏信息", "FluentIconEditRegular", () => EditGameAsync(card));
 
-        var search = GameMenuItem("搜索游戏信息", "FluentIconSearchRegular");
-        search.Click += async (_, _) => await OpenGameDialogAsync(card);
-        var syncVndb = GameMenuItem("下载 VNDB 游玩状态", "FluentIconArrowDownloadRegular");
+        var search = GameMenuItem("搜索游戏信息", "FluentIconSearchRegular", () => OpenGameDialogAsync(card));
+        var syncVndb = GameMenuItem("下载 VNDB 游玩状态", "FluentIconArrowDownloadRegular",
+            () => RunLibraryActionAsync(async viewModel =>
+            {
+                if (await viewModel.SyncVndbPlayStateAsync(card.Game) is { } notice)
+                    viewModel.Notify(notice, NotificationSeverity.Information);
+            }));
         syncVndb.IsVisible = card.Game.VndbId is not null;
-        syncVndb.Click += async (_, _) => await RunLibraryActionAsync(async viewModel =>
-        {
-            if (await viewModel.SyncVndbPlayStateAsync(card.Game) is { } notice)
-                viewModel.Notify(notice, NotificationSeverity.Information);
-        });
 
         var open = GameMenuItem("在文件管理器中打开", "FluentIconFolderOpenRegular");
         string? executableDirectory = card.Game.ExecutablePath is { } executable && Path.IsPathFullyQualified(executable)
@@ -289,8 +286,7 @@ public partial class MainWindow : Window
             return Task.CompletedTask;
         });
 
-        var remove = GameMenuItem("从库中移除游戏", "FluentIconDeleteRegular");
-        remove.Click += async (_, _) => await RemoveGamesAsync([card]);
+        var remove = GameMenuItem("从库中移除游戏", "FluentIconDeleteRegular", () => RemoveGamesAsync([card]));
 
         var menu = new ContextMenu
         {
@@ -301,7 +297,7 @@ public partial class MainWindow : Window
         menu.Open(container);
     }
 
-    private static MenuItem GameMenuItem(string title, string iconResourceKey)
+    private static MenuItem GameMenuItem(string title, string iconResourceKey, Func<Task>? execute = null)
     {
         var item = new MenuItem { Header = title };
         var icon = new PathIcon
@@ -312,6 +308,8 @@ public partial class MainWindow : Window
         };
         icon.Bind(PathIcon.ForegroundProperty, new Binding(nameof(MenuItem.Foreground)) { Source = item });
         item.Icon = icon;
+        if (execute is not null)
+            item.Click += async (_, _) => await execute();
         return item;
     }
 

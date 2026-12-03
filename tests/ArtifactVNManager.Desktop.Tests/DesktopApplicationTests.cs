@@ -460,7 +460,7 @@ public sealed class DesktopApplicationTests
                 Content = new ByteArrayContent(Convert.FromBase64String(
                     path == "/sf/portrait.png"
                         ? "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8DA8B+MEBQAQdMF+08zgXEAAAAASUVORK5CYII="
-                        : "iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg=="))
+                        : TestArtwork.LandscapePng))
             };
         });
 
@@ -975,8 +975,7 @@ public sealed class DesktopApplicationTests
     [Fact]
     public Task BatchMixedSearchShowsAndSavesTheCoverForTheCheckedResult() => RunAsync(async desktop =>
     {
-        string executable = desktop.CreateFile(Path.Combine("Scan", "start.exe"));
-        var candidate = new GameScanCandidate("扫描文件名", Path.GetDirectoryName(executable)!, executable, null, false, false, false);
+        var candidate = desktop.CreateScanCandidate("扫描文件名", Path.Combine("Scan", "start.exe"));
         var (sources, warning) = await desktop.Model.ReadScraperSourcesAsync();
         var dialog = new BatchMetadataWindow(desktop.Model, [candidate], sources, warning);
         dialog.Show(desktop.Window);

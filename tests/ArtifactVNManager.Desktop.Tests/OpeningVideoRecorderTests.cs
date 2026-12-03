@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
-using System.Threading;
 using System.Threading.Tasks;
 using ArtifactVNManager.Views;
 using Xunit;
@@ -19,7 +18,7 @@ public sealed class OpeningVideoRecorderTests
     [InlineData("#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-ENDLIST", 0)]
     public async Task ReadsOnlyExtInfDurations(string manifest, double seconds)
     {
-        using var http = new HttpClient(new PlaylistHandler(_ => manifest));
+        using var http = CreatePlaylistClient(_ => manifest);
 
         Assert.Equal(TimeSpan.FromSeconds(seconds),
             await OpeningVideoRecorder.ReadDurationAsync(http, Playlist, TestContext.Current.CancellationToken));
@@ -29,7 +28,7 @@ public sealed class OpeningVideoRecorderTests
     public async Task FollowsMasterPlaylistToTheFirstVariant()
     {
         var requests = new List<Uri>();
-        using var http = new HttpClient(new PlaylistHandler(address =>
+        using var http = CreatePlaylistClient(address =>
         {
             requests.Add(address);
             return address.AbsolutePath switch
@@ -38,16 +37,13 @@ public sealed class OpeningVideoRecorderTests
                 "/trailers/first/main.m3u8" => "#EXTM3U\n#EXTINF:12.5,\n1.ts",
                 _ => throw new InvalidOperationException($"Unexpected playlist {address}.")
             };
-        }));
+        });
 
         Assert.Equal(TimeSpan.FromSeconds(12.5),
             await OpeningVideoRecorder.ReadDurationAsync(http, Playlist, TestContext.Current.CancellationToken));
         Assert.Equal([Playlist, new Uri(Playlist, "first/main.m3u8")], requests);
     }
 
-    private sealed class PlaylistHandler(Func<Uri, string> manifest) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest(request.RequestUri!)) });
-    }
+    private static HttpClient CreatePlaylistClient(Func<Uri, string> manifest) => TestDesktop.CreateHttpClient((request, _) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest(request.RequestUri!)) }));
 }

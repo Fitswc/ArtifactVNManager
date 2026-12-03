@@ -334,9 +334,7 @@ public partial class BatchMetadataWindow : Window
                     token.ThrowIfCancellationRequested();
                     bool downloadCovers = remainingCoverBytes > 0;
                     BatchStatus.Text = $"正在准备入库 {activity.Completed} / {_rows.Length}";
-                    var work = new Task<(ScannedGameImport Import, bool HasCover)>[group.Length];
-                    for (int index = 0; index < group.Length; index++)
-                        work[index] = PrepareImportAsync(group[index], downloadCovers, request, activity);
+                    var work = Array.ConvertAll(group, row => PrepareImportAsync(row, downloadCovers, request, activity));
                     var prepared = await Task.WhenAll(work);
 
                     foreach (var (item, hasCover) in prepared)
@@ -345,12 +343,11 @@ public partial class BatchMetadataWindow : Window
                         {
                             remainingCoverBytes -= cover.Length;
                             imports.Add(item);
+                            continue;
                         }
-                        else
-                        {
-                            hasUncachedCovers |= hasCover;
-                            imports.Add(item.Cover is null ? item : item with { Cover = null });
-                        }
+
+                        hasUncachedCovers |= hasCover;
+                        imports.Add(item.Cover is null ? item : item with { Cover = null });
                     }
                 }
             }

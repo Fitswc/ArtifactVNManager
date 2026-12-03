@@ -16,7 +16,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task SearchesTitlesAndMapsVndbMetadata()
     {
-        using var http = new HttpClient(new TestHandler(async (request, cancellationToken) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, cancellationToken) =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             Assert.Equal("https://api.vndb.org/kana/vn", request.RequestUri?.AbsoluteUri);
@@ -66,7 +66,7 @@ public sealed class VndbClientTests
     [InlineData(true)]
     public async Task ChecksTheSelectedNovelForACompleteSteamRelease(bool hasSteam)
     {
-        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, token) =>
         {
             Assert.Equal("https://api.vndb.org/kana/vn", request.RequestUri?.AbsoluteUri);
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
@@ -90,7 +90,7 @@ public sealed class VndbClientTests
     [InlineData("[]", null)]
     public async Task FindsNumericSteamAppIdAcrossReleaseLinks(string releases, string? appId)
     {
-        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, token) =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             Assert.Equal("/kana/release", request.RequestUri?.AbsolutePath);
@@ -105,7 +105,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task RejectsMalformedVisualNovelIdBeforeLookingUpSteamAppId()
     {
-        using var http = new HttpClient(new TestHandler((_, _) => throw new InvalidOperationException("Unexpected HTTP request.")));
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => throw new InvalidOperationException("Unexpected HTTP request.")));
 
         await Assert.ThrowsAsync<ArgumentException>(() => new VndbClient(http).FindSteamAppIdAsync("r17", TestContext.Current.CancellationToken));
     }
@@ -113,7 +113,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task DropsInvalidEntriesAndRetainsTraditionalChineseAndFallbackTitles()
     {
-        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("""
                                         {"results":[
@@ -155,7 +155,7 @@ public sealed class VndbClientTests
     [InlineData("null")]
     public async Task MissingResultsAreReportedAsAnInvalidResponse(string body)
     {
-        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(body)
         })));
@@ -166,7 +166,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task BlankSearchDoesNotSendARequest()
     {
-        using var http = new HttpClient(new TestHandler((_, _) => throw new InvalidOperationException("Unexpected request.")));
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => throw new InvalidOperationException("Unexpected request.")));
 
         await Assert.ThrowsAsync<ArgumentException>(() => new VndbClient(http).SearchAsync(" ", CancellationToken.None));
     }
@@ -175,7 +175,7 @@ public sealed class VndbClientTests
     public async Task GalleryCombinesScreenshotsWithAllMatchingReleasePages()
     {
         var cover = new Uri("https://t.vndb.org/cv.t/00/1.jpg");
-        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, token) =>
         {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var query = json.RootElement;
@@ -227,7 +227,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task GalleryKeepsScreenshotsWhenTheReleaseRequestFails()
     {
-        using var http = new HttpClient(new TestHandler((request, _) => Task.FromResult(request.RequestUri?.AbsolutePath == "/kana/release"
+        using var http = new HttpClient(new FixtureHttpHandler((request, _) => Task.FromResult(request.RequestUri?.AbsolutePath == "/kana/release"
             ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
             : GalleryResponse("""{"results":[{"screenshots":[{"thumbnail":"https://t.vndb.org/sf.t/00/1.jpg"}]}]}"""))));
 
@@ -240,7 +240,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task SafeGalleryIncludesRatedCoverScreenshotsAndEveryReleasePage()
     {
-        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, token) =>
         {
             Assert.Equal(HttpMethod.Post, request.Method);
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
@@ -296,7 +296,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task SafeGalleryKeepsEarlierReleaseImagesWhenALaterPageFails()
     {
-        using var http = new HttpClient(new TestHandler(async (request, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (request, token) =>
         {
             if (request.RequestUri?.AbsolutePath == "/kana/vn")
                 return GalleryResponse("""{"results":[{"screenshots":[]}],"more":false}""");
@@ -323,7 +323,7 @@ public sealed class VndbClientTests
     public async Task RateLimitIsExposedWithoutRetrying()
     {
         int requests = 0;
-        using var http = new HttpClient(new TestHandler((_, _) =>
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) =>
         {
             requests++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
@@ -342,7 +342,7 @@ public sealed class VndbClientTests
         var thumbnail = new Uri("https://t.vndb.org/cv.t/23/123.jpg");
         byte[] bytes = [1, 2, 3];
         int requests = 0;
-        using var http = new HttpClient(new TestHandler((request, _) =>
+        using var http = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             requests++;
             Assert.Equal(thumbnail, request.RequestUri);
@@ -359,7 +359,7 @@ public sealed class VndbClientTests
     [Fact]
     public async Task RejectsAnOversizedThumbnail()
     {
-        using var http = new HttpClient(new TestHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new ByteArrayContent(new byte[1024 * 1024 + 1])
         })));
@@ -375,7 +375,7 @@ public sealed class VndbClientTests
     [InlineData("https://name@t.vndb.org/cv.t/23/123.jpg")]
     public async Task RejectsUnsupportedThumbnailAddressesBeforeSendingARequest(string address)
     {
-        using var http = new HttpClient(new TestHandler((_, _) => throw new InvalidOperationException("Unexpected request.")));
+        using var http = new HttpClient(new FixtureHttpHandler((_, _) => throw new InvalidOperationException("Unexpected request.")));
 
         await Assert.ThrowsAsync<ArgumentException>(() => new VndbClient(http)
             .DownloadCoverAsync(new Uri(address, UriKind.RelativeOrAbsolute), CancellationToken.None));
@@ -389,7 +389,7 @@ public sealed class VndbClientTests
         var requestStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var testCancellation = TestContext.Current.CancellationToken;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(testCancellation);
-        using var http = new HttpClient(new TestHandler(async (_, token) =>
+        using var http = new HttpClient(new FixtureHttpHandler(async (_, token) =>
         {
             requestStarted.SetResult(token);
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
@@ -413,7 +413,7 @@ public sealed class VndbClientTests
         var original = new Uri("https://t.vndb.org/sf/00/1.jpg");
         byte[] largerThanAThumbnail = new byte[1024 * 1024 + 1];
         int requests = 0;
-        using var http = new HttpClient(new TestHandler((request, _) =>
+        using var http = new HttpClient(new FixtureHttpHandler((request, _) =>
         {
             requests++;
             Assert.Equal(HttpMethod.Get, request.Method);
@@ -432,10 +432,4 @@ public sealed class VndbClientTests
 
     private static HttpResponseMessage GalleryResponse(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json) };
 
-    private sealed class TestHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handle)
-        : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            handle(request, cancellationToken);
-    }
 }

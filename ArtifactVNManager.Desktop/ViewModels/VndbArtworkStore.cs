@@ -29,9 +29,11 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         Read(gameId, repository.VndbArtworkDirectory(gameId, vndbId), token);
 
     /// <summary>Time left before a failed download may be retried; zero when it is free to try again.</summary>
-    internal TimeSpan GetCooldownRemaining(string gameId, string vndbId)
+    internal TimeSpan GetCooldownRemaining(string gameId, string vndbId) =>
+        GetCooldownRemaining(repository.VndbArtworkDirectory(gameId, vndbId));
+
+    private TimeSpan GetCooldownRemaining(string folder)
     {
-        string folder = repository.VndbArtworkDirectory(gameId, vndbId);
         if (!_failedAt.TryGetValue(folder, out long failedAt))
             return TimeSpan.Zero;
 
@@ -53,8 +55,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             await _downloads.WaitAsync(cancellationToken);
         try
         {
-            if (File.Exists(complete) || _failedAt.TryGetValue(folder, out long failedAt)
-                && Stopwatch.GetElapsedTime(failedAt) < FailureCooldown)
+            if (File.Exists(complete) || GetCooldownRemaining(folder) > TimeSpan.Zero)
                 return await Task.Run(() => Read(gameId, folder, cancellationToken), cancellationToken);
 
             return await Task.Run(() => DownloadAsync(gameId, vndbId, folder, complete, cancellationToken,

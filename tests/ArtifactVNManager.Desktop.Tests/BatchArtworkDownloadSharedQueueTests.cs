@@ -17,7 +17,7 @@ namespace ArtifactVNManager.Desktop.Tests;
 public sealed class BatchArtworkDownloadSharedQueueTests
 {
     private static readonly byte[] Landscape =
-        Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAH0lEQVR4nGOonLSWpohh1IJRC0YtGLVg1IJRC+hhAQBlot4ukkyfFAAAAABJRU5ErkJggg==");
+        Convert.FromBase64String(TestArtwork.LandscapePng);
 
     [Fact]
     public Task GalleryAndPortraitDownloadsShareOneQueue()
@@ -42,9 +42,7 @@ public sealed class BatchArtworkDownloadSharedQueueTests
 
             var batch = Enumerable.Range(0, gameCount).Select(index =>
             {
-                string executable = desktop.CreateFile(Path.Combine($"game-{index}", "start.exe"));
-                var candidate = new GameScanCandidate($"游戏 {index}", Path.GetDirectoryName(executable)!,
-                    executable, null, false, false, false);
+                var candidate = desktop.CreateBatchCandidate(index);
                 var character = new GameCharacter("主角", null,
                     Image: new Uri($"https://cdn.ymgal.games/portrait-{index}.png"));
                 var metadata = new ScrapedGame("vndb", $"v{17 + index}", candidate.Title,
