@@ -90,6 +90,68 @@ public sealed partial class MainViewModel
         }
     }
 
+    public int[] YtDlpConcurrentFragmentsOptions { get; } = [1, 2, 3, 4];
+    [ObservableProperty] public partial int SelectedYtDlpConcurrentFragments { get; set; } = 1;
+    [ObservableProperty] public partial int YtDlpConcurrentFragments { get; private set; } = 1;
+
+    partial void OnSelectedYtDlpConcurrentFragmentsChanged(int value)
+    {
+        if (!IsReady || value == YtDlpConcurrentFragments)
+            return;
+
+        SaveYtDlpConcurrentFragmentsCommand.Execute(value);
+    }
+
+    [RelayCommand]
+    private async Task SaveYtDlpConcurrentFragmentsAsync(int value)
+    {
+        value = Math.Clamp(value, 1, 4);
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { YtDlpConcurrentFragments = value });
+            YtDlpConcurrentFragments = value;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments;
+            ReportError("无法保存并发分片设置", error);
+        }
+    }
+
+    public int[] HlsSegmentConcurrencyOptions { get; } = [1, 2, 3, 4, 5, 6, 7, 8];
+    [ObservableProperty] public partial int SelectedHlsSegmentConcurrency { get; set; } = 6;
+    [ObservableProperty] public partial int HlsSegmentConcurrency { get; private set; } = 6;
+
+    partial void OnSelectedHlsSegmentConcurrencyChanged(int value)
+    {
+        if (!IsReady || value == HlsSegmentConcurrency)
+            return;
+
+        SaveHlsSegmentConcurrencyCommand.Execute(value);
+    }
+
+    [RelayCommand]
+    private async Task SaveHlsSegmentConcurrencyAsync(int value)
+    {
+        value = Math.Clamp(value, 1, 8);
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { HlsSegmentConcurrency = value });
+            HlsSegmentConcurrency = value;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SelectedHlsSegmentConcurrency = HlsSegmentConcurrency;
+            ReportError("无法保存 HLS 分段并发设置", error);
+        }
+    }
+
     partial void OnSelectedVideoDecodeModeChanged(VideoDecodeOption? value)
     {
         if (!IsReady || value is null || value.Id == VideoDecodeMode)
@@ -419,7 +481,8 @@ public sealed partial class MainViewModel
             string recording = Path.Combine(directory, "recording.ts");
             File.Delete(recording);
             var progress = new Progress<double>(value => activity.ReportProgress((int)Math.Round(value * 100)));
-            await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, recording, progress, token);
+            await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, recording, progress, token,
+                HlsSegmentConcurrency);
             File.Move(recording, path);
         }
         else
@@ -436,7 +499,8 @@ public sealed partial class MainViewModel
             ffmpeg = await EnsureVideoToolAsync("FFmpeg", _openingVideos.FindFfmpeg, _openingVideos.InstallFfmpegAsync, cancellation);
 
         var progress = ObserveVideoProgress(activity);
-        return await OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress, cancellation.Token);
+        return await OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress, cancellation.Token,
+            YtDlpConcurrentFragments);
     }
 
     private static Progress<DownloadProgress> ObserveVideoProgress(BackgroundActivity activity) => new(update => activity.ReportProgress(

@@ -842,7 +842,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
     {
         using var metadata = ReadMetadata(id);
         var details = ReadMetadataDetails(metadata);
-        var stored = new ScraperGameIds(details?.VndbId, details?.YmgalId, details?.BangumiId);
+        var stored = new ScraperGameIds(details?.VndbId, details?.YmgalId, details?.BangumiId, details?.SteamAppId);
         var merged = ReadMetadataScraperIds(metadata, details).WithFallback(ids);
         if (stored == merged)
             return;
@@ -856,6 +856,8 @@ public sealed partial class GameRepository(AppDataPaths paths)
             fields["ymgalId"] = ymgalId;
         if (merged.BangumiId is { } bangumiId)
             fields["bangumiId"] = bangumiId;
+        if (merged.SteamAppId is { } steamAppId)
+            fields["steamAppId"] = steamAppId;
 
         ReplaceFile(Path.Combine(GameDataDirectory(id), "metadata.json"),
             Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n"), created);

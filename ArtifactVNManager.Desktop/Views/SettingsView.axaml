@@ -144,6 +144,32 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="yt-dlp 并发分片" FontWeight="SemiBold" />
+                                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                           Text="多分片并发可能会导致 YouTube 或 Bilibili 触发流量风控，下载被限速或中断。" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" MinWidth="96"
+                                      ItemsSource="{Binding YtDlpConcurrentFragmentsOptions}"
+                                      SelectedItem="{Binding SelectedYtDlpConcurrentFragments, Mode=TwoWay}"
+                                      AutomationProperties.Name="yt-dlp 并发分片" />
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="HLS 分段并发" FontWeight="SemiBold" />
+                                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                           Text="Steam 预告片分段下载的并发数。过高可能触发 CDN 限速。" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" MinWidth="96"
+                                      ItemsSource="{Binding HlsSegmentConcurrencyOptions}"
+                                      SelectedItem="{Binding SelectedHlsSegmentConcurrency, Mode=TwoWay}"
+                                      AutomationProperties.Name="HLS 分段并发" />
+                        </Grid>
+                    </Border>
                     <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
                         <TextBlock Text="插件管理" Classes="sectionTitle" />
                         <ItemsControl ItemsSource="{Binding PluginOptions}">

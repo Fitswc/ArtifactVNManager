@@ -147,24 +147,30 @@ public sealed partial class MainViewModel : ViewModelBase
         if (_shutdown.IsCancellationRequested || GameDetails?.Card.Game.Id == card.Game.Id)
             return;
 
+        _detailsNavigation?.Cancel();
         var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
-        // Start the backdrop before the page appears so the details view binds a ready image
-        // instead of starting the decode after the transition.
-        var backdrop = details.LoadBackdropAsync(card, request.Token);
-        NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
         _detailsNavigation = request;
         try
         {
-            // Give the content presenter and entrance priority over the text details load.
+            await details.LoadBackdropAsync(card, request.Token);
+            if (request.IsCancellationRequested)
+                return;
+
+            NavigateTo(details.ReturnToHome ? _library : SelectedPage, details, request);
             await Dispatcher.Yield(DispatcherPriority.Background);
             if (!request.IsCancellationRequested)
-                await Task.WhenAll(backdrop, details.RefreshTextAsync(card, request.Token));
+                await details.RefreshTextAsync(card, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
         }
         finally
         {
             if (ReferenceEquals(_detailsNavigation, request))
                 _detailsNavigation = null;
+            if (!ReferenceEquals(GameDetails, details))
+                details.ReleaseBackdrop();
         }
     }
 
@@ -174,9 +180,10 @@ public sealed partial class MainViewModel : ViewModelBase
         NavigateTo(GameDetails is { ReturnToHome: true } ? _home : SelectedPage);
     }
 
-    private void NavigateTo(NavigationPage? page, GameDetailsViewModel? details = null)
+    private void NavigateTo(NavigationPage? page, GameDetailsViewModel? details = null, CancellationTokenSource? detailsRequest = null)
     {
-        _detailsNavigation?.Cancel();
+        if (!ReferenceEquals(_detailsNavigation, detailsRequest))
+            _detailsNavigation?.Cancel();
         bool selectionChanged = _selectedPage != page;
         var previousDetails = GameDetails;
         bool wasHomeShowcase = IsHomeShowcase;
@@ -583,6 +590,10 @@ public sealed partial class MainViewModel : ViewModelBase
                 ? settings.HardwareDecodeModule
                 : "d3d11va";
             SelectedHardwareDecodeModule = HardwareDecodeModule;
+            YtDlpConcurrentFragments = Math.Clamp(settings.YtDlpConcurrentFragments, 1, 4);
+            SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments;
+            HlsSegmentConcurrency = Math.Clamp(settings.HlsSegmentConcurrency, 1, 8);
+            SelectedHlsSegmentConcurrency = HlsSegmentConcurrency;
             ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
@@ -801,6 +812,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
+        if (metadata is not null)
+            metadata = await AttachSteamAppIdAsync(metadata);
         string id = await RunLibraryIoAsync("添加游戏",
             () => metadata is null ? _gameRepository.Add(game)
                 : _gameRepository.AddScrapedGame(game, metadata, cover, openingVideo));
@@ -811,9 +824,29 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
+        metadata = await AttachSteamAppIdAsync(metadata);
         string title = await RunLibraryIoAsync("更新刮削资料",
             () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover, openingVideo));
         StartSavedArtworkDownloads(id, metadata.VndbId, title);
+    }
+
+    // VNDB 把 Steam 链接放在 release 行，VN 级 extlinks 常常是空的，保存前补查一次。
+    private async Task<ScrapedGame> AttachSteamAppIdAsync(ScrapedGame metadata)
+    {
+        if (metadata.Details?.SteamAppId is not null || metadata.VndbId is not { } vndbId)
+            return metadata;
+        try
+        {
+            return await _vndbScraper.FindSteamAppIdAsync(vndbId, _shutdown) is { } appId
+                ? metadata with { Details = (metadata.Details ?? new ScrapedGameDetails()) with { SteamAppId = appId } }
+                : metadata;
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or JsonException
+                                          or ArgumentException or InvalidOperationException or OperationCanceledException)
+        {
+            Trace.TraceWarning($"无法补查 Steam AppID：{error.Message}");
+            return metadata;
+        }
     }
 
     private void StartSavedArtworkDownloads(string id, string? vndbId, string title)

@@ -22,6 +22,8 @@ public sealed record AppSettings
     public string HomeVideoEndBehavior { get; init; } = "loop";
     public string VideoDecodeMode { get; init; } = "auto";
     public string HardwareDecodeModule { get; init; } = "d3d11va";
+    public int YtDlpConcurrentFragments { get; init; } = 1;
+    public int HlsSegmentConcurrency { get; init; } = 6;
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int VideoDownloadConcurrency { get; init; } = DefaultVideoDownloadConcurrency;

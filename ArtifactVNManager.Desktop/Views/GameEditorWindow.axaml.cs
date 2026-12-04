@@ -174,7 +174,8 @@ public partial class GameEditorWindow : WorkWindow
         [
             ("VNDB", _scraperIds.VndbId),
             ("月幕Gal", _scraperIds.YmgalId),
-            ("Bangumi", _scraperIds.BangumiId)
+            ("Bangumi", _scraperIds.BangumiId),
+            ("Steam", _scraperIds.SteamAppId)
         ];
         BasicPage.ScraperIds.Text = string.Join(" ; ", entries.Where(entry => entry.Id is not null)
             .Select(entry => $"<{entry.Source}: {entry.Id}>"));

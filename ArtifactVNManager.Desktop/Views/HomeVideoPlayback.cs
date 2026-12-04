@@ -66,8 +66,10 @@ internal sealed class HomeVideoPlayback : IDisposable
             _capture = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         LibVLCSharp.Shared.Core.Initialize();
+        // 取帧实例只要一帧，硬件解码没有收益，还会让 VLC 先探测 D3D 格式再回退，直接关掉。
+        string[] decode = _capture is null ? DecodeOptions(decodeMode, hardwareModule) : ["--avcodec-hw=none"];
         // Keep decoder buffers independent of the video output when playback is stopped early.
-        string[] options = ["--no-video-title-show", "--no-avcodec-dr", .. DecodeOptions(decodeMode, hardwareModule)];
+        string[] options = ["--no-video-title-show", "--no-avcodec-dr", .. decode];
         _library = new LibVLC(_capture is null ? options : [.. options, "--no-audio"]);
         try
         {
@@ -233,6 +235,12 @@ internal sealed class HomeVideoPlayback : IDisposable
         if (width == 0 || height == 0)
             return 0;
 
+        // VLC 3 probes hardware surfaces even in software mode. Reject them before it builds an RGB converter.
+        if (Marshal.PtrToStringAnsi(chroma, 4) is "DX11" or "DX10" or "DXA9" or "DXA0"
+            or "VAOP" or "VAO0" or "VDV0" or "VDV2" or "VDV4" or "VDOR"
+            or "CVPN" or "CVPY" or "CVPI" or "CVPB" or "CVPP" or "ANOP" or "MMAL")
+            return 0;
+
         lock (_frames)
         {
             FreeFrames();
@@ -250,7 +258,7 @@ internal sealed class HomeVideoPlayback : IDisposable
                 _size = new PixelSize(pixelWidth, pixelHeight);
                 _stride = (pixelWidth * 4 + 31) & ~31;
 
-                // Keep resize out of VLC's chroma conversion chain and retain its aligned RV32 buffer.
+                // Resize in Skia and request packed BGRA directly, without VLC's RV32 mask negotiation.
                 _allocation = Marshal.AllocHGlobal(checked(sourceStride * sourceLines + 31));
                 _pixels = _allocation + (int)((32 - (_allocation.ToInt64() & 31)) & 31);
                 bool scaleFrame = scale < 1d;
@@ -265,7 +273,7 @@ internal sealed class HomeVideoPlayback : IDisposable
                         Marshal.UnsafeAddrOfPinnedArrayElement(_latestFrame, 0), _stride);
                 }
 
-                Marshal.Copy("RV32"u8.ToArray(), 0, chroma, 4);
+                Marshal.Copy("BGRA"u8.ToArray(), 0, chroma, 4);
                 pitch = (uint)sourceStride;
                 lines = (uint)sourceLines;
                 return 1;

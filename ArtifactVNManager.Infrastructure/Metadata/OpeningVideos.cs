@@ -357,7 +357,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
 
     /// <summary>下载成功时返回暂存的 MP4 路径。入库和暂存目录清理由调用方管理。</summary>
     public static async Task<string> DownloadAsync(string ytDlp, string? ffmpeg, OpeningVideo video, string stagingDirectory,
-        IProgress<DownloadProgress>? progress, CancellationToken cancellationToken)
+        IProgress<DownloadProgress>? progress, CancellationToken cancellationToken, int concurrentFragments = 1)
     {
         if (!IsVideoId(video.Source, video.Id))
             throw new ArgumentException("视频编号无效。", nameof(video));
@@ -374,6 +374,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         options.DownloaderArgs = "ffmpeg:-nostats -loglevel 0";
         options.NoOverwrites = true;
         options.Progress = true;
+        options.ConcurrentFragments = concurrentFragments > 1 ? concurrentFragments : null;
 
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(ytDlp)

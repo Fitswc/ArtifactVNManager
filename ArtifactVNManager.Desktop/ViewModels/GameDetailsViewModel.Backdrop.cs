@@ -28,18 +28,23 @@ public sealed partial class GameDetailsViewModel
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _backdropRequest = request;
         var token = request.Token;
-        var (banner, backdrop) = await Library.TakeDetailArtworkAsync(card, token);
-        if (ReferenceEquals(_backdropRequest, request))
-            _backdropRequest = null;
-
-        if (token.IsCancellationRequested)
+        try
         {
-            banner?.Dispose();
-            backdrop?.Dispose();
-            return;
-        }
+            var (banner, backdrop) = await Library.TakeDetailArtworkAsync(card, token);
+            if (token.IsCancellationRequested)
+            {
+                banner?.Dispose();
+                backdrop?.Dispose();
+                return;
+            }
 
-        ReplaceBackdrop(banner, backdrop);
+            ReplaceBackdrop(banner, backdrop);
+        }
+        finally
+        {
+            if (ReferenceEquals(_backdropRequest, request))
+                _backdropRequest = null;
+        }
     }
 
     internal void ReleaseBackdrop()
