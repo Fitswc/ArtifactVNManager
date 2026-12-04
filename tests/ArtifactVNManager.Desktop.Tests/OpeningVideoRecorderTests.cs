@@ -44,6 +44,14 @@ public sealed class OpeningVideoRecorderTests
         Assert.Equal([Playlist, new Uri(Playlist, "first/main.m3u8")], requests);
     }
 
+    [Theory]
+    [InlineData("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"aud\"\nv.m3u8", true)]
+    [InlineData("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\n1.m4s", true)]
+    [InlineData("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",URI=\"sub.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8", false)]
+    [InlineData("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8", false)]
+    public void RecordsPlaylistsTheSegmentPathCannotMuxOrIndex(string playlist, bool expected) =>
+        Assert.Equal(expected, OpeningVideoRecorder.NeedsMuxedRecording(playlist));
+
     private static HttpClient CreatePlaylistClient(Func<Uri, string> manifest) => TestDesktop.CreateHttpClient((request, _) =>
         Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest(request.RequestUri!)) }));
 }

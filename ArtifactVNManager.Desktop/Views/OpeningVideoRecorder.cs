@@ -67,12 +67,17 @@ internal static class OpeningVideoRecorder
     {
         Uri media = playlist;
         string text = await Client.GetStringAsync(media, token).ConfigureAwait(false);
+        // 独立音轨的分片只有视频变体，fMP4 分片拼接出来没有索引且与 .ts 扩展名不符。两种都交给录制路径。
+        if (NeedsMuxedRecording(text))
+            return false;
         for (int depth = 0; depth < 4 && text.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal); depth++)
         {
             if (BestVariant(text, media) is not { } best)
                 return false;
             media = best;
             text = await Client.GetStringAsync(media, token).ConfigureAwait(false);
+            if (NeedsMuxedRecording(text))
+                return false;
         }
 
         if (text.Contains("#EXT-X-KEY", StringComparison.Ordinal)
@@ -113,6 +118,12 @@ internal static class OpeningVideoRecorder
             await output.WriteAsync(bytes, token).ConfigureAwait(false);
         return true;
     }
+
+    // 独立音轨会丢音；fMP4（EXT-X-MAP）拼接没有索引，也和 .ts 扩展名不符。
+    internal static bool NeedsMuxedRecording(string playlist) =>
+        playlist.Contains("#EXT-X-MAP:", StringComparison.Ordinal)
+        || playlist.Contains("#EXT-X-MEDIA:", StringComparison.Ordinal)
+        && playlist.Contains("TYPE=AUDIO", StringComparison.Ordinal);
 
     private static Uri? BestVariant(string text, Uri baseUri)
     {
