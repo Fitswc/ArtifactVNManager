@@ -118,11 +118,9 @@ public sealed class RemoteArtworkThumbnail : Image
         using var request = new CancellationTokenSource();
         _request = request;
         Bitmap? image = null;
-        bool failed = false;
         try
         {
             image = await load(width, request).ConfigureAwait(false);
-            failed = image is null;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -130,7 +128,7 @@ public sealed class RemoteArtworkThumbnail : Image
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
                                           or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            failed = true;
+            // A failed load leaves image null, and that is what HasFailed reports.
         }
         finally
         {
@@ -143,7 +141,7 @@ public sealed class RemoteArtworkThumbnail : Image
                 if (image is not null)
                     _previewLease = GetValue(PreviewCacheProperty)?.KeepPreview(load, width, image);
                 Source = image;
-                HasFailed = failed;
+                HasFailed = image is null;
                 return true;
             }, DispatcherPriority.Background);
             if (!applied)

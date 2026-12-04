@@ -78,16 +78,16 @@ internal sealed class ScraperSearchRow : ObservableObject
     private async Task<Bitmap?> LoadCoverThumbnailAsync(ScrapedGame metadata, int width, CancellationTokenSource request)
     {
         var current = LoadedDetails ?? metadata;
+        Func<ScraperCoverSource, CancellationToken, Task<byte[]>>? download = _previews is null ? null : ReadPreviewBytesAsync;
         var cover = await ScraperCover.LoadAsync(Scraper, current, width, request.Token, selected: PreviewedCover,
-            download: _previews is null ? null : ReadPreviewBytesAsync);
+            download: download);
         if (cover is null && _readThumbnailDetails is not null && LoadedDetails is null && PreviewedCover is null)
         {
             var details = await _readThumbnailDetails(this, request);
             request.Token.ThrowIfCancellationRequested();
             LoadedDetails = details;
             if (!ScraperCover.HasSameAddresses(current, details))
-                cover = await ScraperCover.LoadAsync(Scraper, details, width, request.Token,
-                    download: _previews is null ? null : ReadPreviewBytesAsync);
+                cover = await ScraperCover.LoadAsync(Scraper, details, width, request.Token, download: download);
         }
 
         if (cover is not { } loaded)

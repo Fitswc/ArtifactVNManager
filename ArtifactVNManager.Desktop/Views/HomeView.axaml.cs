@@ -157,8 +157,9 @@ public partial class HomeView : UserControl
                 if (_playback is null)
                     VideoLoadingOverlay.IsVisible = false;
             }
-            if (starting is { } unused)
-                await Task.Run(() => DisposePlayback(unused));
+            // A player whose start lost the race never became the active playback; release it here.
+            if (starting is { } orphan)
+                await Task.Run(() => DisposePlayback(orphan));
             request.Dispose();
         }
     }

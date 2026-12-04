@@ -147,8 +147,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
         var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
         NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
-        if (!ReferenceEquals(GameDetails, details))
-            return;
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
         _detailsNavigation = request;

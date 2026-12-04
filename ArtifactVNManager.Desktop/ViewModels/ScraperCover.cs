@@ -26,14 +26,14 @@ internal static class ScraperCover
             : preferOriginal
                 ? Addresses(game).OrderBy(source => source.Original ? 0 : 1)
                 : Addresses(game);
+        Func<ScraperCoverSource, CancellationToken, Task<byte[]>> fetch = download
+            ?? ((source, cancellation) => scraper.DownloadImageAsync(source.Address, source.Original, cancellation));
         foreach (var source in sources)
         {
-            (Uri address, bool original) = source;
             string stage = "下载";
             try
             {
-                byte[] bytes = await (download?.Invoke(source, token) ?? scraper.DownloadImageAsync(address, original, token))
-                    .ConfigureAwait(false);
+                byte[] bytes = await fetch(source, token).ConfigureAwait(false);
                 stage = "解码";
                 var preview = await DecodeAsync(bytes, width, token).ConfigureAwait(false);
                 return (bytes, preview, source);
@@ -42,7 +42,7 @@ internal static class ScraperCover
                                               or InvalidOperationException or NotSupportedException
                                           || error is OperationCanceledException && !token.IsCancellationRequested)
             {
-                failed?.Invoke(address, stage, error);
+                failed?.Invoke(source.Address, stage, error);
                 token.ThrowIfCancellationRequested();
             }
         }

@@ -78,6 +78,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
         if (key is null)
             return null;
 
+        var imageDecoder = decode ?? ((file, pixelWidth) => LocalArtwork.Decode(file, pixelWidth));
         LinkedListNode<Entry> node;
         lock (_gate)
         {
@@ -88,7 +89,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
             }
             else
             {
-                node = Cache(new Entry(key.Value, Task.Run(() => decode is null ? LocalArtwork.Decode(path, width) : decode(path, width))));
+                node = Cache(new Entry(key.Value, Task.Run(() => imageDecoder(path, width))));
             }
 
             node.Value.Leases++;
