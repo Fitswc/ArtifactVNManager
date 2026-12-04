@@ -205,7 +205,8 @@
                                         <TextBlock Text="过滤" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2"
+                                        <MenuFlyout views:AcrylicPopup.Enabled="True"
+                                                    Placement="BottomEdgeAlignedRight" VerticalOffset="2"
                                                     Opening="PopulateLibraryFilters">
                                             <MenuItem Header="全部游戏" ToggleType="Radio"
                                                       GroupName="LibraryFilter"
@@ -249,7 +250,8 @@
                                         <TextBlock Text="排序" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2">
+                                        <MenuFlyout views:AcrylicPopup.Enabled="True"
+                                                    Placement="BottomEdgeAlignedRight" VerticalOffset="2">
                                             <MenuItem Header="最近活动" ToggleType="Radio" GroupName="LibrarySort"
                                                       Command="{Binding SetLibrarySortCommand}"
                                                       CommandParameter="{x:Static vm:LibrarySortOrder.Recent}"
@@ -275,7 +277,8 @@
                                     <PathIcon Classes="actionIcon"
                                               Data="{DynamicResource FluentIconMoreHorizontalRegular}" />
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="2">
+                                        <MenuFlyout views:AcrylicPopup.Enabled="True"
+                                                    Placement="BottomEdgeAlignedRight" VerticalOffset="2">
                                             <MenuItem Header="批量扫描游戏…" Click="ScanLibrary">
                                                 <MenuItem.Icon>
                                                     <PathIcon Classes="actionIcon"

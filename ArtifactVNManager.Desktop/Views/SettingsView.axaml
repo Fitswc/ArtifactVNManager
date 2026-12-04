@@ -27,6 +27,17 @@
                         </Grid>
                     </Border>
                     <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24" RowSpacing="4" MinWidth="340">
+                            <TextBlock Text="GPU 加速" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="1" Classes="secondary" TextWrapping="Wrap"
+                                       Text="关闭后使用软件渲染。更改将在重启应用后生效。" />
+                            <ToggleSwitch Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center"
+                                          IsChecked="{Binding GpuAccelerationEnabled, Mode=OneWay}"
+                                          Command="{Binding ToggleGpuAccelerationCommand}"
+                                          OnContent="开" OffContent="关" AutomationProperties.Name="GPU 加速" />
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
                             <TextBlock Text="OP 主页" FontWeight="SemiBold" VerticalAlignment="Center" />
                             <ToggleSwitch Grid.Column="1" x:Name="HomeOpeningVideoSwitch"

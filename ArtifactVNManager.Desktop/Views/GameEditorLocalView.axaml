@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ArtifactVNManager.Views.GameEditorLocalView">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="10" Margin="0,12,8,4">
+            <TextBlock Text="本地关联" Classes="sectionTitle" />
+            <CheckBox x:Name="LinkLocalGame" Content="关联本地游戏" />
+            <StackPanel Spacing="10" IsVisible="{Binding #LinkLocalGame.IsChecked}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="启动文件" />
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="ExecutablePath" AutomationProperties.Name="启动文件路径" />
+                        <Button Grid.Column="1" Content="浏览…" Click="ChooseExecutable"
+                                AutomationProperties.Name="选择启动文件" />
+                        <Button x:Name="ChooseBundleButton" Grid.Column="2" Content="选择 .app" Click="ChooseBundle" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="游戏目录" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="InstallDirectory" AutomationProperties.Name="游戏目录" />
+                        <Button Grid.Column="1" Content="浏览…" Click="ChooseDirectory"
+                                AutomationProperties.Name="选择游戏目录" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="启动参数" />
+                    <TextBox x:Name="LaunchArguments" AutomationProperties.Name="启动参数" />
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="本地攻略文件" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="WalkthroughPath" AutomationProperties.Name="本地攻略文件路径"
+                             PlaceholderText=".txt、.md 或 .pdf" />
+                    <Button Grid.Column="1" Content="浏览…" Click="ChooseWalkthrough" AutomationProperties.Name="选择攻略文件" />
+                    <Button Grid.Column="2" Content="清除" Click="ClearWalkthrough" AutomationProperties.Name="清除攻略文件路径" />
+                </Grid>
+            </StackPanel>
+            <StackPanel x:Name="ExistingProcess" Spacing="4">
+                <TextBlock Text="指定的监控进程" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="MonitoredProcess" IsReadOnly="True" AutomationProperties.Name="指定的监控进程" />
+                    <Button x:Name="ClearMonitorButton" Grid.Column="1" Content="移除进程指定" Click="ClearMonitor" />
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

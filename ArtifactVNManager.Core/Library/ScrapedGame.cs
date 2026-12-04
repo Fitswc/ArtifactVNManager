@@ -52,4 +52,5 @@ public sealed record GameCharacter(
     long? Id = null,
     long? VoiceActorId = null,
     int? Position = null,
-    Uri? Image = null);
+    Uri? Image = null,
+    string? LocalImagePath = null);

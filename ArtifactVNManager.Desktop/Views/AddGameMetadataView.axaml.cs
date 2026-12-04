@@ -1,0 +1,18 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+namespace ArtifactVNManager.Views;
+
+public partial class AddGameMetadataView : UserControl
+{
+    public AddGameMetadataView() => InitializeComponent();
+
+    internal AddGameWindow? Owner { get; set; }
+
+    private void ChangeSearchTitle(object? sender, TextChangedEventArgs e) => Owner?.ChangeSearchTitle(sender, e);
+    private void SearchOnEnter(object? sender, KeyEventArgs e) => Owner?.SearchOnEnter(sender, e);
+    private void ChangeSearchSource(object? sender, SelectionChangedEventArgs e) => Owner?.ChangeSearchSource(sender, e);
+    private void Search(object? sender, RoutedEventArgs e) => Owner?.Search(sender, e);
+    private void SelectResult(object? sender, SelectionChangedEventArgs e) => Owner?.SelectResult(sender, e);
+}

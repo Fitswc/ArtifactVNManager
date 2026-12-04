@@ -16,6 +16,7 @@ public sealed record AppSettings
     public const int DefaultVideoDownloadConcurrency = 2;
 
     public string Theme { get; init; } = "system";
+    public bool GpuAccelerationEnabled { get; init; } = true;
     public string? HomeMediaPath { get; init; }
     public bool HomeOpeningVideoEnabled { get; init; } = true;
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
@@ -33,6 +34,7 @@ public sealed record AppSettings
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
 [JsonSerializable(typeof(ScraperSettings))]
 [JsonSerializable(typeof(ScrapedGame))]
+[JsonSerializable(typeof(GamePresentation))]
 internal partial class ConfigJsonContext : JsonSerializerContext;
 
 public sealed class JsonConfigStore(AppDataPaths paths)

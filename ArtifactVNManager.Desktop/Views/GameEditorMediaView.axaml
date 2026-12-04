@@ -1,0 +1,68 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:ArtifactVNManager.Views"
+             x:Class="ArtifactVNManager.Views.GameEditorMediaView">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="20" Margin="0,12,8,4">
+            <StackPanel Spacing="10">
+                <TextBlock Text="图片与片头视频" Classes="sectionTitle" />
+                <StackPanel Spacing="4">
+                    <TextBlock Text="封面" />
+                    <views:LocalArtwork FilePath="{Binding #CoverPath.Text}" DecodeWidth="240" Height="120" Stretch="Uniform" HorizontalAlignment="Left" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="CoverPath" AutomationProperties.Name="封面路径" />
+                        <Button Grid.Column="1" Content="浏览…" Click="ChooseCover" AutomationProperties.Name="选择封面" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="主页横幅" />
+                    <views:LocalArtwork FilePath="{Binding #BannerPath.Text}" DecodeWidth="380" Height="108" Stretch="Uniform" HorizontalAlignment="Left" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="BannerPath" AutomationProperties.Name="横幅路径" />
+                        <Button Grid.Column="1" Content="浏览…" Click="ChooseBanner" AutomationProperties.Name="选择横幅" />
+                    </Grid>
+                </StackPanel>
+                <TextBlock Text="详情页背景" />
+                <views:LocalArtwork FilePath="{Binding #BackdropPath.Text}" DecodeWidth="380" Height="108"
+                                    Stretch="Uniform" HorizontalAlignment="Left" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="BackdropPath" AutomationProperties.Name="详情页背景路径" />
+                    <Button Grid.Column="1" Content="从本地选择…" Click="ChooseBackdrop" />
+                </Grid>
+                <TextBlock Text="片头视频（OP）" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="OpeningVideoPath" AutomationProperties.Name="片头视频路径" />
+                    <Button Grid.Column="1" Content="从本地选择…" Click="ChooseOpeningVideo" />
+                </Grid>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="10">
+                <TextBlock Text="刮削图片" Classes="sectionTitle" />
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <ComboBox x:Name="ImageSource" MinWidth="112" AutomationProperties.Name="图片来源" />
+                    <TextBox Grid.Column="1" x:Name="ImageQuery" AutomationProperties.Name="图片搜索词" />
+                    <Button Grid.Column="2" Content="搜索图片" Click="SearchImages" />
+                </Grid>
+                <TextBlock x:Name="ImageStatus" Classes="secondary" TextWrapping="Wrap" />
+                <ListBox x:Name="ImageChoices" MaxHeight="230" AutomationProperties.Name="刮削图片候选">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="views:EditorImage">
+                            <Grid ColumnDefinitions="100,*" ColumnSpacing="10">
+                                <views:LocalArtwork FilePath="{Binding Path}" DecodeWidth="180" Height="72" Stretch="Uniform" />
+                                <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox x:Name="ImageTarget" SelectedIndex="0" AutomationProperties.Name="图片用途">
+                        <ComboBoxItem Content="封面" />
+                        <ComboBoxItem Content="主页横幅" />
+                        <ComboBoxItem Content="详情页背景" />
+                        <ComboBoxItem Content="当前角色头像" />
+                    </ComboBox>
+                    <Button Content="使用选中的图片" Click="UseImage" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

@@ -23,6 +23,7 @@ public partial class LibraryView : UserControl
     private bool _librarySearchOpen;
     private int _librarySearchTransition;
     private TopLevel? _searchDismissHost;
+    private PopupMotion? _gameMenuMotion;
 
     public LibraryView() => InitializeComponent();
 
@@ -316,6 +317,18 @@ public partial class LibraryView : UserControl
         {
             Placement = e.TryGetPosition(container, out _) ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft,
             Items = { details, status, edit, search, syncVndb, open, remove }
+        };
+        _gameMenuMotion?.CloseImmediately();
+        PopupMotion? motion = null;
+        menu.AttachedToLogicalTree += (_, _) =>
+        {
+            if (motion is null && menu.Parent is Popup popup)
+                _gameMenuMotion = motion = AcrylicPopup.Attach(menu, popup);
+        };
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_gameMenuMotion, motion))
+                _gameMenuMotion = null;
         };
         e.Handled = true;
         menu.Open(container);

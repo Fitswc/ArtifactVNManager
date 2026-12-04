@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ArtifactVNManager.Views.AddGamePathView">
+    <StackPanel Spacing="12">
+        <StackPanel x:Name="LocalPathOptions" Spacing="6"
+                    IsEnabled="{Binding !#NotLocal.IsChecked}">
+            <TextBlock x:Name="PathLabel" Text="游戏路径" Classes="fieldLabel" />
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox x:Name="GamePath" PlaceholderText="选择或粘贴游戏启动文件的路径"
+                         AutomationProperties.LabeledBy="{Binding #PathLabel}" />
+                <Button Grid.Column="1" x:Name="BrowseButton" Content="浏览…" Click="Browse" />
+                <Button Grid.Column="2" x:Name="BrowseBundleButton" Content="选择 .app"
+                        Click="BrowseBundle" IsVisible="False" />
+            </Grid>
+        </StackPanel>
+        <CheckBox x:Name="NotLocal" Content="不在本地" IsCheckedChanged="ChangeLocalMode" />
+        <TextBlock x:Name="PathError" Classes="error" TextWrapping="Wrap" IsVisible="False"
+                   AutomationProperties.LiveSetting="Polite" />
+    </StackPanel>
+</UserControl>

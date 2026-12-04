@@ -43,7 +43,12 @@ public partial class AddGameWindow : Window
     public AddGameWindow()
     {
         InitializeComponent();
-        BrowseBundleButton.IsVisible = OperatingSystem.IsMacOS();
+        PathStep.Owner = this;
+        SearchStep.Owner = this;
+        SearchStep.PreviewPane.Owner = this;
+        SearchStep.PreviewPane.Gallery.Owner = this;
+        OpeningVideoStep.Owner = this;
+        PathStep.BrowseBundleButton.IsVisible = OperatingSystem.IsMacOS();
         Opened += async (_, _) =>
         {
             if (_batchOpeningGames is not null)
@@ -55,12 +60,12 @@ public partial class AddGameWindow : Window
             }
             else if (IsUpdating)
             {
-                SearchTitle.Focus();
+                SearchStep.SearchTitle.Focus();
                 await SearchAsync();
             }
             else
             {
-                GamePath.Focus();
+                PathStep.GamePath.Focus();
             }
         };
         Closed += (_, _) =>
@@ -83,10 +88,10 @@ public partial class AddGameWindow : Window
         _library = library;
         _targetGameId = target?.Game.Id;
         _targetHasOpeningVideo = _targetGameId is not null && library.HasOpeningVideo(_targetGameId);
-        SourceWarning.Text = sourceWarning;
-        SourceWarning.IsVisible = sourceWarning is not null;
-        SearchSource.ItemsSource = sources;
-        SearchSource.SelectedItem = sources.FirstOrDefault(source => source.Id == target?.Game.ExternalSource)
+        SearchStep.SourceWarning.Text = sourceWarning;
+        SearchStep.SourceWarning.IsVisible = sourceWarning is not null;
+        SearchStep.SearchSource.ItemsSource = sources;
+        SearchStep.SearchSource.SelectedItem = sources.FirstOrDefault(source => source.Id == target?.Game.ExternalSource)
             ?? (sources.Count > 0 ? sources[0] : null);
         if (target is not null)
         {
@@ -94,7 +99,7 @@ public partial class AddGameWindow : Window
             StepNumber.IsVisible = false;
             CancelButton.Content = "关闭";
             AddButton.Content = "应用到此游戏";
-            SearchTitle.Text = target.Title;
+            SearchStep.SearchTitle.Text = target.Title;
             ShowStep(search: true);
         }
         SetSearchPrompt();
@@ -120,7 +125,7 @@ public partial class AddGameWindow : Window
         }
     }
 
-    private async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
+    internal async void Browse(object? sender, RoutedEventArgs e) => await PickPathAsync(async () =>
     {
         var types = new FilePickerFileType("游戏启动文件")
         {
@@ -130,7 +135,7 @@ public partial class AddGameWindow : Window
             OperatingSystem.IsWindows() ? [types] : [types, FilePickerFileTypes.All]);
     });
 
-    private async void BrowseBundle(object? sender, RoutedEventArgs e) =>
+    internal async void BrowseBundle(object? sender, RoutedEventArgs e) =>
         await PickPathAsync(() => StorageProvider.PickLocalDirectoryAsync("选择 .app 应用"));
 
     private async Task PickPathAsync(Func<Task<string?>> pick)
@@ -140,47 +145,45 @@ public partial class AddGameWindow : Window
             if (await pick() is { } path && !_closed)
             {
                 LocalGameExecutable.Validate(path);
-                GamePath.Text = path;
-                PathError.IsVisible = false;
+                PathStep.GamePath.Text = path;
+                PathStep.PathError.IsVisible = false;
                 NextButton.Focus();
             }
         }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or NotSupportedException)
         {
-            ShowError(PathError, error.Message);
+            ShowError(PathStep.PathError, error.Message);
         }
     }
 
-    private void ChangeLocalMode(object? sender, RoutedEventArgs e) => PathError.IsVisible = false;
-
     private async void Next(object? sender, RoutedEventArgs e)
     {
-        string? path = NotLocal.IsChecked == true ? null : GamePath.Text?.Trim().Trim('"');
+        string? path = PathStep.NotLocal.IsChecked == true ? null : PathStep.GamePath.Text?.Trim().Trim('"');
         try
         {
-            if (NotLocal.IsChecked != true)
+            if (PathStep.NotLocal.IsChecked != true)
                 LocalGameExecutable.Validate(path);
         }
         catch (ArgumentException error)
         {
-            ShowError(PathError, error.Message);
-            GamePath.Focus();
+            ShowError(PathStep.PathError, error.Message);
+            PathStep.GamePath.Focus();
             return;
         }
 
-        PathError.IsVisible = false;
+        PathStep.PathError.IsVisible = false;
         if (!_enteredSearch || !string.Equals(path, _executablePath, StringComparison.Ordinal))
         {
             _executablePath = path;
             _enteredSearch = true;
             ClearResults();
-            SearchTitle.Text = path is null ? "" : Path.GetFileNameWithoutExtension(path);
+            SearchStep.SearchTitle.Text = path is null ? "" : Path.GetFileNameWithoutExtension(path);
         }
 
         ShowStep(search: true);
-        if (SearchResults.SelectedItem is ScraperSearchRow row)
+        if (SearchStep.SearchResults.SelectedItem is ScraperSearchRow row)
             ShowArtwork(row);
-        SearchTitle.Focus();
+        SearchStep.SearchTitle.Focus();
         UpdateActions();
         if (_resultsQuery != CurrentTitle)
             await SearchAsync();
@@ -197,7 +200,7 @@ public partial class AddGameWindow : Window
         ClearCover();
         ClearGallery();
         ShowStep(search: false);
-        (NotLocal.IsChecked == true ? (Control)NotLocal : GamePath).Focus();
+        (PathStep.NotLocal.IsChecked == true ? (Control)PathStep.NotLocal : PathStep.GamePath).Focus();
     }
 
     private void ShowStep(bool search)
@@ -238,10 +241,10 @@ public partial class AddGameWindow : Window
         Height = height;
     }
 
-    private string CurrentTitle => SearchTitle.Text?.Trim() ?? "";
-    private IMetadataScraper? CurrentSource => SearchSource.SelectedItem as IMetadataScraper;
+    private string CurrentTitle => SearchStep.SearchTitle.Text?.Trim() ?? "";
+    private IMetadataScraper? CurrentSource => SearchStep.SearchSource.SelectedItem as IMetadataScraper;
 
-    private void ChangeSearchSource(object? sender, SelectionChangedEventArgs e)
+    internal void ChangeSearchSource(object? sender, SelectionChangedEventArgs e)
     {
         CancelSearch();
         ClearResults();
@@ -251,11 +254,11 @@ public partial class AddGameWindow : Window
 
     private string ManualAddSuffix => IsUpdating ? "。" : "，或手动添加。";
 
-    private void SetSearchPrompt() => SearchStatus.Text = CurrentSource is { } source
+    private void SetSearchPrompt() => SearchStep.SearchStatus.Text = CurrentSource is { } source
         ? $"输入标题后搜索 {source.Name}。"
         : IsUpdating ? "当前没有启用的刮削源。" : "当前没有启用的刮削源，可以手动添加游戏。";
 
-    private void ChangeSearchTitle(object? sender, TextChangedEventArgs e)
+    internal void ChangeSearchTitle(object? sender, TextChangedEventArgs e)
     {
         if (_searchRequest is null && _resultsQuery != CurrentTitle)
         {
@@ -265,7 +268,7 @@ public partial class AddGameWindow : Window
         UpdateActions();
     }
 
-    private async void SearchOnEnter(object? sender, KeyEventArgs e)
+    internal async void SearchOnEnter(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter)
             return;
@@ -274,7 +277,7 @@ public partial class AddGameWindow : Window
         await SearchAsync();
     }
 
-    private async void Search(object? sender, RoutedEventArgs e) => await SearchAsync();
+    internal async void Search(object? sender, RoutedEventArgs e) => await SearchAsync();
 
     private async Task SearchAsync()
     {
@@ -286,7 +289,7 @@ public partial class AddGameWindow : Window
         using var request = new CancellationTokenSource();
         _searchRequest = request;
         ClearResults();
-        SearchStatus.Text = $"正在搜索 {scraper.Name}…";
+        SearchStep.SearchStatus.Text = $"正在搜索 {scraper.Name}…";
         UpdateActions();
         try
         {
@@ -295,8 +298,8 @@ public partial class AddGameWindow : Window
                 return;
 
             _resultsQuery = title;
-            SearchResults.ItemsSource = result.Games.Select(game => new ScraperSearchRow(scraper, game)).ToArray();
-            SearchStatus.Text = result.Games.Count == 0
+            SearchStep.SearchResults.ItemsSource = result.Games.Select(game => new ScraperSearchRow(scraper, game)).ToArray();
+            SearchStep.SearchStatus.Text = result.Games.Count == 0
                 ? "未找到匹配游戏。试试其他标题" + ManualAddSuffix
                 : result.More ? $"显示前 {result.Games.Count} 条结果，可用更完整的标题缩小范围。"
                     : $"找到 {result.Games.Count} 条结果";
@@ -304,24 +307,24 @@ public partial class AddGameWindow : Window
         catch (OperationCanceledException) when (request.IsCancellationRequested || _closed)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = "搜索已取消。";
+                SearchStep.SearchStatus.Text = "搜索已取消。";
         }
         catch (OperationCanceledException)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = $"{scraper.Name} 查询超时，请重试。";
+                SearchStep.SearchStatus.Text = $"{scraper.Name} 查询超时，请重试。";
         }
         catch (HttpRequestException error)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = error.StatusCode == HttpStatusCode.TooManyRequests
+                SearchStep.SearchStatus.Text = error.StatusCode == HttpStatusCode.TooManyRequests
                     ? $"{scraper.Name} 查询过于频繁，请稍后重试。"
                     : $"无法连接 {scraper.Name}，请重试{ManualAddSuffix}";
         }
         catch (Exception error) when (error is JsonException or InvalidDataException or IOException)
         {
             if (_searchRequest == request)
-                SearchStatus.Text = $"无法读取 {scraper.Name} 的返回结果，请重试。";
+                SearchStep.SearchStatus.Text = $"无法读取 {scraper.Name} 的返回结果，请重试。";
         }
         finally
         {
@@ -330,7 +333,7 @@ public partial class AddGameWindow : Window
                 _searchRequest = null;
                 UpdateActions();
                 if (SearchStep.IsVisible)
-                    SearchTitle.Focus();
+                    SearchStep.SearchTitle.Focus();
             }
         }
     }
@@ -338,8 +341,8 @@ public partial class AddGameWindow : Window
     private void ClearResults()
     {
         _resultsQuery = null;
-        SearchResults.SelectedItem = null;
-        SearchResults.ItemsSource = null;
+        SearchStep.SearchResults.SelectedItem = null;
+        SearchStep.SearchResults.ItemsSource = null;
     }
 
     private void CancelSearch()
@@ -352,13 +355,13 @@ public partial class AddGameWindow : Window
         UpdateActions();
     }
 
-    private void SelectResult(object? sender, SelectionChangedEventArgs e)
+    internal void SelectResult(object? sender, SelectionChangedEventArgs e)
     {
-        var row = SearchResults.SelectedItem as ScraperSearchRow;
-        Details.Content = row;
-        DetailsHint.IsVisible = row is null;
-        DetailsScroll.IsVisible = row is not null;
-        DetailsScroll.Offset = default;
+        var row = SearchStep.SearchResults.SelectedItem as ScraperSearchRow;
+        SearchStep.PreviewPane.Details.Content = row;
+        SearchStep.PreviewPane.DetailsHint.IsVisible = row is null;
+        SearchStep.PreviewPane.DetailsScroll.IsVisible = row is not null;
+        SearchStep.PreviewPane.DetailsScroll.Offset = default;
         SaveError.IsVisible = false;
         ClearDetails();
         ShowArtwork(row);
@@ -367,7 +370,7 @@ public partial class AddGameWindow : Window
 
     private async Task ShowDetailsAsync(ScraperSearchRow? row)
     {
-        GameDescription.Text = row is null ? null : ScrapedDetailsText.Format(row.Metadata.Description, row.Metadata.Details);
+        SearchStep.PreviewPane.GameDescription.Text = row is null ? null : ScrapedDetailsText.Format(row.Metadata.Description, row.Metadata.Details);
         if (_closed || _library is null || row?.Scraper is not IMetadataScraperWithDetails || row.LoadedDetails is not null)
         {
             UpdateActions();
@@ -376,14 +379,14 @@ public partial class AddGameWindow : Window
 
         using var request = new CancellationTokenSource();
         _detailsRequest = request;
-        GameDescription.Text = "正在读取简介…";
+        SearchStep.PreviewPane.GameDescription.Text = "正在读取简介…";
         UpdateActions();
         try
         {
             var metadata = await _library.ReadScraperDetailsAsync(row, request);
             if (_detailsRequest == request)
             {
-                GameDescription.Text = ScrapedDetailsText.Format(metadata.Description ?? row.Game.Description, metadata.Details);
+                SearchStep.PreviewPane.GameDescription.Text = ScrapedDetailsText.Format(metadata.Description ?? row.Game.Description, metadata.Details);
                 if (row.ApplyDetails(metadata))
                     _ = ShowCoverAsync(row);
             }
@@ -395,7 +398,7 @@ public partial class AddGameWindow : Window
                                           or IOException or InvalidDataException or JsonException)
         {
             if (_detailsRequest == request)
-                GameDescription.Text = "简介暂不可用，保存游戏信息时会重试。";
+                SearchStep.PreviewPane.GameDescription.Text = "简介暂不可用，保存游戏信息时会重试。";
         }
         finally
         {
@@ -414,15 +417,6 @@ public partial class AddGameWindow : Window
         request?.Cancel();
     }
 
-    private void ArrangeDetailHeader(object? sender, SizeChangedEventArgs e)
-    {
-        bool stack = e.NewSize.Width < 370;
-        Grid.SetColumn(Details, stack ? 0 : 1);
-        Grid.SetColumnSpan(Details, stack ? 2 : 1);
-        Grid.SetRow(Details, stack ? 1 : 0);
-        CoverFrame.Margin = stack ? new Thickness(0, 0, 0, 12) : new Thickness(0, 0, 16, 0);
-    }
-
     private void ShowArtwork(ScraperSearchRow? row)
     {
         _ = ShowCoverAsync(row);
@@ -439,36 +433,36 @@ public partial class AddGameWindow : Window
         _galleryRequest = gallery;
         var galleryToken = gallery.Token;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(galleryToken);
-        GallerySeparator.IsVisible = GalleryPanel.IsVisible = true;
-        GalleryStatus.IsVisible = true;
-        GalleryStatus.Text = "正在加载图片…";
+        SearchStep.PreviewPane.GallerySeparator.IsVisible = SearchStep.PreviewPane.Gallery.IsVisible = true;
+        SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = true;
+        SearchStep.PreviewPane.Gallery.GalleryStatus.Text = "正在加载图片…";
         try
         {
             var result = await _library.GetVndbGalleryAsync(row.Game, request);
             if (_galleryRequest != gallery)
                 return;
 
-            GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, async (address, thumbnail) =>
+            SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, async (address, thumbnail) =>
             {
                 using var download = CancellationTokenSource.CreateLinkedTokenSource(galleryToken, thumbnail.Token);
                 return await _library.DownloadScraperImageAsync(row.Scraper, address, original: false, download);
             })).ToArray();
-            GalleryScroll.IsVisible = result.Images.Count > 0;
-            GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
-            GalleryStatus.Text = result.IsIncomplete
+            SearchStep.PreviewPane.Gallery.GalleryScroll.IsVisible = result.Images.Count > 0;
+            SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
+            SearchStep.PreviewPane.Gallery.GalleryStatus.Text = result.IsIncomplete
                 ? result.Images.Count == 0 ? "图片暂不可用。" : "部分图片暂不可用。"
                 : "VNDB 暂无截图或发行版图片。";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
             if (_galleryRequest == gallery)
-                GalleryStatus.Text = "图片加载已取消。";
+                SearchStep.PreviewPane.Gallery.GalleryStatus.Text = "图片加载已取消。";
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
                                           or JsonException or ArgumentException or InvalidOperationException)
         {
             if (_galleryRequest == gallery)
-                GalleryStatus.Text = "图片暂不可用。";
+                SearchStep.PreviewPane.Gallery.GalleryStatus.Text = "图片暂不可用。";
         }
     }
 
@@ -479,17 +473,17 @@ public partial class AddGameWindow : Window
         _galleryRequest = null;
         request?.Cancel();
         request?.Dispose();
-        GalleryImages.ItemsSource = null;
-        GallerySeparator.IsVisible = GalleryPanel.IsVisible = false;
-        GalleryScroll.IsVisible = false;
-        GalleryScroll.Offset = default;
-        GalleryStatus.IsVisible = false;
+        SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = null;
+        SearchStep.PreviewPane.GallerySeparator.IsVisible = SearchStep.PreviewPane.Gallery.IsVisible = false;
+        SearchStep.PreviewPane.Gallery.GalleryScroll.IsVisible = false;
+        SearchStep.PreviewPane.Gallery.GalleryScroll.Offset = default;
+        SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = false;
     }
 
-    private async void PreviewCover(object? sender, RoutedEventArgs e) =>
+    internal async void PreviewCover(object? sender, RoutedEventArgs e) =>
         await OpenImagePreviewAsync(sender as Button, selected: null);
 
-    private async void PreviewGalleryImage(object? sender, RoutedEventArgs e)
+    internal async void PreviewGalleryImage(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: VndbArtworkTile tile } button)
             await OpenImagePreviewAsync(button, tile);
@@ -497,7 +491,7 @@ public partial class AddGameWindow : Window
 
     private async Task OpenImagePreviewAsync(Button? button, VndbArtworkTile? selected)
     {
-        if (_closed || _library is null || SearchResults.SelectedItem is not ScraperSearchRow row)
+        if (_closed || _library is null || SearchStep.SearchResults.SelectedItem is not ScraperSearchRow row)
             return;
 
         var images = new List<VndbPreviewImage>();
@@ -512,7 +506,7 @@ public partial class AddGameWindow : Window
         if (metadata.Details is { } details && (details.AlternateCoverThumbnail ?? details.AlternateCoverOriginal) is not null)
             images.Add(new("Bangumi 封面", details.AlternateCoverThumbnail, details.AlternateCoverOriginal));
 
-        foreach (var tile in GalleryImages.Items.OfType<VndbArtworkTile>())
+        foreach (var tile in SearchStep.PreviewPane.Gallery.GalleryImages.Items.OfType<VndbArtworkTile>())
         {
             if (ReferenceEquals(tile, selected))
                 index = images.Count;
@@ -540,17 +534,17 @@ public partial class AddGameWindow : Window
         if (_closed || !SearchStep.IsVisible || row is null || _library is null)
             return;
         var metadata = row.Metadata;
-        CoverFrame.IsVisible = CoverStatus.IsVisible = true;
-        CoverEnlargeButton.IsEnabled = ScraperCover.HasAddress(metadata);
-        if (!CoverEnlargeButton.IsEnabled)
+        SearchStep.PreviewPane.CoverFrame.IsVisible = SearchStep.PreviewPane.CoverStatus.IsVisible = true;
+        SearchStep.PreviewPane.CoverEnlargeButton.IsEnabled = ScraperCover.HasAddress(metadata);
+        if (!SearchStep.PreviewPane.CoverEnlargeButton.IsEnabled)
         {
-            CoverStatus.Text = "来源暂无封面";
+            SearchStep.PreviewPane.CoverStatus.Text = "来源暂无封面";
             return;
         }
 
         using var request = new CancellationTokenSource();
         _coverRequest = request;
-        CoverStatus.Text = "正在加载封面…";
+        SearchStep.PreviewPane.CoverStatus.Text = "正在加载封面…";
         string? decodeError = null;
         try
         {
@@ -568,11 +562,11 @@ public partial class AddGameWindow : Window
             }
 
             _coverBytes = cover?.Bytes;
-            CoverPreview.Source = cover?.Preview;
-            CoverStatus.IsVisible = cover is null;
+            SearchStep.PreviewPane.CoverPreview.Source = cover?.Preview;
+            SearchStep.PreviewPane.CoverStatus.IsVisible = cover is null;
             if (cover is null)
             {
-                CoverStatus.Text = "封面暂不可用";
+                SearchStep.PreviewPane.CoverStatus.Text = "封面暂不可用";
                 if (decodeError is not null)
                     _library.Notify($"{row.Source} 封面解码失败。{decodeError}");
             }
@@ -580,12 +574,12 @@ public partial class AddGameWindow : Window
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
             if (_coverRequest == request)
-                CoverStatus.Text = "封面加载已取消。";
+                SearchStep.PreviewPane.CoverStatus.Text = "封面加载已取消。";
         }
         catch (OperationCanceledException)
         {
             if (_coverRequest == request)
-                CoverStatus.Text = "封面暂不可用";
+                SearchStep.PreviewPane.CoverStatus.Text = "封面暂不可用";
         }
         finally
         {
@@ -605,40 +599,40 @@ public partial class AddGameWindow : Window
         request?.Cancel();
 
         _coverBytes = null;
-        var preview = CoverPreview.Source as Bitmap;
-        CoverPreview.Source = null;
+        var preview = SearchStep.PreviewPane.CoverPreview.Source as Bitmap;
+        SearchStep.PreviewPane.CoverPreview.Source = null;
         preview?.Dispose();
-        CoverFrame.IsVisible = false;
+        SearchStep.PreviewPane.CoverFrame.IsVisible = false;
     }
 
     private void UpdateActions()
     {
         bool ready = !_saving && _searchRequest is null;
         bool hasTitle = CurrentTitle.Length > 0;
-        var selected = _resultsQuery == CurrentTitle ? SearchResults.SelectedItem as ScraperSearchRow : null;
+        var selected = _resultsQuery == CurrentTitle ? SearchStep.SearchResults.SelectedItem as ScraperSearchRow : null;
         var metadata = selected?.Metadata;
         var names = metadata is null ? GameNames.Keys(CurrentTitle) : GameNames.Keys(metadata);
         var existing = _library?.LibraryGames.FirstOrDefault(card => card.Game.Id != _targetGameId
             && names.Overlaps(GameNames.Keys(card.Title, card.Game.OriginalTitle, card.Game.TranslatedTitle)));
         DuplicateNotice.IsVisible = existing is not null;
         DuplicateNotice.Text = existing is null ? null : $"「{existing.Title}」已在游戏库中。";
-        SearchTitle.IsEnabled = ready;
-        SearchSource.IsEnabled = !_saving && SearchSource.ItemCount > 0;
+        SearchStep.SearchTitle.IsEnabled = ready;
+        SearchStep.SearchSource.IsEnabled = !_saving && SearchStep.SearchSource.ItemCount > 0;
         ManualButton.IsEnabled = !IsUpdating && ready && hasTitle;
-        SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
+        SearchStep.SearchButton.IsEnabled = ready && hasTitle && CurrentSource is not null;
         bool needsVideo = NeedsOpeningVideoStep;
         AddButton.IsEnabled = ready && selected is not null && existing is null && (needsVideo || _detailsRequest is null);
         AddButton.Content = selected is not null && needsVideo ? "下一步" : IsUpdating ? "应用到此游戏" : "添加到游戏库";
         if (SearchStep.IsVisible)
             StepNumber.Text = needsVideo ? "2 / 3" : "2 / 2";
-        SearchResults.IsEnabled = ready;
+        SearchStep.SearchResults.IsEnabled = ready;
         BackButton.IsEnabled = CancelButton.IsEnabled = !_saving;
         UpdateOpeningVideoActions();
     }
 
     private async void AddSelected(object? sender, RoutedEventArgs e)
     {
-        if (!AddButton.IsEnabled || SearchResults.SelectedItem is not ScraperSearchRow row)
+        if (!AddButton.IsEnabled || SearchStep.SearchResults.SelectedItem is not ScraperSearchRow row)
             return;
         if (NeedsOpeningVideoStep)
         {

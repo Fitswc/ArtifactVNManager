@@ -1,0 +1,52 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ArtifactVNManager.Views.GameEditorBasicView">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="10" Margin="0,12,8,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="标题" />
+                    <TextBox x:Name="GameTitle" AutomationProperties.Name="标题" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="从刮削源获取…" VerticalAlignment="Bottom" Click="FetchScrapedText" />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="原名" />
+                    <TextBox x:Name="OriginalTitle" AutomationProperties.Name="原名" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="译名" />
+                    <TextBox x:Name="TranslatedTitle" AutomationProperties.Name="译名" />
+                </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="开发商" />
+                    <TextBox x:Name="Developer" AutomationProperties.Name="开发商" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="发行日期" />
+                    <TextBox x:Name="ReleaseDate" PlaceholderText="YYYY、YYYY-MM 或 YYYY-MM-DD" AutomationProperties.Name="发行日期" />
+                </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="评分" />
+                    <TextBox x:Name="Rating" PlaceholderText="0–10" AutomationProperties.Name="评分" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="游玩状态" />
+                    <ComboBox x:Name="PlayStatus" HorizontalAlignment="Stretch" AutomationProperties.Name="游玩状态" />
+                </StackPanel>
+            </Grid>
+            <TextBlock Text="展示文本" Classes="sectionTitle" />
+            <TextBlock Text="详情页描述" />
+            <TextBox x:Name="DescriptionText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="86"
+                     AutomationProperties.Name="详情页描述" />
+            <TextBlock Text="主页展示文字" />
+            <TextBox x:Name="HomeDetailsText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
+                     AutomationProperties.Name="主页展示文字" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

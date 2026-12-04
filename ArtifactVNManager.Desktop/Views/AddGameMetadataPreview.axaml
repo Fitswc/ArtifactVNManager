@@ -1,0 +1,72 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ArtifactVNManager.ViewModels"
+             xmlns:views="using:ArtifactVNManager.Views"
+             x:Class="ArtifactVNManager.Views.AddGameMetadataPreview">
+    <Border Classes="surfaceCard">
+        <Panel>
+            <TextBlock x:Name="DetailsHint" Text="选择一条搜索结果查看详情。"
+                       Classes="secondary" TextWrapping="Wrap" TextAlignment="Center" Margin="16"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <ScrollViewer x:Name="DetailsScroll" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16" Spacing="12">
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
+                          SizeChanged="ArrangeDetailHeader">
+                        <Border x:Name="CoverFrame" IsVisible="False" Width="148" Height="218"
+                                Margin="0,0,16,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                CornerRadius="{DynamicResource ControlCornerRadius}"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                ClipToBounds="True">
+                            <Button x:Name="CoverEnlargeButton" Classes="quiet" Click="PreviewCover"
+                                    Padding="0"
+                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                    Cursor="Hand"
+                                    AutomationProperties.Name="放大游戏封面" ToolTip.Tip="点击放大">
+                                <Panel>
+                                    <TextBlock x:Name="CoverStatus" Classes="secondary"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                    <Image x:Name="CoverPreview" Stretch="Uniform"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Top" AutomationProperties.Name="游戏封面" />
+                                </Panel>
+                            </Button>
+                        </Border>
+                        <ContentControl Grid.Column="1" x:Name="Details"
+                                        HorizontalContentAlignment="Stretch">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate x:DataType="vm:ScraperSearchRow">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{Binding Source}" Classes="secondary" />
+                                        <TextBlock Text="{Binding Title}" Classes="sectionTitle" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding AlternateTitle}" Classes="secondary"
+                                                   IsVisible="{Binding HasAlternateTitle}" TextWrapping="Wrap" />
+                                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto"
+                                              RowSpacing="6" ColumnSpacing="14" Margin="0,8,0,0">
+                                            <TextBlock Text="开发商" Classes="secondary" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Developer}"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="1" Text="发行日期" Classes="secondary" />
+                                            <TextBlock Grid.Row="1" Grid.Column="1"
+                                                       Text="{Binding ReleaseDate}" />
+                                            <TextBlock Grid.Row="2" Text="来源评分" Classes="secondary" />
+                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Rating}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+                    </Grid>
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="简介" Classes="fieldLabel" />
+                        <TextBlock x:Name="GameDescription" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Border x:Name="GallerySeparator" IsVisible="False" Height="1"
+                            Background="{DynamicResource CardStrokeColorDefaultBrush}" />
+                    <views:AddGameArtworkGallery x:Name="Gallery" IsVisible="False" />
+                </StackPanel>
+            </ScrollViewer>
+        </Panel>
+    </Border>
+</UserControl>

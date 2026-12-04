@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -1246,8 +1247,11 @@ public sealed class DesktopApplicationTests
         menu.Close();
 
         var editor = await desktop.DialogAsync<GameEditorWindow>();
-        var cover = Control<TextBox>(editor, "CoverPath");
-        var banner = Control<TextBox>(editor, "BannerPath");
+        var form = Control<TabControl>(editor, "Form");
+        form.SelectedIndex = 1;
+        var media = Control<GameEditorMediaView>(editor, "MediaPage");
+        var cover = Control<TextBox>(media, "CoverPath");
+        var banner = Control<TextBox>(media, "BannerPath");
         Assert.True(Path.IsPathFullyQualified(cover.Text!));
         Assert.True(Path.IsPathFullyQualified(banner.Text!));
         Assert.Equal(original.CoverPath, cover.Text);
@@ -1506,6 +1510,47 @@ public sealed class DesktopApplicationTests
             Assert.Equal("example-token", request.Headers.Authorization?.Parameter);
             return Task.FromResult(Json("""{"results":[{"id":"v17","vote":74,"labels":[{"id":2}]}]}"""));
         });
+
+    [Fact]
+    public Task GameContextMenuAndFlyoutsUseRoundedAcrylicInsideTheWindow() => RunAsync(async desktop =>
+    {
+        var menu = await OpenGameMenuAsync(desktop, "游戏");
+        AssertAcrylicSurface(menu);
+        var status = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "游玩状态"));
+        status.IsSubMenuOpen = true;
+        var popup = Assert.IsType<Popup>(menu.Parent);
+        await desktop.WaitUntilAsync(() => popup.OpenedPopups.Count == 1, "play status submenu");
+        AssertAcrylicSurface(Assert.IsType<Border>(Assert.Single(popup.OpenedPopups).Child));
+        menu.Close();
+
+        foreach (string name in new[] { "过滤", "排序", "更多操作" })
+        {
+            var button = desktop.Action(name);
+            var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+            flyout.ShowAt(button);
+            AssertAcrylicSurface(Assert.IsType<MenuFlyoutPresenter>(flyout.Popup.Child));
+            flyout.Hide();
+        }
+
+        var notifications = Control<Button>(desktop.Window, "BackgroundStatusButton");
+        var notificationFlyout = Assert.IsType<Flyout>(notifications.Flyout);
+        notificationFlyout.ShowAt(notifications);
+        AssertAcrylicSurface(Assert.IsType<FlyoutPresenter>(notificationFlyout.Popup.Child));
+
+        void AssertAcrylicSurface(Control content)
+        {
+            Assert.Same(desktop.Window, TopLevel.GetTopLevel(content));
+            var host = Assert.IsType<OverlayPopupHost>(content.FindAncestorOfType<OverlayPopupHost>());
+            var clip = Assert.Single(host.GetVisualChildren().OfType<Border>());
+            Assert.True(clip.ClipToBounds);
+            Assert.True(clip.CornerRadius.TopLeft > 0);
+            Assert.True(clip.CornerRadius.TopRight > 0);
+            var surface = Assert.Single(clip.GetVisualDescendants().OfType<Border>(), border => border.BackdropEffect is BlurEffect);
+            var tint = Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background);
+            Assert.InRange(tint.Color.A * tint.Opacity, 1, 254);
+        }
+    }, seed: desktop => desktop.Games.Add(new GameDraft("游戏")),
+        appBuilderType: typeof(HeadlessPopupRootAppBuilder));
 
     private static async Task<ContextMenu> OpenGameMenuAsync(TestDesktop desktop, string title)
     {

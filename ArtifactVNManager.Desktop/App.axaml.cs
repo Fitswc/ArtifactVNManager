@@ -9,7 +9,6 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ArtifactVNManager.Infrastructure;
-using ArtifactVNManager.Infrastructure.Data;
 using ArtifactVNManager.ViewModels;
 using ArtifactVNManager.Views;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,9 +35,8 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var portable = Array.Exists(desktop.Args ?? Array.Empty<string>(), argument => argument == "--portable");
             var services = new ServiceCollection()
-                .AddArtifactVNManagerInfrastructure(AppDataPaths.ForDesktop(portable))
+                .AddArtifactVNManagerInfrastructure(Program.GetDataPaths(desktop.Args))
                 .AddSingleton<MainViewModel>();
 #if FEATURE_RSS
             services.AddArtifactVNManagerPlugin(RssPlugin.Info, static _ => new RssPlugin());

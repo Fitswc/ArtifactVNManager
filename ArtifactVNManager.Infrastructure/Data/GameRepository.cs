@@ -119,6 +119,8 @@ public sealed class GameRepository(AppDataPaths paths)
     public string? FindOpeningVideo(string id)
     {
         string directory = GameDataDirectory(id);
+        if (ResolvePresentationPath(ReadPresentation(id).OpeningVideoPath) is { } selected && File.Exists(selected))
+            return selected;
         string path = OpeningVideoPath(directory);
         if (File.Exists(path))
             return path;
@@ -161,6 +163,8 @@ public sealed class GameRepository(AppDataPaths paths)
 
     public string? ReadDescription(string id)
     {
+        if (ReadPresentation(id).Description is { } edited)
+            return edited;
         using var document = ReadMetadata(id);
         return MetadataText(document, "description");
     }
@@ -170,7 +174,33 @@ public sealed class GameRepository(AppDataPaths paths)
         using var document = ReadMetadata(id);
         var details = MetadataProperty(document, "details") is { ValueKind: JsonValueKind.Object } value
             ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
-        return (MetadataText(document, "description"), details);
+        var presentation = ReadPresentation(id);
+        if (presentation.Characters is { } characters)
+            details = (details ?? new ScrapedGameDetails()) with
+            {
+                Characters = [.. characters.Select(character => character with
+                {
+                    LocalImagePath = ResolvePresentationPath(character.LocalImagePath)
+                })]
+            };
+        return (presentation.Description ?? MetadataText(document, "description"), details);
+    }
+
+    public string? ResolvePresentationPath(string? path) =>
+        string.IsNullOrWhiteSpace(path) ? null : Path.GetFullPath(path, paths.RootDirectory);
+
+    public GamePresentation ReadPresentation(string id)
+    {
+        try
+        {
+            using var stream = new FileStream(Path.Combine(GameDataDirectory(id), "presentation.json"),
+                FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize(stream, ConfigJsonContext.Default.GamePresentation) ?? new();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new();
+        }
     }
 
     public string[] ReadScrapedCoverUrls(string id)
@@ -428,7 +458,8 @@ public sealed class GameRepository(AppDataPaths paths)
         return id;
     }
 
-    public void Update(string id, GameDraft original, GameDraft draft)
+    public void Update(string id, GameDraft original, GameDraft draft,
+        GamePresentation? originalPresentation = null, GamePresentation? presentation = null)
     {
         var replacements = new List<(string Path, string? Backup)>();
         WriteLibraryFiles((connection, transaction, created) =>
@@ -436,6 +467,10 @@ public sealed class GameRepository(AppDataPaths paths)
             var previous = Find(connection, transaction, id);
             if (previous.Game != original)
                 throw new InvalidOperationException("这条游戏记录已更改，请重新打开编辑窗口。");
+            if (presentation is not null && originalPresentation is not null &&
+                JsonSerializer.Serialize(ReadPresentation(id), ConfigJsonContext.Default.GamePresentation) !=
+                JsonSerializer.Serialize(originalPresentation, ConfigJsonContext.Default.GamePresentation))
+                throw new InvalidOperationException("游戏的展示内容已更改，请重新打开编辑窗口。");
 
             var game = Normalize(draft, original);
             if (!NameKeys(game, null).SetEquals(NameKeys(original, null)))
@@ -451,7 +486,42 @@ public sealed class GameRepository(AppDataPaths paths)
             command.CommandText = LocalDatabases.ReadSql("update-library-game.sql");
             Bind(command, id, game, localStatus);
             command.ExecuteNonQuery();
+            if (presentation is not null)
+            {
+                var saved = presentation with
+                {
+                    BackdropPath = CopyPresentationMedia(presentation.BackdropPath, "backdrop.img", video: false),
+                    OpeningVideoPath = CopyPresentationMedia(presentation.OpeningVideoPath, "opening", video: true),
+                    Characters = presentation.Characters?.Select((character, index) => character with
+                    {
+                        LocalImagePath = CopyPresentationMedia(character.LocalImagePath, $"character-{index}.img", video: false)
+                    }).ToArray()
+                };
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(saved, ConfigJsonContext.Default.GamePresentation);
+                if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
+                        JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
+                    ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created, replacements);
+            }
             return true;
+
+            string? CopyPresentationMedia(string? source, string name, bool video)
+            {
+                if (string.IsNullOrWhiteSpace(source))
+                    return null;
+                string fullPath = Path.GetFullPath(source, paths.RootDirectory);
+                string directory = Path.Combine(GameDataDirectory(id), "presentation");
+                string relative = Path.GetRelativePath(paths.RootDirectory, fullPath).Replace(Path.DirectorySeparatorChar, '/');
+                if (Path.GetDirectoryName(fullPath) == directory)
+                    return relative;
+                if (video)
+                {
+                    string extension = Path.GetExtension(fullPath).ToLowerInvariant();
+                    if (extension is not (".mp4" or ".webm" or ".ts") || new FileInfo(fullPath).Length == 0)
+                        throw new InvalidDataException("请选择有效的 MP4、WebM 或 TS 片头视频。");
+                    name += extension;
+                }
+                return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replacements);
+            }
         }, replacements);
     }
 

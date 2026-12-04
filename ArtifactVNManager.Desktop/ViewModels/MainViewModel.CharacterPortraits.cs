@@ -31,7 +31,8 @@ public sealed partial class MainViewModel
         {
             var missing = await Task.Run(() =>
             {
-                var entries = characters ?? _gameRepository.ReadScrapedDetails(gameId).Details?.Characters ?? [];
+                var entries = (characters ?? _gameRepository.ReadScrapedDetails(gameId).Details?.Characters ?? [])
+                    .Where(character => character.LocalImagePath is null);
                 return entries.Select(character => character.Image).OfType<Uri>().Distinct()
                     .Select(address => (Address: address, Path: CharacterPortraitPath(gameId, address)))
                     .Where(portrait => new FileInfo(portrait.Path) is not { Exists: true, Length: > 0 })

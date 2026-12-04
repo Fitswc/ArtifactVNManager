@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,7 +14,7 @@ namespace ArtifactVNManager.Views;
 
 public partial class GameEditorWindow : Window
 {
-    private readonly Func<GameDraft, Task>? _save;
+    private readonly Func<GameDraft, GamePresentation, Task>? _save;
     private readonly string? _metadataLanguage;
     private readonly string? _originalDirectory;
     private readonly string? _originalExecutable;
@@ -23,44 +24,51 @@ public partial class GameEditorWindow : Window
     public GameEditorWindow()
     {
         InitializeComponent();
+        BasicPage.Owner = this;
+        MediaPage.Owner = this;
+        CharactersPage.Owner = this;
+        LocalPage.Owner = this;
     }
 
-    public GameEditorWindow(string title, GameDraft initial, bool local, Func<GameDraft, Task> save) : this()
+    internal GameEditorWindow(string title, GameDraft initial, bool local, MainViewModel library, GameCard card,
+        GamePresentation stored, GamePresentation presentation, string[] coverUrls,
+        Func<GameDraft, GamePresentation, Task> save) : this()
     {
         Title = title;
         _save = save;
         _metadataLanguage = initial.MetadataLanguage;
         _originalDirectory = initial.InstallDirectory;
         _originalExecutable = initial.ExecutablePath;
-        GameTitle.Text = initial.Title;
-        OriginalTitle.Text = initial.OriginalTitle;
-        TranslatedTitle.Text = initial.TranslatedTitle;
-        Developer.Text = initial.Developer;
-        ReleaseDate.Text = initial.ReleaseDate;
-        Rating.Text = initial.Rating?.ToString(CultureInfo.CurrentCulture);
-        CoverPath.Text = initial.CoverPath;
-        BannerPath.Text = initial.BannerPath;
-        LinkLocalGame.IsChecked = local;
-        ChooseBundleButton.IsVisible = OperatingSystem.IsMacOS();
-        InstallDirectory.Text = initial.InstallDirectory;
-        ExecutablePath.Text = initial.ExecutablePath;
-        LaunchArguments.Text = initial.LaunchArguments;
-        WalkthroughPath.Text = initial.WalkthroughPath;
-        MonitoredProcess.Text = initial.MonitoredProcessName;
-        ExistingProcess.IsVisible = !string.IsNullOrWhiteSpace(initial.MonitoredProcessName);
+        BasicPage.GameTitle.Text = initial.Title;
+        BasicPage.OriginalTitle.Text = initial.OriginalTitle;
+        BasicPage.TranslatedTitle.Text = initial.TranslatedTitle;
+        BasicPage.Developer.Text = initial.Developer;
+        BasicPage.ReleaseDate.Text = initial.ReleaseDate;
+        BasicPage.Rating.Text = initial.Rating?.ToString(CultureInfo.CurrentCulture);
+        MediaPage.CoverPath.Text = initial.CoverPath;
+        MediaPage.BannerPath.Text = initial.BannerPath;
+        InitializePresentation(library, card, stored, presentation, coverUrls);
+        LocalPage.LinkLocalGame.IsChecked = local;
+        LocalPage.ChooseBundleButton.IsVisible = OperatingSystem.IsMacOS();
+        LocalPage.InstallDirectory.Text = initial.InstallDirectory;
+        LocalPage.ExecutablePath.Text = initial.ExecutablePath;
+        LocalPage.LaunchArguments.Text = initial.LaunchArguments;
+        LocalPage.WalkthroughPath.Text = initial.WalkthroughPath;
+        LocalPage.MonitoredProcess.Text = initial.MonitoredProcessName;
+        LocalPage.ExistingProcess.IsVisible = !string.IsNullOrWhiteSpace(initial.MonitoredProcessName);
 
         var playState = PlayState.Options.FirstOrDefault(state => state.Id == initial.Status);
         if (playState is null)
         {
             playState = new PlayState(initial.Status, $"已有状态（{initial.Status}）");
-            PlayStatus.ItemsSource = new[] { playState }.Concat(PlayState.Options);
+            BasicPage.PlayStatus.ItemsSource = new[] { playState }.Concat(PlayState.Options);
         }
         else
         {
-            PlayStatus.ItemsSource = PlayState.Options;
+            BasicPage.PlayStatus.ItemsSource = PlayState.Options;
         }
-        PlayStatus.SelectedItem = playState;
-        Opened += (_, _) => GameTitle.Focus();
+        BasicPage.PlayStatus.SelectedItem = playState;
+        Opened += (_, _) => BasicPage.GameTitle.Focus();
     }
 
     private async void Save(object? sender, RoutedEventArgs e)
@@ -73,7 +81,7 @@ public partial class GameEditorWindow : Window
         Form.IsEnabled = CancelButton.IsEnabled = SaveButton.IsEnabled = false;
         try
         {
-            await _save(ReadForm());
+            await _save(ReadForm(), ReadPresentation());
         }
         catch (Exception error)
         {
@@ -92,46 +100,89 @@ public partial class GameEditorWindow : Window
     private GameDraft ReadForm()
     {
         double? rating = null;
-        if (!string.IsNullOrWhiteSpace(Rating.Text))
+        if (!string.IsNullOrWhiteSpace(BasicPage.Rating.Text))
         {
-            if (!double.TryParse(Rating.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value))
+            if (!double.TryParse(BasicPage.Rating.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value))
                 throw new ArgumentException("请输入 0 到 10 之间的评分。");
             rating = value;
         }
 
-        bool local = LinkLocalGame.IsChecked == true;
-        if (local && string.IsNullOrWhiteSpace(ExecutablePath.Text) && string.IsNullOrWhiteSpace(InstallDirectory.Text))
+        bool local = LocalPage.LinkLocalGame.IsChecked == true;
+        if (local && string.IsNullOrWhiteSpace(LocalPage.ExecutablePath.Text) && string.IsNullOrWhiteSpace(LocalPage.InstallDirectory.Text))
             throw new ArgumentException("请选择启动文件和游戏目录。");
         if (local)
-            UpdateDefaultDirectory(ExecutablePath.Text);
+            UpdateDefaultDirectory(LocalPage.ExecutablePath.Text);
 
-        return new GameDraft(GameTitle.Text ?? "", OriginalTitle.Text, TranslatedTitle.Text, Developer.Text,
-            ReleaseDate.Text, rating, CoverPath.Text, BannerPath.Text,
-            local ? InstallDirectory.Text : null, local ? ExecutablePath.Text : null,
-            local ? LaunchArguments.Text : null, ((PlayState)PlayStatus.SelectedItem!).Id,
-            WalkthroughPath.Text, MonitoredProcess.Text, _metadataLanguage);
+        return new GameDraft(BasicPage.GameTitle.Text ?? "", BasicPage.OriginalTitle.Text, BasicPage.TranslatedTitle.Text, BasicPage.Developer.Text,
+            BasicPage.ReleaseDate.Text, rating, MediaPage.CoverPath.Text, MediaPage.BannerPath.Text,
+            local ? LocalPage.InstallDirectory.Text : null, local ? LocalPage.ExecutablePath.Text : null,
+            local ? LocalPage.LaunchArguments.Text : null, ((PlayState)BasicPage.PlayStatus.SelectedItem!).Id,
+            LocalPage.WalkthroughPath.Text, LocalPage.MonitoredProcess.Text, _metadataLanguage);
     }
 
-    private async void ChooseCover(object? sender, RoutedEventArgs e) =>
-        await ChooseImageAsync(CoverPath, "选择封面");
+    internal async void FetchScrapedText(object? sender, RoutedEventArgs e)
+    {
+        if (_editorLibrary is null)
+            return;
 
-    private async void ChooseBanner(object? sender, RoutedEventArgs e) =>
-        await ChooseImageAsync(BannerPath, "选择横幅");
+        var dialog = new ScrapedTextWindow(_editorLibrary, BasicPage.GameTitle.Text, _preferredScraper, ScrapedFields)
+        {
+            RequestedThemeVariant = ActualThemeVariant
+        };
+        var selected = await dialog.ShowDialog<ScrapedTextField[]?>(this);
+        if (selected is null)
+            return;
+
+        foreach (var field in selected)
+            field.Apply(field.Value);
+    }
+
+    private IEnumerable<ScrapedTextField> ScrapedFields(ScrapedGame metadata)
+    {
+        var game = GameDraft.ForImport(metadata.Title, metadata, null, null);
+        (string Label, string? Value, TextBox Target)[] fields =
+        [
+            ("标题", game.Title, BasicPage.GameTitle),
+            ("原名", game.OriginalTitle, BasicPage.OriginalTitle),
+            ("译名", game.TranslatedTitle, BasicPage.TranslatedTitle),
+            ("开发商", game.Developer, BasicPage.Developer),
+            ("发行日期", game.ReleaseDate, BasicPage.ReleaseDate),
+            ("评分", game.Rating?.ToString(CultureInfo.CurrentCulture), BasicPage.Rating),
+            ("详情页描述", metadata.Description, BasicPage.DescriptionText),
+            ("主页展示文字", metadata.Description, BasicPage.HomeDetailsText)
+        ];
+
+        foreach (var (label, value, target) in fields)
+            if (!string.IsNullOrWhiteSpace(value))
+                yield return new ScrapedTextField(label, value, text => target.Text = text);
+    }
+
+    internal async void ChooseCover(object? sender, RoutedEventArgs e) =>
+        await ChooseImageAsync(MediaPage.CoverPath, "选择封面");
+
+    internal async void ChooseBanner(object? sender, RoutedEventArgs e) =>
+        await ChooseImageAsync(MediaPage.BannerPath, "选择横幅");
 
     private Task ChooseImageAsync(TextBox field, string title) => PickAsync(async () =>
     {
         if (await StorageProvider.PickLocalFileAsync(title, [FilePickerFileTypes.ImageAll]) is { } path)
-            field.Text = path;
+            field.Text = await ValidateLocalImageAsync(path);
     });
 
-    private async void ChooseExecutable(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    private static async Task<string> ValidateLocalImageAsync(string path)
+    {
+        using var preview = await Task.Run(() => LocalArtwork.Decode(path, 180));
+        return preview is not null ? path : throw new InvalidDataException("无法读取所选图片。");
+    }
+
+    internal async void ChooseExecutable(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         var types = new FilePickerFileType("启动文件") { Patterns = ["*.exe", "*.sh", "*.app"] };
         if (await StorageProvider.PickLocalFileAsync("选择启动文件", [types, FilePickerFileTypes.All]) is { } path)
             SetExecutable(path);
     });
 
-    private async void ChooseBundle(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    internal async void ChooseBundle(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         if (await StorageProvider.PickLocalDirectoryAsync("选择 .app 应用") is not { } path)
             return;
@@ -140,15 +191,15 @@ public partial class GameEditorWindow : Window
         SetExecutable(path);
     });
 
-    private async void ChooseDirectory(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    internal async void ChooseDirectory(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         if (await StorageProvider.PickLocalDirectoryAsync("选择游戏目录") is { } path)
-            InstallDirectory.Text = path;
+            LocalPage.InstallDirectory.Text = path;
     });
 
     private void SetExecutable(string path)
     {
-        ExecutablePath.Text = path;
+        LocalPage.ExecutablePath.Text = path;
         UpdateDefaultDirectory(path);
     }
 
@@ -158,26 +209,26 @@ public partial class GameEditorWindow : Window
             return;
 
         var paths = LocalGameScanner.PathComparer;
-        bool useNewParent = string.IsNullOrWhiteSpace(InstallDirectory.Text)
-            || (paths.Equals(InstallDirectory.Text, _originalDirectory) && (!Directory.Exists(_originalDirectory)
+        bool useNewParent = string.IsNullOrWhiteSpace(LocalPage.InstallDirectory.Text)
+            || (paths.Equals(LocalPage.InstallDirectory.Text, _originalDirectory) && (!Directory.Exists(_originalDirectory)
                 || paths.Equals(_originalDirectory, Path.GetDirectoryName(_originalExecutable))));
         if (useNewParent)
-            InstallDirectory.Text = Path.GetDirectoryName(path.Trim());
+            LocalPage.InstallDirectory.Text = Path.GetDirectoryName(path.Trim());
     }
 
-    private async void ChooseWalkthrough(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    internal async void ChooseWalkthrough(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
     {
         var type = new FilePickerFileType("攻略文件") { Patterns = ["*.txt", "*.md", "*.pdf"] };
         if (await StorageProvider.PickLocalFileAsync("选择本地攻略文件", [type]) is { } path)
-            WalkthroughPath.Text = path;
+            LocalPage.WalkthroughPath.Text = path;
     });
 
-    private void ClearWalkthrough(object? sender, RoutedEventArgs e) => WalkthroughPath.Text = null;
+    internal void ClearWalkthrough(object? sender, RoutedEventArgs e) => LocalPage.WalkthroughPath.Text = null;
 
-    private void ClearMonitor(object? sender, RoutedEventArgs e)
+    internal void ClearMonitor(object? sender, RoutedEventArgs e)
     {
-        MonitoredProcess.Text = null;
-        ExistingProcess.IsVisible = false;
+        LocalPage.MonitoredProcess.Text = null;
+        LocalPage.ExistingProcess.IsVisible = false;
     }
 
     private async Task PickAsync(Func<Task> pick)

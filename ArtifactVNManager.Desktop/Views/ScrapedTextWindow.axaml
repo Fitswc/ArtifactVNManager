@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:library="using:ArtifactVNManager.Core.Library"
+        xmlns:views="using:ArtifactVNManager.Views"
+        xmlns:vm="using:ArtifactVNManager.ViewModels"
+        x:Class="ArtifactVNManager.Views.ScrapedTextWindow"
+        Title="从刮削源获取文字" Width="790" Height="620" MinWidth="560" MinHeight="420"
+        Classes="mica" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="24" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <ComboBox x:Name="Source" MinWidth="140" SelectionChanged="ChangeSource" AutomationProperties.Name="刮削来源">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="library:IMetadataScraper">
+                        <TextBlock Text="{Binding Name}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBox Grid.Column="1" x:Name="Query" PlaceholderText="游戏标题" AutomationProperties.Name="游戏搜索词" />
+            <Button Grid.Column="2" x:Name="SearchButton" Content="搜索" Click="Search" IsDefault="True" />
+        </Grid>
+        <TextBlock Grid.Row="1" x:Name="Status" Classes="secondary" TextWrapping="Wrap" />
+        <Grid Grid.Row="2" ColumnDefinitions="2*,3*" ColumnSpacing="16">
+            <ListBox x:Name="Results" SelectionChanged="SelectResult" AutomationProperties.Name="刮削结果">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ScraperSearchRow">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding AlternateTitle}" IsVisible="{Binding HasAlternateTitle}"
+                                       Classes="secondary" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Source}" Classes="secondary" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="8">
+                <TextBlock Text="勾选要覆盖的字段" />
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="Fields">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="views:ScrapedTextField">
+                                <StackPanel>
+                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding Selected, Mode=TwoWay}" />
+                                    <SelectableTextBlock Text="{Binding Value}" Margin="24,0,8,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="取消" Click="Cancel" IsCancel="True" />
+            <Button x:Name="ApplyButton" Content="覆盖选中的字段" Click="Apply" IsEnabled="False" Classes="accent" />
+        </StackPanel>
+    </Grid>
+</Window>

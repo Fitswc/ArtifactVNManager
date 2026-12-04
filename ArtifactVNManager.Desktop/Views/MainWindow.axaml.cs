@@ -60,10 +60,11 @@ public partial class MainWindow : Window
     internal Task EditGameAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
     {
         string id = card.Game.Id;
-        var (original, form) = await viewModel.ReadGameForEditAsync(id);
+        var (original, form, storedPresentation, presentation, coverUrls) = await viewModel.ReadGameForEditAsync(id);
         bool local = !string.IsNullOrWhiteSpace(original.InstallDirectory) || !string.IsNullOrWhiteSpace(original.ExecutablePath);
-        var dialog = new GameEditorWindow("修改游戏信息", form, local,
-            game => viewModel.UpdateGameAsync(id, original, form, game));
+        var dialog = new GameEditorWindow("修改游戏信息", form, local, viewModel, card, storedPresentation,
+            presentation, coverUrls,
+            (game, editedPresentation) => viewModel.UpdateGameAsync(id, original, form, game, storedPresentation, editedPresentation));
         dialog.RequestedThemeVariant = ActualThemeVariant;
         await dialog.ShowOwnedAsync(this);
         if (dialog.Saved)

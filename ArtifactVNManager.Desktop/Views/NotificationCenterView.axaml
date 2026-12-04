@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:ArtifactVNManager.ViewModels"
+             xmlns:views="using:ArtifactVNManager.Views"
              x:Class="ArtifactVNManager.Views.NotificationCenterView"
              x:DataType="vm:MainViewModel">
     <UserControl.Resources>
@@ -135,7 +136,8 @@
             </Border>
         </Panel>
         <Button.Flyout>
-            <Flyout Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
+            <Flyout views:AcrylicPopup.Enabled="True"
+                    Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
                     Opened="OnNotificationFlyoutOpened">
                 <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">
                     <Grid ColumnDefinitions="*,Auto">

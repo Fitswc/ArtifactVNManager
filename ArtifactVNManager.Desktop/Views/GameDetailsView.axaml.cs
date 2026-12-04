@@ -18,7 +18,7 @@ public partial class GameDetailsView : UserControl
 {
     private GameDetailsViewModel? _model;
     private CancellationTokenSource? _backdropRequest;
-    private (string GameId, string VndbId)? _backdropKey;
+    private GameCard? _backdropCard;
 
     public GameDetailsView()
     {
@@ -68,31 +68,42 @@ public partial class GameDetailsView : UserControl
     private void UpdateBackdrop()
     {
         var model = _model;
-        (string GameId, string VndbId)? key = model?.Card.Game is { Id: var gameId, VndbId: { } vndbId }
-            ? (gameId, vndbId) : null;
-        if (_backdropKey == key)
+        var card = model?.Card;
+        if (_backdropCard == card)
             return;
 
-        _backdropKey = key;
+        _backdropCard = card;
         _backdropRequest?.Cancel();
         _backdropRequest = null;
         SetBackdrop(null);
-        if (model is not null && key is { } backdrop)
-            _ = LoadBackdropAsync(model.Library, backdrop.GameId, backdrop.VndbId, model.Card.Title);
+        if (model is not null && card is not null)
+            _ = LoadBackdropAsync(model.Library, card);
     }
 
-    private async Task LoadBackdropAsync(MainViewModel library, string gameId, string vndbId, string title)
+    private async Task LoadBackdropAsync(MainViewModel library, GameCard card)
     {
         using var request = new CancellationTokenSource();
         _backdropRequest = request;
         try
         {
+            string gameId = card.Game.Id;
+            if (await library.ReadEditedBackdropAsync(gameId) is { } custom
+                && await Task.Run(() => LocalArtwork.Decode(custom, 1600), request.Token) is { } edited)
+            {
+                if (request.IsCancellationRequested)
+                    edited.Dispose();
+                else
+                    SetBackdrop(edited);
+                return;
+            }
+            if (request.IsCancellationRequested || card.Game.VndbId is not { } vndbId)
+                return;
             var local = await library.ReadLocalVndbArtworkAsync(gameId, vndbId, request.Token);
             var image = await DecodeRandomArtworkAsync(local.Images, request.Token);
             bool loadedLocally = image is not null;
             if (!loadedLocally)
             {
-                var downloaded = await library.ReadVndbArtworkAsync(gameId, vndbId, title).WaitAsync(request.Token);
+                var downloaded = await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title).WaitAsync(request.Token);
                 image = await DecodeRandomArtworkAsync(downloaded.Images, request.Token);
             }
             if (request.IsCancellationRequested)
@@ -103,19 +114,19 @@ public partial class GameDetailsView : UserControl
 
             SetBackdrop(image);
             if (loadedLocally)
-                await library.ReadVndbArtworkAsync(gameId, vndbId, title);
+                await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
 #if DEBUG
-            Trace.TraceInformation($"VNDB details backdrop {vndbId} request cancelled: game changed, page left, or app shutting down.");
+            Trace.TraceInformation($"Details backdrop for {card.Title} was cancelled.");
 #endif
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or JsonException
                                           or ArgumentException or InvalidOperationException or NotSupportedException or OperationCanceledException)
         {
 #if DEBUG
-            Trace.TraceWarning($"Failed to load VNDB details backdrop {vndbId}: {error.Message}");
+            Trace.TraceWarning($"Failed to load details backdrop for {card.Title}: {error.Message}");
 #endif
         }
         finally

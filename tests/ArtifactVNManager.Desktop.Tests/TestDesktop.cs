@@ -58,10 +58,11 @@ internal sealed class TestDesktop : IAsyncDisposable
     internal CancellationToken Cancellation => _shutdown.Token;
 
     internal static async Task RunAsync(Func<TestDesktop, Task> test, Action<TestDesktop>? seed = null,
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply = null)
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? reply = null,
+        Type? appBuilderType = null)
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestAppBuilder));
+        await using var session = HeadlessUnitTestSession.StartNew(appBuilderType ?? typeof(HeadlessTestAppBuilder));
         await session.Dispatch(async () =>
         {
             await using var desktop = new TestDesktop(cancellation, reply);

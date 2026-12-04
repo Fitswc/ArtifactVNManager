@@ -1,0 +1,52 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:ArtifactVNManager.Views"
+             xmlns:vm="using:ArtifactVNManager.ViewModels"
+             x:Class="ArtifactVNManager.Views.AddGameArtworkGallery">
+    <StackPanel Spacing="8">
+        <TextBlock Text="图片" Classes="fieldLabel" />
+        <TextBlock x:Name="GalleryStatus" Classes="secondary" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite" />
+        <ScrollViewer x:Name="GalleryScroll" IsVisible="False"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled" Focusable="True"
+                      AutomationProperties.Name="VNDB 图片栏">
+            <ItemsControl x:Name="GalleryImages">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="10" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VndbArtworkTile">
+                        <StackPanel Width="132" Spacing="4" Margin="0,0,0,4">
+                            <Button Classes="quiet" Click="PreviewGalleryImage" Padding="0"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch" Cursor="Hand"
+                                    AutomationProperties.Name="{Binding Label}"
+                                    ToolTip.Tip="点击放大">
+                                <Border Height="82"
+                                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                        ClipToBounds="True">
+                                    <Panel>
+                                        <views:RemoteArtworkThumbnail x:Name="Preview"
+                                                Loader="{Binding ThumbnailLoader}"
+                                                Stretch="Uniform" />
+                                        <TextBlock Text="暂不可用" Classes="secondary"
+                                                   FontSize="12"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   IsVisible="{Binding #Preview.HasFailed}" />
+                                    </Panel>
+                                </Border>
+                            </Button>
+                            <TextBlock Text="{Binding Label}" Classes="secondary"
+                                       FontSize="12" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </StackPanel>
+</UserControl>

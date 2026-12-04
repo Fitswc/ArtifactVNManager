@@ -258,6 +258,7 @@ public sealed partial class MainViewModel : ViewModelBase
     };
 
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
+    [ObservableProperty] public partial bool GpuAccelerationEnabled { get; private set; } = true;
 
     public bool IsSettings => SelectedPage == _settingsPage;
     public bool IsHome => SelectedPage == _home;
@@ -391,7 +392,8 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         try
         {
-            string? description = await Task.Run(() => _gameRepository.ReadDescription(card.Game.Id), _shutdown);
+            string? description = await Task.Run(() => _gameRepository.ReadPresentation(card.Game.Id).HomeDetails
+                ?? _gameRepository.ReadDescription(card.Game.Id), _shutdown);
             if (SelectedGame == card && !_shutdown.IsCancellationRequested && !string.IsNullOrWhiteSpace(description))
                 FeaturedDescription = description;
         }
@@ -413,7 +415,7 @@ public sealed partial class MainViewModel : ViewModelBase
     // full-size backdrop at all, instead of loading it and hiding it behind the player.
     public string? HomeArtworkPath => HomeOpeningVideoPath is not null
         ? null
-        : _featuredVndbArtwork ?? (IsHomeVideo(HomeMediaPath) ? null : HomeMediaPath) ?? SelectedGame?.HeroPath
+        : SelectedGame?.HeroPath ?? _featuredVndbArtwork ?? (IsHomeVideo(HomeMediaPath) ? null : HomeMediaPath)
         ?? (HomeOpeningVideoEnabled ? null : SelectedGame?.CoverPath);
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
         || _libraryPlayStatus is not null || _libraryTag is not null || _libraryMinimumRating is not null;
@@ -465,6 +467,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }, shutdown);
 
             _settings = settings;
+            GpuAccelerationEnabled = settings.GpuAccelerationEnabled;
             HomeOpeningVideoEnabled = settings.HomeOpeningVideoEnabled;
             ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
@@ -627,7 +630,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _ = details.RefreshAsync(card);
     }
 
-    internal Task<(GameDraft Original, GameDraft Form)> ReadGameForEditAsync(string id) =>
+    internal Task<(GameDraft Original, GameDraft Form, GamePresentation OriginalPresentation, GamePresentation Presentation, string[] CoverUrls)> ReadGameForEditAsync(string id) =>
         RunLibraryIoAsync("读取游戏信息", () =>
         {
             var original = _gameRepository.ReadForEdit(id);
@@ -636,8 +639,21 @@ public sealed partial class MainViewModel : ViewModelBase
                 CoverPath = _databases.ResolveArtworkPath(original.CoverPath),
                 BannerPath = _databases.ResolveArtworkPath(original.BannerPath)
             };
-            return (original, form);
+            var stored = _gameRepository.ReadPresentation(id);
+            var (description, details) = _gameRepository.ReadScrapedDetails(id);
+            var presentation = stored with
+            {
+                Description = description,
+                HomeDetails = stored.HomeDetails ?? description,
+                BackdropPath = _gameRepository.ResolvePresentationPath(stored.BackdropPath),
+                OpeningVideoPath = _gameRepository.FindOpeningVideo(id),
+                Characters = details?.Characters ?? []
+            };
+            return (original, form, stored, presentation, _gameRepository.ReadScrapedCoverUrls(id));
         });
+
+    internal Task<string?> ReadEditedBackdropAsync(string id) =>
+        Task.Run(() => _gameRepository.ResolvePresentationPath(_gameRepository.ReadPresentation(id).BackdropPath), _shutdown);
 
     internal Task<LocalGameScan> ScanGamesAsync(string root, CancellationTokenSource cancellation)
     {
@@ -1039,12 +1055,13 @@ public sealed partial class MainViewModel : ViewModelBase
         };
     }
 
-    internal Task UpdateGameAsync(string id, GameDraft original, GameDraft form, GameDraft game) =>
+    internal Task UpdateGameAsync(string id, GameDraft original, GameDraft form, GameDraft game,
+        GamePresentation originalPresentation, GamePresentation presentation) =>
         RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game with
         {
             CoverPath = (game.CoverPath ?? "") == (form.CoverPath ?? "") ? original.CoverPath : game.CoverPath,
             BannerPath = (game.BannerPath ?? "") == (form.BannerPath ?? "") ? original.BannerPath : game.BannerPath
-        }));
+        }, originalPresentation, presentation));
 
     internal Task SetGamePlayStatusAsync(string id, string status) => RunLibraryViewUpdateAsync(async () =>
     {
@@ -1368,6 +1385,25 @@ public sealed partial class MainViewModel : ViewModelBase
         finally
         {
             IsSavingTheme = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleGpuAccelerationAsync()
+    {
+        bool enabled = !GpuAccelerationEnabled;
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { GpuAccelerationEnabled = enabled });
+            GpuAccelerationEnabled = enabled;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            OnPropertyChanged(nameof(GpuAccelerationEnabled));
+            ReportError("无法保存 GPU 加速设置", error);
         }
     }
 
