@@ -29,17 +29,24 @@ public sealed partial class MainViewModel
         var request = operation.Request;
         try
         {
-            var missing = await Task.Run(() =>
+            var candidates = await Task.Run(() =>
             {
                 var entries = (characters ?? _gameRepository.ReadScrapedDetails(gameId).Details?.Characters ?? [])
-                    .Where(character => character.LocalImagePath is null);
-                return entries.Select(character => character.Image).OfType<Uri>().Distinct()
+                    .Where(character => character.LocalImagePath is null && character.Image is not null);
+                return entries.Select(character => character.Image!).Distinct()
                     .Select(address => (Address: address, Path: CharacterPortraitPath(gameId, address)))
-                    .Where(portrait => new FileInfo(portrait.Path) is not { Exists: true, Length: > 0 })
                     .ToArray();
             }, request.Token);
             request.Token.ThrowIfCancellationRequested();
-            var pending = missing.Where(portrait => _queuedPortraits.Add(portrait.Path)).ToArray();
+
+            // 已经有缓存文件但 metadata 里没记录的老数据，直接补记路径，不必重下。
+            var present = candidates.Where(portrait => new FileInfo(portrait.Path) is { Exists: true, Length: > 0 })
+                .ToDictionary(portrait => portrait.Address, portrait => portrait.Path);
+            if (present.Count != 0)
+                _gameRepository.SaveCharacterPortraitPaths(gameId, present);
+
+            var pending = candidates.Where(portrait => !present.ContainsKey(portrait.Address))
+                .Where(portrait => _queuedPortraits.Add(portrait.Path)).ToArray();
             if (pending.Length == 0)
                 return;
 
@@ -51,11 +58,13 @@ public sealed partial class MainViewModel
                 using var lane = ImageDownloadScope.Enter();
                 activity.AddTotal(pending.Length);
                 int failures = 0;
+                var downloaded = new Dictionary<Uri, string>();
                 foreach (var (address, path) in pending)
                 {
                     try
                     {
                         await ReadOrDownloadPortraitAsync(gameId, address, path, request.Token);
+                        downloaded[address] = path;
                     }
                     catch (Exception error) when (!request.IsCancellationRequested && error is
                                                       (IOException or UnauthorizedAccessException or HttpRequestException or ArgumentException
@@ -68,6 +77,8 @@ public sealed partial class MainViewModel
                     activity.ReportImage();
                 }
 
+                if (downloaded.Count != 0)
+                    _gameRepository.SaveCharacterPortraitPaths(gameId, downloaded);
                 if (failures > 0)
                     Notify($"{title} · {failures} 张角色图像下载失败。", NotificationSeverity.Warning);
             }
@@ -177,15 +188,7 @@ public sealed partial class MainViewModel
         }
     }
 
-    internal string? FindCachedCharacterPortraitPath(string gameId, Uri? address)
-    {
-        if (address is not { IsAbsoluteUri: true })
-            return null;
-
-        string path = CharacterPortraitPath(gameId, address);
-        return File.Exists(path) ? path : null;
-    }
-
+    // 下载目标文件名：只为去重和稳定，路径本身会写回 metadata，读取不依赖这一约定。
     private string CharacterPortraitPath(string gameId, Uri address)
     {
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));

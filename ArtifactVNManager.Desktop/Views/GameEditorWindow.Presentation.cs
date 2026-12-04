@@ -40,11 +40,7 @@ public partial class GameEditorWindow
         InitializeBackdropFiles(initial);
         MediaPage.ShowOpeningVideo(initial.OpeningVideoPath, canClear: stored.OpeningVideoPath is not null);
         foreach (var character in initial.Characters ?? [])
-        {
-            var entry = new EditorCharacter(character);
-            LoadCachedCharacterPreview(library, card.Game.Id, entry);
-            CharactersPage.Characters.Add(entry);
-        }
+            CharactersPage.Characters.Add(new EditorCharacter(character));
         CharactersPage.CharacterList.SelectedIndex = CharactersPage.Characters.Count == 0 ? -1 : 0;
 
         Opened += (_, _) =>
@@ -119,9 +115,6 @@ public partial class GameEditorWindow
             if (CharactersPage.CharacterList.SelectedItem is null)
                 CharactersPage.CharacterList.SelectedIndex = 0;
 
-            foreach (var character in imported)
-                LoadCachedCharacterPreview(library, gameId, character);
-
             bool missingImage = imported.Any(character => character.Source.Image is not null && character.PreviewPath is null);
             SetCharacterFetchStatus(missingImage
                 ? $"已获取 {imported.Length} 名角色，部分头像尚无本地文件。点击保存写入游戏库。"
@@ -158,9 +151,6 @@ public partial class GameEditorWindow
         CharactersPage.Characters.Add(character);
         return character;
     }
-
-    private static void LoadCachedCharacterPreview(MainViewModel library, string gameId, EditorCharacter character) =>
-        character.CachedPortraitPath = library.FindCachedCharacterPortraitPath(gameId, character.Source.Image);
 
     private void SetCharacterFetchStatus(string message)
     {
@@ -241,22 +231,20 @@ public sealed partial class EditorCharacter : ObservableObject
         Source = source;
         Name = source.Name;
         VoiceActor = source.VoiceActor;
-        ImagePath = File.Exists(source.LocalImagePath) ? source.LocalImagePath : null;
+        // ImagePath 只表示 presentation 的覆盖；未改动时保持 null，预览回落到 Source 记录的路径。
     }
 
     [ObservableProperty] public partial string Name { get; set; }
     [ObservableProperty] public partial string? VoiceActor { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewPath))]
     public partial string? ImagePath { get; set; }
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewPath))]
-    public partial string? CachedPortraitPath { get; set; }
 
     public string? PreviewPath
     {
-        get => string.IsNullOrWhiteSpace(ImagePath) ? CachedPortraitPath : ImagePath;
+        get => ImagePath ?? Source.LocalImagePath;
         set
         {
-            // 自动显示缓存图时保留原头像设置，只有手动改动才记录覆盖。
+            // 只有手动改动才记录覆盖；写回同样的值不算改动。
             if (value != PreviewPath)
                 ImagePath = value ?? "";
         }
@@ -280,7 +268,19 @@ public sealed partial class EditorCharacter : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(Name))
             throw new ArgumentException("请输入角色名。");
-        string? path = ImagePath is null ? Source.LocalImagePath : string.IsNullOrWhiteSpace(ImagePath) ? null : ImagePath;
-        return Source with { Name = Name.Trim(), VoiceActor = VoiceActor?.Trim(), LocalImagePath = path };
+        string? name = Name.Trim();
+        string? voiceActor = VoiceActor?.Trim();
+        if (ImagePath is null)
+            return Source with { Name = name, VoiceActor = voiceActor };
+
+        // 清空输入框即“恢复使用 metadata 记录的头像”。
+        string? path = string.IsNullOrWhiteSpace(ImagePath) ? null : ImagePath;
+        return Source with
+        {
+            Name = name,
+            VoiceActor = voiceActor,
+            LocalImagePath = path,
+            PresentationReplacement = path is not null
+        };
     }
 }

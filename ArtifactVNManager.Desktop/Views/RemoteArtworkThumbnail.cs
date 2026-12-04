@@ -62,13 +62,7 @@ public sealed class RemoteArtworkThumbnail : Image
 
     private void RetryAfterLayout(object? sender, EventArgs e)
     {
-        if (_inViewport)
-        {
-            LayoutUpdated -= RetryAfterLayout;
-            return;
-        }
-
-        // Keep waiting until the item is actually laid out and on screen.
+        // Keep waiting until the item is actually laid out.
         if (!IsEffectivelyVisible || Bounds.Width <= 0 || Bounds.Height <= 0)
             return;
 
@@ -98,8 +92,8 @@ public sealed class RemoteArtworkThumbnail : Image
         _inViewport = visible;
         if (visible)
             _ = LoadAsync();
-        else
-            CancelRequest();
+        // 离开视口不取消：解码被取消后不会再触第二次，缩略图会永久留空（详情页第二行角色头像
+        // 就是这个状态）。真正需要止损的是控件被移出可视树或 Loader 换了，那两条路径各自取消。
     }
 
     private async Task LoadAsync()

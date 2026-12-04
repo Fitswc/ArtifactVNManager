@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -180,15 +181,133 @@ public sealed partial class GameRepository(AppDataPaths paths)
         if (!ids.IsEmpty)
             details = ids.ApplyTo(details);
         var presentation = ReadPresentation(id);
-        if (presentation.Characters is { } characters)
+        // 即使没有 presentation，也要把 metadata 里的相对路径展开成绝对路径。
+        var edited = presentation.Characters ?? [];
+        if (details?.Characters is { Length: > 0 } || edited.Length > 0)
             details = (details ?? new ScrapedGameDetails()) with
             {
-                Characters = [.. characters.Select(character => character with
-                {
-                    LocalImagePath = ResolvePresentationPath(character.LocalImagePath)
-                })]
+                Characters = [.. MergeCharacters(details?.Characters ?? [], edited)]
             };
         return (presentation.Description ?? MetadataText(document, "description"), details);
+    }
+
+    // metadata 记录本地路径和替换开关；presentation 只有在开关为 true 时才提供覆盖路径。
+    private List<GameCharacter> MergeCharacters(GameCharacter[] stored, GameCharacter[] edited)
+    {
+        var merged = new List<GameCharacter>(stored.Length + edited.Length);
+        foreach (var character in stored)
+        {
+            var replacement = edited.FirstOrDefault(candidate => SameCharacter(candidate, character));
+            string? path = character.PresentationReplacement
+                ? replacement?.LocalImagePath ?? character.LocalImagePath
+                : character.LocalImagePath;
+            merged.Add((replacement ?? character) with
+            {
+                Image = character.Image,
+                LocalImagePath = ResolvePresentationPath(path),
+                PresentationReplacement = character.PresentationReplacement
+            });
+        }
+
+        // 用户在编辑器里新增、metadata 里没有的角色，按 presentation 自己的路径显示。
+        foreach (var character in edited.Where(candidate => !stored.Any(other => SameCharacter(other, candidate))))
+            merged.Add(character with { LocalImagePath = ResolvePresentationPath(character.LocalImagePath) });
+        return merged;
+    }
+
+    private static bool SameCharacter(GameCharacter left, GameCharacter right) =>
+        left.Id is { } leftId && right.Id is { } rightId
+            ? leftId == rightId
+            : string.Equals(left.Name, right.Name, StringComparison.Ordinal);
+
+    /// <summary>头像下载完成后把相对路径写回 metadata：metadata 是头像位置的唯一记录。</summary>
+    public void SaveCharacterPortraitPaths(string id, IReadOnlyDictionary<Uri, string> files)
+    {
+        if (files.Count == 0)
+            return;
+        PatchMetadataCharacters(id, character =>
+        {
+            if (character.Image is not { } address || !files.TryGetValue(address, out string? file))
+                return null;
+            string relative = RelativeBackdropPath(file);
+            return character.LocalImagePath == relative ? null : character with { LocalImagePath = relative };
+        }, files: null);
+    }
+
+    private PresentationReplacementFields ReadMetadataPresentationFlags(string id)
+    {
+        using var document = ReadMetadata(id);
+        return MetadataProperty(document, "presentationReplacement") is { ValueKind: JsonValueKind.Object } node
+            ? node.Deserialize(ConfigJsonContext.Default.PresentationReplacementFields) ?? new()
+            : new();
+    }
+
+    /// <summary>把字段替换开关写回 metadata：presentation 只保存这些开关为 true 的字段。</summary>
+    private void PatchMetadataPresentationFlags(string id, PresentationReplacementFields flags, LibraryFileWrite? files)
+    {
+        string path = Path.Combine(GameDataDirectory(id), "metadata.json");
+        JsonNode? root;
+        try
+        {
+            root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return;
+        }
+
+        if (root is not JsonObject metadata)
+            return;
+        metadata["presentationReplacement"] = JsonSerializer.SerializeToNode(flags,
+            ConfigJsonContext.Default.PresentationReplacementFields);
+        byte[] bytes = Encoding.UTF8.GetBytes(metadata.ToJsonString(ConfigJsonContext.Default.Options) + "\n");
+        if (files is not null)
+            ReplaceFile(path, bytes, files);
+        else
+            WriteFileAtomically(path, bytes);
+    }
+
+    private void PatchMetadataCharacters(string id, Func<GameCharacter, GameCharacter?> patch, LibraryFileWrite? files)    {
+        string path = Path.Combine(GameDataDirectory(id), "metadata.json");
+        JsonNode? root;
+        ScrapedGameDetails? details;
+        try
+        {
+            root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) : null;
+            details = root?["details"]?.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return;
+        }
+
+        if (root is null || details?.Characters is not { Length: > 0 } characters)
+            return;
+        var patched = characters.Select(character => patch(character) ?? character).ToArray();
+        if (patched.SequenceEqual(characters))
+            return;
+
+        root["details"] = JsonSerializer.SerializeToNode(details with { Characters = patched },
+            ConfigJsonContext.Default.ScrapedGameDetails);
+        byte[] bytes = Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n");
+        if (files is not null)
+            ReplaceFile(path, bytes, files);
+        else
+            WriteFileAtomically(path, bytes);
+    }
+
+    private static void WriteFileAtomically(string path, byte[] bytes)
+    {
+        string staged = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(staged, bytes);
+            File.Move(staged, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(staged);
+        }
     }
 
     public string? ResolvePresentationPath(string? path) =>
@@ -485,15 +604,33 @@ public sealed partial class GameRepository(AppDataPaths paths)
             if (!NameKeys(game, null).SetEquals(NameKeys(original, null)))
                 EnsureGameNameAvailable(connection, transaction, game, excludeId: id);
             var localStatus = Validate(game, previous);
-            if (game.CoverPath != original.CoverPath)
+            bool coverChanged = game.CoverPath != original.CoverPath;
+            bool bannerChanged = game.BannerPath != original.BannerPath;
+            if (coverChanged)
             {
                 // 只有真的换上了新封面才清理旧文件；清空封面时保留原图，便于反悔。
                 if (game.CoverPath is not null)
                     staleCovers.AddRange(StaleCoverFiles(id, CoverFile(id)));
                 game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replace: true) };
             }
-            if (game.BannerPath != original.BannerPath)
+            if (bannerChanged)
                 game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created, replace: true) };
+
+            // 字段替换开关：编辑器改过（或此前已标记）为 true；清空封面/横幅视为恢复原值。
+            var previousFlags = ReadMetadataPresentationFlags(id);
+            var flags = previousFlags with
+            {
+                Title = previousFlags.Title || game.Title != original.Title,
+                OriginalTitle = previousFlags.OriginalTitle || game.OriginalTitle != original.OriginalTitle,
+                TranslatedTitle = previousFlags.TranslatedTitle || game.TranslatedTitle != original.TranslatedTitle,
+                Developer = previousFlags.Developer || game.Developer != original.Developer,
+                ReleaseDate = previousFlags.ReleaseDate || game.ReleaseDate != original.ReleaseDate,
+                Rating = previousFlags.Rating || game.Rating != original.Rating,
+                Cover = game.CoverPath is not null && (previousFlags.Cover || coverChanged),
+                Banner = game.BannerPath is not null && (previousFlags.Banner || bannerChanged),
+                Description = previousFlags.Description ||
+                    presentation is not null && presentation.Description != originalPresentation?.Description
+            };
 
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -504,6 +641,16 @@ public sealed partial class GameRepository(AppDataPaths paths)
             {
                 var saved = presentation with
                 {
+                    // 只有开关为 true 的字段才存值；否则读回时用 metadata 的值。
+                    Title = flags.Title ? game.Title : null,
+                    OriginalTitle = flags.OriginalTitle ? game.OriginalTitle : null,
+                    TranslatedTitle = flags.TranslatedTitle ? game.TranslatedTitle : null,
+                    Developer = flags.Developer ? game.Developer : null,
+                    ReleaseDate = flags.ReleaseDate ? game.ReleaseDate : null,
+                    Rating = flags.Rating ? game.Rating : null,
+                    CoverPath = flags.Cover ? game.CoverPath : null,
+                    BannerPath = flags.Banner ? game.BannerPath : null,
+                    Description = flags.Description ? presentation.Description : null,
                     BackdropPath = CopyPresentationMedia(presentation.BackdropPath, "backdrop.img", video: false),
                     AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
                         .Select(path => CopyPresentationMedia(path, "backdrop.img", video: false))
@@ -511,13 +658,27 @@ public sealed partial class GameRepository(AppDataPaths paths)
                     OpeningVideoPath = CopyPresentationMedia(presentation.OpeningVideoPath, "opening", video: true),
                     Characters = presentation.Characters?.Select((character, index) => character with
                     {
-                        LocalImagePath = CopyPresentationMedia(character.LocalImagePath, $"character-{index}.img", video: false)
+                        // 只有开关为 true 的角色才把覆盖图写进 presentation，其余回落到 metadata 的路径。
+                        LocalImagePath = character.PresentationReplacement
+                            ? CopyPresentationMedia(character.LocalImagePath, $"character-{index}.img", video: false)
+                            : null
                     }).ToArray()
                 };
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(saved, ConfigJsonContext.Default.GamePresentation);
                 if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
                         JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
                     ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created);
+                // 替换开关存在 metadata，编辑器改了它就得同步回去。
+                if (saved.Characters is { Length: > 0 } editedCharacters)
+                    PatchMetadataCharacters(id, stored =>
+                    {
+                        var edited = editedCharacters.FirstOrDefault(candidate => SameCharacter(candidate, stored));
+                        return edited is null || edited.PresentationReplacement == stored.PresentationReplacement
+                            ? null
+                            : stored with { PresentationReplacement = edited.PresentationReplacement };
+                    }, created);
+                if (flags != previousFlags)
+                    PatchMetadataPresentationFlags(id, flags, created);
                 QueueRemovedBackdrops(connection, transaction, id, previousPresentation!, saved, removedVndbBackdrops);
             }
             if (!scraperIds.IsEmpty)
@@ -562,6 +723,22 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 ReleaseDate = match.ReleaseDate ?? previous.Game.ReleaseDate,
                 Rating = match.Rating ?? previous.Game.Rating
             }, previous.Game);
+            // 被标记为替换的字段沿用 presentation 里的用户值，重新刮削不覆盖。
+            var replacement = ReadMetadataPresentationFlags(id);
+            if (replacement != new PresentationReplacementFields())
+            {
+                var stored = ReadPresentation(id);
+                game = game with
+                {
+                    Title = replacement.Title && stored.Title is { } title ? title : game.Title,
+                    OriginalTitle = replacement.OriginalTitle && stored.OriginalTitle is { } originalTitle ? originalTitle : game.OriginalTitle,
+                    TranslatedTitle = replacement.TranslatedTitle && stored.TranslatedTitle is { } translated ? translated : game.TranslatedTitle,
+                    Developer = replacement.Developer && stored.Developer is { } developer ? developer : game.Developer,
+                    ReleaseDate = replacement.ReleaseDate && stored.ReleaseDate is { } releaseDate ? releaseDate : game.ReleaseDate,
+                    Rating = replacement.Rating && stored.Rating is { } rating ? rating : game.Rating
+                };
+                metadata = metadata with { PresentationReplacement = replacement };
+            }
             EnsureGameNameAvailable(connection, transaction, game, metadata, excludeId: id);
             Validate(game, previous);
 
@@ -581,6 +758,16 @@ public sealed partial class GameRepository(AppDataPaths paths)
             ExecuteForGame(command);
             AddScrapedTags(connection, transaction, id, metadata);
 
+            // 重新刮削保留已记录的头像位置和替换开关，否则每次重抓都要重下头像。
+            if (metadata.Details?.Characters is { Length: > 0 } scrapedCharacters)
+                metadata = metadata with
+                {
+                    Details = metadata.Details with
+                    {
+                        Characters = CarryCharacterPortraits(ReadMetadataCharacters(id), scrapedCharacters)
+                    }
+                };
+
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata, ReadPreviousScraperIds(id)),
                 created);
             if (openingVideo is not null)
@@ -588,6 +775,46 @@ public sealed partial class GameRepository(AppDataPaths paths)
             return game.Title;
         }, staleCovers);
     }
+
+    /// <summary>
+    /// 旧版本只按 URL 哈希命名头像缓存、不记录路径。一次性把已存在的文件登记进 metadata，
+    /// 之后读取不再依赖目录约定。
+    /// </summary>
+    public void MigrateCharacterPortraitPaths(CancellationToken cancellationToken)
+    {
+        foreach (var game in new LocalDatabases(paths).ReadLibraryGames(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string folder = CharacterPortraitDirectory(game.Id);
+            if (!Directory.Exists(folder))
+                continue;
+
+            PatchMetadataCharacters(game.Id, character =>
+            {
+                if (character.Image is not { } address || character.LocalImagePath is not null)
+                    return null;
+                string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));
+                string file = Path.Combine(folder, hash[..32] + ".png");
+                return File.Exists(file) ? character with { LocalImagePath = RelativeBackdropPath(file) } : null;
+            }, files: null);
+        }
+    }
+
+    private GameCharacter[] ReadMetadataCharacters(string id)
+    {
+        using var document = ReadMetadata(id);
+        return ReadMetadataDetails(document)?.Characters ?? [];
+    }
+
+    private static GameCharacter[] CarryCharacterPortraits(GameCharacter[] previous, GameCharacter[] current) =>
+        [.. current.Select(character =>
+            previous.FirstOrDefault(stored => SameCharacter(stored, character)) is { } stored
+                ? character with
+                {
+                    LocalImagePath = stored.LocalImagePath,
+                    PresentationReplacement = stored.PresentationReplacement
+                }
+                : character)];
 
     private ScraperGameIds ReadPreviousScraperIds(string id)
     {

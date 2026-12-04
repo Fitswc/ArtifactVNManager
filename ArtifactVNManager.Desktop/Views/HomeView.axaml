@@ -237,7 +237,7 @@
                                      AutomationProperties.Name="正在加载视频" />
                     </Border>
 
-                    <Border x:Name="VideoControlsZone" Grid.Column="1" IsVisible="{Binding HasHomeVideo}"
+                    <Border x:Name="VideoControlsZone" Grid.Column="1" IsVisible="{Binding ShowsHomeVideo}"
                             Width="146" Height="88" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                             Background="Transparent">
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,24,20"
@@ -293,12 +293,12 @@
                         <TextBlock Text="我的游戏" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" AutomationProperties.HeadingLevel="2" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="0,0,24,0">
-                            <Button x:Name="PreviousGameButton" Command="{Binding PreviousGameCommand}" Click="StopVideo"
+                            <Button x:Name="PreviousGameButton" Click="StepFeaturedGame"
                                     IsVisible="{Binding CanBrowseGames}" AutomationProperties.Name="上一款游戏"
                                     Theme="{StaticResource HomeButton}" Width="40" Padding="0" ToolTip.Tip="上一款游戏">
                                 <PathIcon Data="{DynamicResource FluentIconChevronLeftRegular}" Width="16" Height="16" />
                             </Button>
-                            <Button x:Name="NextGameButton" Command="{Binding NextGameCommand}" Click="StopVideo"
+                            <Button x:Name="NextGameButton" Click="StepFeaturedGame"
                                     IsVisible="{Binding CanBrowseGames}" AutomationProperties.Name="下一款游戏"
                                     Theme="{StaticResource HomeButton}" Width="40" Padding="0" ToolTip.Tip="下一款游戏">
                                 <PathIcon Data="{DynamicResource FluentIconChevronRightRegular}" Width="16" Height="16" />

@@ -631,6 +631,62 @@ public sealed class GameRepositoryTests : IDisposable
         return note;
     }
 
+    [Fact]
+    public void PresentationStoresOnlyFieldsTheEditorReplaced()
+    {
+        var repository = Initialize();
+        var metadata = new ScrapedGame("ymgal", "42", "原始标题", Developer: "原开发商");
+        string id = repository.AddScrapedGame(GameDraft.ForImport("原始标题", metadata, null, null), metadata);
+        var original = repository.ReadForEdit(id);
+
+        repository.Update(id, original, original with { Title = "改过的标题" },
+            repository.ReadPresentation(id), new GamePresentation());
+
+        using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath(id)));
+        var flags = json.RootElement.GetProperty("presentationReplacement");
+        Assert.True(flags.GetProperty("title").GetBoolean());
+        Assert.False(flags.GetProperty("developer").GetBoolean());
+        var stored = repository.ReadPresentation(id);
+        Assert.Equal("改过的标题", stored.Title);
+        Assert.Null(stored.Developer);
+        Assert.Equal("原开发商", repository.ReadForEdit(id).Developer);
+    }
+
+    [Fact]
+    public void CharacterPortraitUsesPresentationOnlyWhenMetadataAllowsReplacement()
+    {
+        var repository = Initialize();
+        var portrait = new Uri("https://cdn.ymgal.games/character.png");
+        var metadata = new ScrapedGame("ymgal", "42", "角色页",
+            Details: new ScrapedGameDetails(Characters: [new GameCharacter("甲", null, 1, Image: portrait)]));
+        string id = repository.AddScrapedGame(new GameDraft(metadata.Title), metadata);
+
+        string cached = Path.Combine(Paths.RootDirectory, "games", id, "cache", "portraits", "stored.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+        File.WriteAllBytes(cached, [1, 2, 3]);
+        repository.SaveCharacterPortraitPaths(id, new Dictionary<Uri, string> { [portrait] = cached });
+        Assert.Equal(cached, Assert.Single(repository.ReadScrapedDetails(id).Details!.Characters!).LocalImagePath);
+
+        string custom = Path.Combine(_directory.FullName, "custom.png");
+        File.WriteAllBytes(custom, [4, 5, 6]);
+        var original = repository.ReadForEdit(id);
+        repository.Update(id, original, original, repository.ReadPresentation(id),
+            new GamePresentation(Characters:
+                [new GameCharacter("甲", null, 1, LocalImagePath: custom, PresentationReplacement: true)]));
+
+        var replaced = Assert.Single(repository.ReadScrapedDetails(id).Details!.Characters!);
+        Assert.Equal("games/" + id + "/presentation/character-0.img",
+            Path.GetRelativePath(Paths.RootDirectory, replaced.LocalImagePath!).Replace('\\', '/'));
+        Assert.Equal(new byte[] { 4, 5, 6 }, File.ReadAllBytes(replaced.LocalImagePath!));
+
+        // 关掉开关：读回 metadata 记录的路径，覆盖副本在清理队列里被删掉。
+        repository.Update(id, original, original, repository.ReadPresentation(id),
+            new GamePresentation(Characters: [new GameCharacter("甲", null, 1)]));
+        Assert.Equal(cached, Assert.Single(repository.ReadScrapedDetails(id).Details!.Characters!).LocalImagePath);
+        Assert.True(repository.CleanupDeferredBackdrops(id));
+        Assert.False(File.Exists(Path.Combine(Paths.RootDirectory, "games", id, "presentation", "character-0.img")));
+    }
+
     private IReadOnlyList<LibraryGame> ReadLibraryGames() => new LocalDatabases(Paths).ReadLibraryGames(CancellationToken.None);
 
     private string MetadataPath(string id) => Path.Combine(Paths.RootDirectory, "games", id, "metadata.json");

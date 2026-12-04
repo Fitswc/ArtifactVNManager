@@ -15,7 +15,8 @@ public sealed partial class GameRepository
     {
         var kept = PresentationMedia(saved).Select(ResolvePresentationPath).OfType<string>()
             .ToHashSet(LocalGameScanner.PathComparer);
-        var custom = BackdropPaths(previous).Select(path => ManagedBackdropFile(id, path, cached: false))
+        var custom = CharacterPaths(previous).Concat(BackdropPaths(previous))
+            .Select(path => ManagedBackdropFile(id, path, cached: false))
             .OfType<string>().Where(path => !kept.Contains(path)).Select(RelativeBackdropPath);
         // 移除 VNDB 背景只删缓存文件，不记排除名单：下次下载会把它重新补回图库。
         var cached = (removedVndbBackdrops ?? []).Select(path => ManagedBackdropFile(id, path, cached: true))
@@ -160,7 +161,8 @@ public sealed partial class GameRepository
         var comparer = LocalGameScanner.PathComparer;
         if (!cached)
             return comparer.Equals(parent, Path.Combine(directory, "presentation"))
-                && (name == "backdrop.img" || name.EndsWith("-backdrop.img", StringComparison.Ordinal)
+                && (name == "backdrop.img" || name.StartsWith("character-", StringComparison.Ordinal) && name.EndsWith(".img", StringComparison.Ordinal)
+                    || name.EndsWith("-backdrop.img", StringComparison.Ordinal)
                     && Guid.TryParseExact(name[..^"-backdrop.img".Length], "N", out _)) ? fullPath : null;
 
         string cache = Path.GetFileName(parent);
@@ -176,6 +178,9 @@ public sealed partial class GameRepository
 
     private static IEnumerable<string> BackdropPaths(GamePresentation presentation) =>
         (presentation.AdditionalBackdropPaths ?? []).Concat(new[] { presentation.BackdropPath }.OfType<string>());
+
+    private static IEnumerable<string> CharacterPaths(GamePresentation presentation) =>
+        (presentation.Characters ?? []).Select(character => character.LocalImagePath).OfType<string>();
 
     private static IEnumerable<string> PresentationMedia(GamePresentation presentation) => BackdropPaths(presentation)
         .Concat(new[] { presentation.OpeningVideoPath }.OfType<string>())

@@ -130,7 +130,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasGames), nameof(CanBrowseGames), nameof(EmptyTitle), nameof(EmptyDescription))]
-    [NotifyCanExecuteChangedFor(nameof(PreviousGameCommand), nameof(NextGameCommand))]
     public partial IReadOnlyList<GameCard> LibraryGames { get; private set; } = [];
 
     [ObservableProperty]
@@ -231,12 +230,12 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFeaturedGame), nameof(FeaturedTags), nameof(FeaturedPlaytime),
         nameof(FeaturedRating), nameof(HasFeaturedPlaytime), nameof(HasFeaturedRating), nameof(HomeArtworkPath),
-        nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo))]
+        nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo), nameof(ShowsHomeVideo))]
     [NotifyCanExecuteChangedFor(nameof(LaunchGameCommand))]
     public partial GameCard? SelectedGame { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasHomeVideo), nameof(HomeArtworkPath))]
+    [NotifyPropertyChangedFor(nameof(HasHomeVideo), nameof(ShowsHomeVideo), nameof(HomeArtworkPath))]
     public partial string? HomeMediaPath { get; set; }
 
     internal bool IsHomeVideoMuted { get; set; } = true;
@@ -247,7 +246,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanChooseTheme), nameof(HomeOpeningVideoPath), nameof(HomeVideoPath),
-        nameof(HasHomeVideo), nameof(HomeArtworkPath))]
+        nameof(HasHomeVideo), nameof(ShowsHomeVideo), nameof(HomeArtworkPath))]
     public partial bool IsReady { get; set; }
 
     [ObservableProperty]
@@ -305,6 +304,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     partial void OnSelectedGameChanged(GameCard? value)
     {
+        ShowHomeBanner = false;
         _featuredVndbArtwork = IsHomeShowcase ? value?.VndbHomeArtwork?.Path : null;
         _featuredOpeningVideo = value is null ? null : _gameRepository.FindOpeningVideo(value.Game.Id);
         FeaturedDescription = null;
@@ -510,10 +510,11 @@ public sealed partial class MainViewModel : ViewModelBase
     public bool HasHomeVideo => HomeVideoPath is not null;
     // With an OP video the hero is video-only: returning null keeps LocalArtwork from decoding the
     // full-size backdrop at all, instead of loading it and hiding it behind the player.
-    public string? HomeArtworkPath => HomeOpeningVideoPath is not null
+    public string? HomeArtworkPath => HomeOpeningVideoPath is not null && !ShowHomeBanner
         ? null
         : SelectedGame?.HeroPath ?? _featuredVndbArtwork ?? (IsHomeVideo(HomeMediaPath) ? null : HomeMediaPath)
         ?? (HomeOpeningVideoEnabled ? null : SelectedGame?.CoverPath);
+    public bool ShowsHomeVideo => HasHomeVideo && !ShowHomeBanner;
     public bool IsLibraryFiltered => LibraryFilter != LibraryInstallationFilter.All || !ShowNonLocalGames
         || _libraryPlayStatus is not null || _libraryTag is not null || _libraryMinimumRating is not null;
     internal string? LibraryPlayStatus => _libraryPlayStatus;
@@ -549,6 +550,8 @@ public sealed partial class MainViewModel : ViewModelBase
                 try
                 {
                     _gameRepository.MigrateLegacyCovers(shutdown);
+                    // 老数据只有按目录约定命名的头像缓存，一次性把位置登记进 metadata。
+                    _gameRepository.MigrateCharacterPortraitPaths(shutdown);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
                 {
@@ -568,6 +571,18 @@ public sealed partial class MainViewModel : ViewModelBase
             _settings = settings;
             GpuAccelerationEnabled = settings.GpuAccelerationEnabled;
             HomeOpeningVideoEnabled = settings.HomeOpeningVideoEnabled;
+            HomeVideoEndBehavior = HomeVideoEndOptions.Any(option => option.Id == settings.HomeVideoEndBehavior)
+                ? settings.HomeVideoEndBehavior
+                : "loop";
+            SelectedHomeVideoEndOption = HomeVideoEndOptions.First(option => option.Id == HomeVideoEndBehavior);
+            VideoDecodeMode = VideoDecodeModeOptions.Any(option => option.Id == settings.VideoDecodeMode)
+                ? settings.VideoDecodeMode
+                : "auto";
+            SelectedVideoDecodeMode = VideoDecodeModeOptions.First(option => option.Id == VideoDecodeMode);
+            HardwareDecodeModule = HardwareDecodeModuleOptions.Contains(settings.HardwareDecodeModule)
+                ? settings.HardwareDecodeModule
+                : "d3d11va";
+            SelectedHardwareDecodeModule = HardwareDecodeModule;
             ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
@@ -1412,12 +1427,6 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     });
 
-    [RelayCommand(CanExecute = nameof(CanBrowseGames))]
-    private void PreviousGame() => MoveFeaturedGame(-1);
-
-    [RelayCommand(CanExecute = nameof(CanBrowseGames))]
-    private void NextGame() => MoveFeaturedGame(1);
-
     private void MoveFeaturedGame(int step)
     {
         var games = LibraryGames;
@@ -1435,6 +1444,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
         SelectedGame = games[step > 0 ? 0 : games.Count - 1];
     }
+
+    internal void StepFeaturedGame(int step) => MoveFeaturedGame(step);
 
     [RelayCommand]
     private void OpenLibrary() => NavigateTo(_library);

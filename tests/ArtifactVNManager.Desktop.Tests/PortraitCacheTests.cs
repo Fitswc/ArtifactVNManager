@@ -81,8 +81,7 @@ public sealed class PortraitCacheTests
     [Fact]
     public Task MissingUrlYieldsNullLoader() => RunAsync(desktop =>
     {
-        string id = Assert.Single(desktop.Model.LibraryGames).Game.Id;
-        var character = new CharacterCard(new GameCharacter("角色", null), desktop.Model, id);
+        var character = new CharacterCard(new GameCharacter("角色", null));
 
         Assert.Null(character.PortraitLoader);
         return Task.CompletedTask;

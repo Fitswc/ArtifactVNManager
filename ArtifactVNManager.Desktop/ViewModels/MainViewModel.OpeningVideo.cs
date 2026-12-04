@@ -28,8 +28,119 @@ public sealed partial class MainViewModel
     [ObservableProperty] public partial int VideoDownloadConcurrencyInput { get; set; } = AppSettings.DefaultVideoDownloadConcurrency;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo), nameof(HomeArtworkPath))]
+    [NotifyPropertyChangedFor(nameof(HomeOpeningVideoPath), nameof(HomeVideoPath), nameof(HasHomeVideo), nameof(ShowsHomeVideo), nameof(HomeArtworkPath))]
     public partial bool HomeOpeningVideoEnabled { get; private set; } = true;
+
+    public HomeVideoEndOption[] HomeVideoEndOptions { get; } =
+    [
+        new("rotate", "轮换下一款游戏"),
+        new("loop", "OP 循环播放"),
+        new("banner", "切换到 Banner 图片")
+    ];
+
+    [ObservableProperty] public partial HomeVideoEndOption? SelectedHomeVideoEndOption { get; set; }
+    [ObservableProperty] public partial string HomeVideoEndBehavior { get; private set; } = "loop";
+
+    // Set when the OP ends on the banner behavior; the hero falls back to the artwork that the
+    // video would otherwise cover. Cleared by the next featured game.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HomeArtworkPath), nameof(ShowsHomeVideo))]
+    public partial bool ShowHomeBanner { get; private set; }
+
+    internal void ShowBannerInsteadOfVideo() => ShowHomeBanner = true;
+
+    public VideoDecodeOption[] VideoDecodeModeOptions { get; } =
+    [
+        new("auto", "自动"),
+        new("hardware", "硬件解码"),
+        new("software", "软件解码"),
+        new("fast", "软件解码（快速）")
+    ];
+
+    [ObservableProperty] public partial VideoDecodeOption? SelectedVideoDecodeMode { get; set; }
+    [ObservableProperty] public partial string VideoDecodeMode { get; private set; } = "auto";
+    [ObservableProperty] public partial string? SelectedHardwareDecodeModule { get; set; }
+    [ObservableProperty] public partial string HardwareDecodeModule { get; private set; } = "d3d11va";
+
+    public string[] HardwareDecodeModuleOptions { get; } = ["d3d11va", "dxva2"];
+
+    partial void OnSelectedHardwareDecodeModuleChanged(string? value)
+    {
+        if (!IsReady || value is null || value == HardwareDecodeModule)
+            return;
+
+        SaveHardwareDecodeModuleCommand.Execute(value);
+    }
+
+    [RelayCommand]
+    private async Task SaveHardwareDecodeModuleAsync(string module)
+    {
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { HardwareDecodeModule = module });
+            HardwareDecodeModule = module;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SelectedHardwareDecodeModule = HardwareDecodeModule;
+            ReportError("无法保存硬件解码模块", error);
+        }
+    }
+
+    partial void OnSelectedVideoDecodeModeChanged(VideoDecodeOption? value)
+    {
+        if (!IsReady || value is null || value.Id == VideoDecodeMode)
+            return;
+
+        SaveVideoDecodeModeCommand.Execute(value);
+    }
+
+    [RelayCommand]
+    private async Task SaveVideoDecodeModeAsync(VideoDecodeOption choice)
+    {
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { VideoDecodeMode = choice.Id });
+            VideoDecodeMode = choice.Id;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SelectedVideoDecodeMode = VideoDecodeModeOptions.FirstOrDefault(option => option.Id == VideoDecodeMode);
+            ReportError("无法保存视频解码方式", error);
+        }
+    }
+
+    partial void OnSelectedHomeVideoEndOptionChanged(HomeVideoEndOption? value)
+    {
+        if (!IsReady || value is null || value.Id == HomeVideoEndBehavior)
+            return;
+
+        SaveHomeVideoEndBehaviorCommand.Execute(value);
+    }
+
+    [RelayCommand]
+    private async Task SaveHomeVideoEndBehaviorAsync(HomeVideoEndOption choice)
+    {
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { HomeVideoEndBehavior = choice.Id });
+            HomeVideoEndBehavior = choice.Id;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SelectedHomeVideoEndOption = HomeVideoEndOptions.FirstOrDefault(option => option.Id == HomeVideoEndBehavior);
+            ReportError("无法保存 OP 结束行为", error);
+        }
+    }
 
     [RelayCommand]
     private async Task ToggleHomeOpeningVideoAsync()
@@ -100,6 +211,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HomeOpeningVideoPath));
         OnPropertyChanged(nameof(HomeVideoPath));
         OnPropertyChanged(nameof(HasHomeVideo));
+        OnPropertyChanged(nameof(ShowsHomeVideo));
         OnPropertyChanged(nameof(HomeArtworkPath));
     }
 
@@ -393,6 +505,9 @@ internal sealed record OpeningVideoChoice(
     ScrapedGame Metadata,
     SteamStoreClient.SteamTrailer? Steam = null,
     OpeningVideo? Video = null);
+
+public sealed record HomeVideoEndOption(string Id, string Label);
+public sealed record VideoDecodeOption(string Id, string Label);
 
 internal sealed record PendingOpeningVideo(OpeningVideo? Video = null, SteamStoreClient.SteamTrailer? Steam = null);
 

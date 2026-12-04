@@ -4,13 +4,18 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -37,6 +42,9 @@ public partial class HomeView : UserControl
     public HomeView()
     {
         InitializeComponent();
+        FeatureMedia.RenderTransform = _featureSlide;
+        // Tunnel so the outgoing slide starts before the list box changes the selection.
+        FeaturedCovers.AddHandler(PointerPressedEvent, PressFeaturedCover, RoutingStrategies.Tunnel);
         this.Bind(OpeningVideoPathProperty, CompiledBinding.Create<MainViewModel, string?>(model => model.HomeOpeningVideoPath));
         DataContextChanged += (_, _) =>
         {
@@ -89,12 +97,14 @@ public partial class HomeView : UserControl
 
         var request = new CancellationTokenSource();
         _openingVideoStart = request;
-        _playbackWork = StartOpeningVideoAsync(_playbackWork, request, autoplay);
+        // Wait for the start only where callers need a settled handle; the start itself no longer
+        // waits for the previous player to finish disposing.
+        _playbackWork = Task.WhenAll(_playbackWork, StartOpeningVideoAsync(request, autoplay));
     }
 
     // Flipping through covers used to build a LibVLC player per click; only the selection that
     // survives the debounce window is allowed to start playback.
-    private async Task StartOpeningVideoAsync(Task previous, CancellationTokenSource request, bool autoplay)
+    private async Task StartOpeningVideoAsync(CancellationTokenSource request, bool autoplay)
     {
         HomeVideoPlayback? starting = null;
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -103,8 +113,6 @@ public partial class HomeView : UserControl
         var token = request.Token;
         try
         {
-            // A superseded native startup still owns its player until it returns and is disposed.
-            await previous;
             token.ThrowIfCancellationRequested();
             if (autoplay)
                 await Task.Delay(300, token);
@@ -119,7 +127,7 @@ public partial class HomeView : UserControl
 
             bool muted = model.IsHomeVideoMuted;
             VideoLoadingOverlay.IsVisible = true;
-            starting = await Task.Run(() => CreatePlayback(path, muted, ready.Task, token), token);
+            starting = await Task.Run(() => CreatePlayback(path, muted, model.VideoDecodeMode, model.HardwareDecodeModule, ready.Task, token), token);
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(DataContext, model) || !model.IsHomeShowcase || !IsLoaded || !IsEffectivelyVisible)
                 return;
@@ -171,11 +179,12 @@ public partial class HomeView : UserControl
         request?.Cancel();
     }
 
-    private HomeVideoPlayback CreatePlayback(string path, bool muted, Task<bool> ready, CancellationToken token)
+    private HomeVideoPlayback CreatePlayback(string path, bool muted, string decodeMode, string hardwareModule,
+        Task<bool> ready, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         _ = File.GetAttributes(path);
-        var playback = new HomeVideoPlayback(muted);
+        var playback = new HomeVideoPlayback(muted, decodeMode, hardwareModule);
         try
         {
             token.ThrowIfCancellationRequested();
@@ -248,6 +257,168 @@ public partial class HomeView : UserControl
 
     private void StopVideo(object? sender, RoutedEventArgs args) => StopPlayback();
 
+    private static readonly TimeSpan FeaturedSlideDuration = TimeSpan.FromMilliseconds(220);
+
+    private static readonly Transitions FeaturedSlideMotion = new()
+    {
+        new DoubleTransition
+        {
+            Property = TranslateTransform.XProperty,
+            Duration = FeaturedSlideDuration,
+            Easing = new CubicEaseOut()
+        }
+    };
+
+    private CancellationTokenSource? _slideRequest;
+    private bool _buttonSlideActive;
+    private bool _coverPressBusy;
+    private int _featuredIndex = -1;
+    private readonly TranslateTransform _featureSlide = new();
+
+    private async void StepFeaturedGame(object? sender, RoutedEventArgs e)
+    {
+        int step = ReferenceEquals(sender, PreviousGameButton) ? -1 : 1;
+        await SlideFeaturedAsync(step);
+    }
+
+    private async void PressFeaturedCover(object? sender, PointerPressedEventArgs e)
+    {
+        if (_buttonSlideActive || _coverPressBusy || !e.GetCurrentPoint(FeaturedCovers).Properties.IsLeftButtonPressed)
+            return;
+        if ((e.Source as Control)?.DataContext is not GameCard card)
+            return;
+
+        int target = FeaturedCovers.Items.IndexOf(card);
+        int current = FeaturedCovers.SelectedIndex;
+        if (target < 0 || target == current)
+            return;
+
+        // The list box would change the selection on this same press; hold it until the outgoing
+        // game has finished sliding out.
+        e.Handled = true;
+        _coverPressBusy = true;
+        try
+        {
+            await SlideCoverExitAsync(target > current ? 1 : -1);
+            FeaturedCovers.SelectedIndex = target;
+        }
+        finally
+        {
+            _coverPressBusy = false;
+        }
+    }
+
+    // The outgoing game slides out on press; the selection change then swaps and slides in.
+    private async Task SlideCoverExitAsync(int step)
+    {
+        double width = FeatureMedia.Bounds.Width;
+        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
+            return;
+
+        _slideRequest?.Cancel();
+        using var request = new CancellationTokenSource();
+        _slideRequest = request;
+        try
+        {
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = -step * width;
+            await Task.Delay(FeaturedSlideDuration, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_slideRequest, request))
+            {
+                _slideRequest = null;
+                _featureSlide.Transitions = null;
+                _featureSlide.X = 0;
+            }
+        }
+    }
+
+    private async Task SlideFeaturedAsync(int step)
+    {
+        if (DataContext is not MainViewModel { LibraryGames.Count: > 1 } model)
+            return;
+
+        StopPlayback();
+        double width = FeatureMedia.Bounds.Width;
+        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
+        {
+            model.StepFeaturedGame(step);
+            return;
+        }
+
+        // A second click interrupts the slide instead of being dropped.
+        _slideRequest?.Cancel();
+        using var request = new CancellationTokenSource();
+        _slideRequest = request;
+        _buttonSlideActive = true;
+        try
+        {
+            // The outgoing game leaves in the direction of travel; the incoming one enters from the
+            // opposite edge of the clipped media frame.
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = -step * width;
+            await Task.Delay(FeaturedSlideDuration, request.Token);
+            model.StepFeaturedGame(step);
+            _featureSlide.Transitions = null;
+            _featureSlide.X = step * width;
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = 0;
+            await Task.Delay(FeaturedSlideDuration, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_slideRequest, request))
+            {
+                _slideRequest = null;
+                _buttonSlideActive = false;
+                _featureSlide.Transitions = null;
+                _featureSlide.X = 0;
+            }
+        }
+    }
+
+    // A cover click changes the selection before this runs, so the new game slides in from the
+    // direction it came from.
+    private async Task SlideCoverChangeAsync(int step)
+    {
+        double width = FeatureMedia.Bounds.Width;
+        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
+            return;
+
+        _slideRequest?.Cancel();
+        using var request = new CancellationTokenSource();
+        _slideRequest = request;
+        _buttonSlideActive = false;
+        try
+        {
+            _featureSlide.Transitions = null;
+            _featureSlide.X = step * width;
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = 0;
+            await Task.Delay(FeaturedSlideDuration, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_slideRequest, request))
+            {
+                _slideRequest = null;
+                _featureSlide.Transitions = null;
+                _featureSlide.X = 0;
+            }
+        }
+    }
+
     private void ChangeFeaturedGame(object? sender, SelectionChangedEventArgs e)
     {
         if (!ReferenceEquals(e.Source, FeaturedCovers))
@@ -257,6 +428,13 @@ public partial class HomeView : UserControl
         // StopPlayback cancels any pending start, and this handler may run after the new path was
         // already queued, so re-arm the debounce. The path is read when the timer expires.
         QueueOpeningVideo();
+
+        int index = FeaturedCovers.SelectedIndex;
+        int previous = _featuredIndex;
+        _featuredIndex = index;
+        // Button slides and auto rotation animate themselves; this covers a direct cover click.
+        if (!_buttonSlideActive && previous >= 0 && index >= 0 && index != previous)
+            _ = SlideCoverChangeAsync(index > previous ? 1 : -1);
     }
 
     private async void OpenFeaturedDetails(object? sender, RoutedEventArgs e)
@@ -280,9 +458,35 @@ public partial class HomeView : UserControl
         }
 
         if (_paused)
+        {
             _repeatPending = true;
-        else
-            RestartVideo(playback);
+            return;
+        }
+
+        if (DataContext is not MainViewModel model)
+        {
+            StopPlayback();
+            return;
+        }
+
+        switch (model.HomeVideoEndBehavior)
+        {
+            case "rotate" when model.LibraryGames.Count > 1:
+                // MoveFeaturedGame wraps to the first game after the last one; reuse the button slide.
+                _ = SlideFeaturedAsync(1);
+                break;
+            case "rotate":
+                // A single game has nowhere to rotate to; keep showing its OP.
+                RestartVideo(playback);
+                break;
+            case "banner":
+                model.ShowBannerInsteadOfVideo();
+                StopPlayback();
+                break;
+            default:
+                RestartVideo(playback);
+                break;
+        }
     }
 
     private bool RestartVideo(HomeVideoPlayback playback)

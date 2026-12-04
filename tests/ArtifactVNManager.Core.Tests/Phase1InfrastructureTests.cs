@@ -215,6 +215,45 @@ public sealed class Phase1InfrastructureTests : IDisposable
     }
 
     [Fact]
+    public async Task HomeVideoEndBehaviorDefaultsToLoopAndSurvivesRestart()
+    {
+        var paths = Paths;
+        var config = new JsonConfigStore(paths);
+        await config.InitializeAsync(TestCancellation);
+        string file = Path.Combine(paths.ConfigDirectory, "settings.json");
+
+        // Settings written before this option existed read as the default.
+        await File.WriteAllTextAsync(file, """{"theme":"dark"}""", TestCancellation);
+        Assert.Equal("loop", (await config.ReadSettingsAsync(TestCancellation)).HomeVideoEndBehavior);
+
+        var settings = await config.ReadSettingsAsync(TestCancellation);
+        await config.WriteSettingsAsync(settings with { HomeVideoEndBehavior = "rotate" }, TestCancellation);
+
+        var saved = await new JsonConfigStore(paths).ReadSettingsAsync(TestCancellation);
+        Assert.Equal("rotate", saved.HomeVideoEndBehavior);
+        Assert.Contains("\"homeVideoEndBehavior\": \"rotate\"", await File.ReadAllTextAsync(file, TestCancellation));
+    }
+
+    [Fact]
+    public async Task VideoDecodeModeDefaultsToAutoAndSurvivesRestart()
+    {
+        var paths = Paths;
+        var config = new JsonConfigStore(paths);
+        await config.InitializeAsync(TestCancellation);
+
+        Assert.Equal("auto", (await config.ReadSettingsAsync(TestCancellation)).VideoDecodeMode);
+        Assert.Equal("d3d11va", (await config.ReadSettingsAsync(TestCancellation)).HardwareDecodeModule);
+
+        var settings = await config.ReadSettingsAsync(TestCancellation);
+        await config.WriteSettingsAsync(settings with { VideoDecodeMode = "software", HardwareDecodeModule = "dxva2" },
+            TestCancellation);
+
+        var saved = await new JsonConfigStore(paths).ReadSettingsAsync(TestCancellation);
+        Assert.Equal("software", saved.VideoDecodeMode);
+        Assert.Equal("dxva2", saved.HardwareDecodeModule);
+    }
+
+    [Fact]
     public async Task PluginScopesAreIndependentAndSettingsAreRestoredOnRestart()
     {
         int firstScope;

@@ -42,27 +42,21 @@ public sealed class BilibiliSearchRejectedException(bool canOpenWebSearch) : IOE
 public sealed partial class OpeningVideos(AppDataPaths paths)
 {
     private static readonly HttpClient ReleaseClient = new();
-    private string ToolPath(string name, ToolRelease release) =>
-        Path.Combine(paths.RootDirectory, "tools", release.Sha256, ToolFileName(name));
+    // shortcut: tools 目录平铺、不带版本，升级发布哈希后旧文件仍算已安装，需要手动删除才会重新下载
+    private string ToolPath(string name) =>
+        Path.Combine(paths.RootDirectory, "tools", ToolFileName(name));
 
-    public string? FindYtDlp() => FindInstalledTool("yt-dlp", YtDlpRelease);
+    public string? FindYtDlp() => FindInstalledTool("yt-dlp");
 
-    public string? FindFfmpeg() => FindInstalledTool("ffmpeg", FfmpegRelease);
+    public string? FindFfmpeg() => FindInstalledTool("ffmpeg");
 
-    private string? FindInstalledTool(string name, Func<ToolRelease> release)
+    private string? FindInstalledTool(string name)
     {
         if (FindTool(name) is { } provided)
             return provided;
 
-        try
-        {
-            string installed = ToolPath(name, release());
-            return File.Exists(installed) ? installed : null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
+        string installed = ToolPath(name);
+        return File.Exists(installed) ? installed : null;
     }
 
     public Task<string> InstallYtDlpAsync(IProgress<int?> progress, CancellationToken cancellationToken) =>
@@ -74,7 +68,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
     private async Task<string> InstallToolAsync(string name, ToolRelease release, bool archive,
         IProgress<int?> progress, CancellationToken cancellationToken)
     {
-        string installed = ToolPath(name.ToLowerInvariant(), release);
+        string installed = ToolPath(name.ToLowerInvariant());
         string staged = $"{installed}.{Guid.NewGuid():N}.part";
         string download = archive ? $"{staged}.zip" : staged;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -449,7 +443,7 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
 
         string text = errors.ToLowerInvariant();
         if (Mentions(text, "sign in to confirm", "not a bot", "--cookies"))
-            return "YouTube 要求登录验证，需要为 yt-dlp 配置 cookies";
+            return "YouTube 要求登录验证，需要为 yt-dlp 配置 cookies，或者等待一会";
         if (Mentions(text, "members-only", "members only", "join this channel"))
             return "视频仅限会员观看，无法下载";
         if (Mentions(text, "age-restricted", "confirm your age", "inappropriate for some users"))

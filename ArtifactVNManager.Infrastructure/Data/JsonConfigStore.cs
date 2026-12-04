@@ -19,6 +19,9 @@ public sealed record AppSettings
     public bool GpuAccelerationEnabled { get; init; } = true;
     public string? HomeMediaPath { get; init; }
     public bool HomeOpeningVideoEnabled { get; init; } = true;
+    public string HomeVideoEndBehavior { get; init; } = "loop";
+    public string VideoDecodeMode { get; init; } = "auto";
+    public string HardwareDecodeModule { get; init; } = "d3d11va";
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int VideoDownloadConcurrency { get; init; } = DefaultVideoDownloadConcurrency;
@@ -34,6 +37,7 @@ public sealed record AppSettings
 [JsonSerializable(typeof(Dictionary<string, JsonElement>))]
 [JsonSerializable(typeof(ScraperSettings))]
 [JsonSerializable(typeof(ScrapedGame))]
+[JsonSerializable(typeof(PresentationReplacementFields))]
 [JsonSerializable(typeof(GamePresentation))]
 internal partial class ConfigJsonContext : JsonSerializerContext;
 

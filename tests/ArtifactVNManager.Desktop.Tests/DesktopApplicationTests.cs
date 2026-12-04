@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -335,11 +336,16 @@ public sealed class DesktopApplicationTests
     public Task DetailsShowsCharacterPortraitsWithThemeAwareCaptions() => RunAsync(async desktop =>
     {
         var game = Assert.Single(desktop.Model.LibraryGames);
-        // 详情页只读本地图，先把角色头像下载到缓存，再验证卡片渲染。
+        // 详情页只读本地图：先下载头像并把它记录进 metadata，再验证卡片渲染。
         using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(desktop.Cancellation))
         using (var portrait_img = await desktop.Model.LoadCharacterPortraitAsync(game.Game.Id,
                    new Uri("https://cdn.ymgal.games/character.webp"), 0, cancellation))
             Assert.NotNull(portrait_img);
+        desktop.Games.SaveCharacterPortraitPaths(game.Game.Id, new Dictionary<Uri, string>
+        {
+            [new Uri("https://cdn.ymgal.games/character.webp")] =
+                Assert.Single(Directory.GetFiles(desktop.Games.CharacterPortraitDirectory(game.Game.Id)))
+        });
         await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
         var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");

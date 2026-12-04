@@ -41,11 +41,25 @@ internal sealed class HomeVideoPlayback : IDisposable
     private bool _newFrame;
     private volatile bool _hasDisplayedFrame;
 
-    public HomeVideoPlayback(bool muted) : this(muted, thumbnailWidth: 0)
+    public HomeVideoPlayback(bool muted, string decodeMode = "auto", string hardwareModule = "d3d11va")
+        : this(muted, thumbnailWidth: 0, decodeMode, hardwareModule)
     {
     }
 
-    private HomeVideoPlayback(bool muted, int thumbnailWidth)
+    private static string[] DecodeOptions(string mode, string hardwareModule)
+    {
+        string hw = string.IsNullOrWhiteSpace(hardwareModule) ? "d3d11va" : hardwareModule.Trim();
+        return mode switch
+        {
+            "software" => ["--avcodec-hw=none"],
+            // Non-spec-compliant decoding is faster but can misrender rare streams.
+            "fast" => ["--avcodec-hw=none", "--avcodec-fast"],
+            "hardware" => [OperatingSystem.IsWindows() ? $"--avcodec-hw={hw}" : "--avcodec-hw=any"],
+            _ => ["--avcodec-hw=any"]
+        };
+    }
+
+    private HomeVideoPlayback(bool muted, int thumbnailWidth, string decodeMode = "auto", string hardwareModule = "d3d11va")
     {
         _thumbnailWidth = thumbnailWidth;
         if (thumbnailWidth > 0)
@@ -53,7 +67,7 @@ internal sealed class HomeVideoPlayback : IDisposable
 
         LibVLCSharp.Shared.Core.Initialize();
         // Keep decoder buffers independent of the video output when playback is stopped early.
-        string[] options = ["--no-video-title-show", "--no-avcodec-dr"];
+        string[] options = ["--no-video-title-show", "--no-avcodec-dr", .. DecodeOptions(decodeMode, hardwareModule)];
         _library = new LibVLC(_capture is null ? options : [.. options, "--no-audio"]);
         try
         {
@@ -138,6 +152,8 @@ internal sealed class HomeVideoPlayback : IDisposable
         _capturePosition = capturePosition;
         _captureStarted = Stopwatch.GetTimestamp();
         using var media = new Media(_library, path, FromType.FromPath);
+        // Local files need little buffering; the default 300 ms is visible in the first frame.
+        media.AddOption(":file-caching=100");
         if (capturePosition > TimeSpan.Zero)
             media.AddOption($":start-time={capturePosition.TotalSeconds.ToString(CultureInfo.InvariantCulture)}");
         return _player.Play(media);

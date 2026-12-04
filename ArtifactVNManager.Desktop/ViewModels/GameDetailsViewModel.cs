@@ -75,7 +75,7 @@ public sealed partial class GameDetailsViewModel(
             RatingSources = ScrapedDetailsText.FormatRatingSources(details);
             EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
             var characters = details?.Characters ?? [];
-            var portraits = await Task.Run(() => characters.Select(character => new CharacterCard(character, library, current.Game.Id)).ToArray(),
+            var portraits = await Task.Run(() => characters.Select(character => new CharacterCard(character)).ToArray(),
                 request.Token);
             if (!request.IsCancellationRequested && revision == _refreshRevision)
                 Characters = portraits;

@@ -47,6 +47,58 @@
                         </Grid>
                     </Border>
                     <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="OP 播放结束后" FontWeight="SemiBold" />
+                                <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                           Text="选择片头视频播放完毕后的主页动作。" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" MinWidth="160"
+                                      ItemsSource="{Binding HomeVideoEndOptions}"
+                                      SelectedItem="{Binding SelectedHomeVideoEndOption, Mode=TwoWay}"
+                                      AutomationProperties.Name="OP 播放结束后">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:HomeVideoEndOption">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="视频解码" FontWeight="SemiBold" />
+                                    <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                               Text="主页 OP 的 LibVLC 解码方式。高清视频建议使用硬件解码。" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" MinWidth="160"
+                                          ItemsSource="{Binding VideoDecodeModeOptions}"
+                                          SelectedItem="{Binding SelectedVideoDecodeMode, Mode=TwoWay}"
+                                          AutomationProperties.Name="视频解码">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:VideoDecodeOption">
+                                            <TextBlock Text="{Binding Label}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
+                                <StackPanel Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="硬件解码模块" FontWeight="SemiBold" />
+                                    <TextBlock Classes="secondary" TextWrapping="Wrap"
+                                               Text="仅 Windows 生效。" />
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" MinWidth="160"
+                                          ItemsSource="{Binding HardwareDecodeModuleOptions}"
+                                          SelectedItem="{Binding SelectedHardwareDecodeModule, Mode=TwoWay}"
+                                          AutomationProperties.Name="硬件解码模块">
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
                                 <TextBlock Text="游戏信息来源" FontWeight="SemiBold" VerticalAlignment="Center" />

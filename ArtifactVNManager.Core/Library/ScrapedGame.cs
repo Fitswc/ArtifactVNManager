@@ -2,6 +2,18 @@ using System;
 
 namespace ArtifactVNManager.Core.Library;
 
+/// <summary>每个可替换字段的开关：true 时 presentation.json 保存并采用用户值，否则用 metadata 的值。</summary>
+public sealed record PresentationReplacementFields(
+    bool Title = false,
+    bool OriginalTitle = false,
+    bool TranslatedTitle = false,
+    bool Developer = false,
+    bool ReleaseDate = false,
+    bool Rating = false,
+    bool Description = false,
+    bool Cover = false,
+    bool Banner = false);
+
 public sealed record ScrapedGame(
     string SourceId,
     string Id,
@@ -14,7 +26,8 @@ public sealed record ScrapedGame(
     string? Description = null,
     Uri? CoverThumbnail = null,
     Uri? CoverOriginal = null,
-    ScrapedGameDetails? Details = null)
+    ScrapedGameDetails? Details = null,
+    PresentationReplacementFields? PresentationReplacement = null)
 {
     private const string VndbSourceId = "vndb";
 
@@ -53,4 +66,6 @@ public sealed record GameCharacter(
     long? VoiceActorId = null,
     int? Position = null,
     Uri? Image = null,
-    string? LocalImagePath = null);
+    string? LocalImagePath = null,
+    // metadata 里的开关：true 时才采用 presentation 中同名角色的 localImagePath。
+    bool PresentationReplacement = false);
