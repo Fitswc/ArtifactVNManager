@@ -2,11 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
-using Avalonia.Layout;
-using Avalonia.Media;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -14,6 +11,7 @@ namespace ArtifactVNManager.Views;
 public partial class MainWindow : Window
 {
     private readonly List<WorkWindow> _workWindows = [];
+    internal IReadOnlyList<WorkWindow> WorkWindows => _workWindows;
     private HomeView? _homeView;
     private LibraryView? _libraryView;
     private SettingsView? _settingsView;
@@ -130,48 +128,18 @@ public partial class MainWindow : Window
 
     internal async Task<bool> ConfirmRemovalAsync(string subject)
     {
-        var cancel = new Button { Content = "取消", IsCancel = true, IsDefault = true };
-        var confirm = new Button { Content = "从库中移除", Classes = { "danger" } };
-        var dialog = new Window
+        var dialog = new RemoveGameConfirmationWindow(subject)
         {
-            Classes = { "mica" },
-            Title = "从库中移除游戏",
-            Width = 440,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            CanMinimize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
-            RequestedThemeVariant = ActualThemeVariant,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(20),
-                Spacing = 16,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = $"从游戏库移除{subject}？这也会删除对应的应用数据文件夹。文件夹之外的游戏文件和游玩记录会保留。",
-                        TextWrapping = TextWrapping.Wrap
-                    },
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        Spacing = 8,
-                        Children = { cancel, confirm }
-                    }
-                }
-            }
+            RequestedThemeVariant = ActualThemeVariant
         };
-        bool confirmed = false;
-        cancel.Click += (_, _) => dialog.Close();
-        confirm.Click += (_, _) =>
+        RemovalSmoke.IsVisible = true;
+        try
         {
-            confirmed = true;
-            dialog.Close();
-        };
-        await dialog.ShowUntilClosedAsync(this);
-        return confirmed;
+            return await dialog.ShowDialog<bool>(this);
+        }
+        finally
+        {
+            RemovalSmoke.IsVisible = false;
+        }
     }
 }

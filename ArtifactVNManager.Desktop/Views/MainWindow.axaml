@@ -134,5 +134,7 @@
                 </DataTemplate>
             </ContentControl.DataTemplates>
         </ContentControl>
+        <Border x:Name="RemovalSmoke" Grid.Column="0" Grid.ColumnSpan="2" IsVisible="False" IsHitTestVisible="False"
+                Background="{DynamicResource SmokeFillColorDefaultBrush}" />
     </Grid>
 </Window>

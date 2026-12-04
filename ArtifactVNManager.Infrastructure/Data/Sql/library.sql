@@ -69,4 +69,16 @@ CREATE TABLE IF NOT EXISTS showcase_media (
     created_at TEXT NOT NULL
 );
 
-PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS pending_game_removals (
+    game_id TEXT NOT NULL PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS pending_backdrop_deletions (
+    game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    PRIMARY KEY (game_id, path)
+);
+CREATE TABLE IF NOT EXISTS committed_library_file_writes (
+    id TEXT NOT NULL PRIMARY KEY
+);
+
+PRAGMA user_version = 4;

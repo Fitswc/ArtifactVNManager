@@ -8,10 +8,8 @@ using System.Threading.Tasks;
 
 namespace ArtifactVNManager.Infrastructure.Metadata;
 
-
 /// Reads the official trailer links published by Steam's public appdetails endpoint and downloads
 /// the file straight from Valve's CDN. Nothing is re-encoded and no third-party downloader is used.
-
 public sealed class SteamStoreClient
 {
     private const long MaxMovieBytes = 512L * 1024 * 1024;
@@ -86,7 +84,18 @@ public sealed class SteamStoreClient
         {
             await using (var source = await response.Content.ReadAsStreamAsync(request.Token).ConfigureAwait(false))
             await using (var target = File.Create(partial))
-                await source.CopyToAsync(target, request.Token).ConfigureAwait(false);
+            {
+                byte[] buffer = new byte[81920];
+                long received = 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer.AsMemory(), request.Token).ConfigureAwait(false)) != 0)
+                {
+                    received += read;
+                    if (received > MaxMovieBytes)
+                        throw new InvalidDataException("Steam 宣传片超过大小上限。");
+                    await target.WriteAsync(buffer.AsMemory(0, read), request.Token).ConfigureAwait(false);
+                }
+            }
             File.Move(partial, destinationPath, overwrite: true);
         }
         finally
@@ -99,7 +108,6 @@ public sealed class SteamStoreClient
 
     /// Last resort for entries without any Steam link: look the title up in the public store
     /// search and accept only a normalized exact match, so a wrong trailer is never attached.
-
     public async Task<string?> FindAppIdAsync(string title, CancellationToken cancellationToken)
     {
         string term = Normalize(title);

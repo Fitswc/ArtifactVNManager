@@ -441,6 +441,7 @@ public sealed partial class MainViewModel : ViewModelBase
             var (settings, games) = await Task.Run(async () =>
             {
                 _databases.InitializeLibrary();
+                _gameRepository.RecoverLibraryFileWrites();
                 try
                 {
                     _gameRepository.MigrateLegacyCovers(shutdown);
@@ -476,6 +477,7 @@ public sealed partial class MainViewModel : ViewModelBase
             RefreshPluginNavigation(states);
             IsReady = true;
             Status = "Local storage ready";
+            ResumeOpeningVideoDownloads();
 #if DEBUG
             Trace.TraceInformation($"Local storage ready, {games.Count} game(s) loaded.");
 #endif
@@ -588,19 +590,7 @@ public sealed partial class MainViewModel : ViewModelBase
         foreach (var game in games)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var card = new GameCard(game);
-            if (game.VndbId is { } vndbId)
-            {
-                try
-                {
-                    card.ApplyVndbArtwork(_vndbArtwork.GetLocal(game.Id, vndbId, cancellationToken));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-                {
-                    Trace.TraceWarning($"Could not read cached VNDB artwork {vndbId}: {error.Message}");
-                }
-            }
-            cards.Add(card);
+            cards.Add(new GameCard(game));
         }
         return cards;
     }

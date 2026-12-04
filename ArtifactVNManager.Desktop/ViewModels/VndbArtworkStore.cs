@@ -80,6 +80,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         bool incomplete = gallery.IsIncomplete;
 
         // Resolve the skip rules once so the notification can show a total before the first download.
+        var hidden = repository.ReadPendingBackdropPaths(gameId);
         var pending = new List<PendingArtwork>();
         foreach (var artwork in gallery.Images)
         {
@@ -88,6 +89,11 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             string landscape = Path.Combine(folder, $"landscape-{key}.png");
             string other = Path.Combine(folder, $"artwork-{key}.png");
             string cover = Path.Combine(folder, $"cover-{key}.png");
+            if (hidden.Contains(landscape) || hidden.Contains(other))
+            {
+                incomplete = true;
+                continue;
+            }
 
             try
             {
@@ -178,6 +184,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             Trace.TraceWarning($"Could not identify the legacy VNDB cover for {gameId}: {error.Message}");
         }
 
+        var hidden = repository.ReadPendingBackdropPaths(gameId);
         var files = new List<string>();
         foreach (string path in Directory.EnumerateFiles(folder, "*.png").Order(StringComparer.Ordinal))
         {
@@ -187,7 +194,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             if (separator < 0)
                 continue;
             string key = name[(separator + 1)..];
-            if (!name.StartsWith("cover-", StringComparison.Ordinal) && !coverKeys.Contains(key))
+            if (!hidden.Contains(path) && !name.StartsWith("cover-", StringComparison.Ordinal) && !coverKeys.Contains(key))
                 files.Add(path);
         }
         string marker = Path.Combine(folder, HomeMarker);

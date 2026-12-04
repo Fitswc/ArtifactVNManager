@@ -42,7 +42,6 @@ public sealed partial class GameRepository(AppDataPaths paths)
 
     public void MigrateLegacyCovers(CancellationToken cancellationToken)
     {
-        var replacements = new List<(string Path, string? Backup)>();
         WriteLibraryFiles((connection, transaction, created) =>
         {
             using var command = connection.CreateCommand();
@@ -67,13 +66,13 @@ public sealed partial class GameRepository(AppDataPaths paths)
                     continue;
 
                 string cover = CoverFile(id);
-                ReplaceFile(Path.Combine(paths.RootDirectory, cover), stream => CopyArtwork(oldPath, stream), created, replacements);
+                ReplaceFile(Path.Combine(paths.RootDirectory, cover), stream => CopyArtwork(oldPath, stream), created);
                 idParameter.Value = id;
                 pathParameter.Value = cover;
                 command.ExecuteNonQuery();
             }
             return true;
-        }, replacements);
+        });
     }
 
     public string VndbArtworkDirectory(string id, string vndbId)
@@ -160,8 +159,8 @@ public sealed partial class GameRepository(AppDataPaths paths)
             throw new InvalidDataException("下载的片头视频无效。");
         string destination = Path.ChangeExtension(OpeningVideoPath(GameDataDirectory(id)), extension);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        created.AddNew(destination);
         File.Move(source, destination);
-        created.Add(destination);
         return true;
     });
 
@@ -382,85 +381,45 @@ public sealed partial class GameRepository(AppDataPaths paths)
         ArgumentException.ThrowIfNullOrWhiteSpace(metadata.Id);
     }
 
-    // SQLite 事务只负责数据库记录。调用方需登记新建和替换的文件，以便失败时恢复文件。
-    private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write,
-        List<(string Path, string? Backup)>? replacements = null, List<string>? deleteAfterCommit = null)
+    private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, LibraryFileWrite, T> write,
+        List<string>? staleCovers = null)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var transaction = connection.BeginTransaction();
-        var created = new List<string>();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        RecoverLibraryFileWrites(connection, transaction);
+        var files = new LibraryFileWrite(FileWriteDirectory);
         T result;
         try
         {
-            result = write(connection, transaction, created);
+            result = write(connection, transaction, files);
+            files.MarkCommitted(connection, transaction);
             transaction.Commit();
         }
         catch (Exception error)
         {
-            var cleanupErrors = new List<Exception>();
-            if (replacements is not null)
+            transaction.Dispose();
+            try
             {
-                foreach (var (path, backup) in replacements.AsEnumerable().Reverse())
-                {
-                    try
-                    {
-                        if (backup is null)
-                            File.Delete(path);
-                        else
-                            File.Move(backup, path, overwrite: true);
-                    }
-                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-                    {
-                        cleanupErrors.Add(failure);
-                    }
-                }
+                RecoverLibraryFileWrites();
             }
-            foreach (var path in created)
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or SqliteException)
             {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-                {
-                    cleanupErrors.Add(failure);
-                }
+                throw new AggregateException("无法恢复本次写入涉及的文件。", error, failure);
             }
-            if (cleanupErrors.Count != 0)
-                throw new AggregateException("无法恢复本次写入涉及的文件。", [error, .. cleanupErrors]);
             throw;
         }
 
-        if (replacements is not null)
+        try
         {
-            foreach (var (_, backup) in replacements)
-            {
-                if (backup is null)
-                    continue;
-                try
-                {
-                    File.Delete(backup);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    Trace.TraceWarning(error.ToString());
-                }
-            }
+            using var cleanup = connection.BeginTransaction(deferred: false);
+            RecoverLibraryFileWrites(connection, cleanup);
+            if (staleCovers is { Count: > 0 })
+                DeleteUnreferencedCovers(connection, cleanup, staleCovers);
+            cleanup.Commit();
         }
-        if (deleteAfterCommit is not null)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SqliteException)
         {
-            // 事务已提交，旧封面不再被引用；此时删除才不会拖累回滚。
-            foreach (string path in deleteAfterCommit)
-            {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    Trace.TraceWarning($"无法删除旧封面 {path}。{error.Message}");
-                }
-            }
+            Trace.TraceWarning($"延后清理游戏库文件。{error.Message}");
         }
         return result;
     }
@@ -478,7 +437,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 && !Path.GetFileName(path).Equals(keep, StringComparison.OrdinalIgnoreCase))];
     }
 
-    private string Insert(SqliteConnection connection, SqliteTransaction transaction, List<string> created,
+    private string Insert(SqliteConnection connection, SqliteTransaction transaction, LibraryFileWrite created,
         GameDraft game, string localStatus, ScrapedGame? metadata, byte[]? cover = null)
     {
         var id = Guid.NewGuid().ToString("N");
@@ -510,7 +469,6 @@ public sealed partial class GameRepository(AppDataPaths paths)
         GamePresentation? originalPresentation = null, GamePresentation? presentation = null,
         ScraperGameIds scraperIds = default, IReadOnlyCollection<string>? removedVndbBackdrops = null)
     {
-        var replacements = new List<(string Path, string? Backup)>();
         var staleCovers = new List<string>();
         WriteLibraryFiles((connection, transaction, created) =>
         {
@@ -532,10 +490,10 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 // 只有真的换上了新封面才清理旧文件；清空封面时保留原图，便于反悔。
                 if (game.CoverPath is not null)
                     staleCovers.AddRange(StaleCoverFiles(id, CoverFile(id)));
-                game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replacements) };
+                game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replace: true) };
             }
             if (game.BannerPath != original.BannerPath)
-                game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created, replacements) };
+                game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created, replace: true) };
 
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -559,11 +517,11 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(saved, ConfigJsonContext.Default.GamePresentation);
                 if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
                         JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
-                    ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created, replacements);
+                    ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created);
                 QueueRemovedBackdrops(connection, transaction, id, previousPresentation!, saved, removedVndbBackdrops);
             }
             if (!scraperIds.IsEmpty)
-                SaveScraperIds(id, scraperIds, created, replacements);
+                SaveScraperIds(id, scraperIds, created);
             return true;
 
             string? CopyPresentationMedia(string? source, string name, bool video)
@@ -582,15 +540,14 @@ public sealed partial class GameRepository(AppDataPaths paths)
                         throw new InvalidDataException("请选择有效的 MP4、WebM 或 TS 片头视频。");
                     name += extension;
                 }
-                return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replacements);
+                return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replace: true);
             }
-        }, replacements, staleCovers);
+        }, staleCovers);
     }
 
     public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
-        var replacements = new List<(string Path, string? Backup)>();
         var staleCovers = new List<string>();
         return WriteLibraryFiles((connection, transaction, created) =>
         {
@@ -612,7 +569,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             {
                 string coverPath = ScrapedCoverFile(id, cover);
                 staleCovers.AddRange(StaleCoverFiles(id, coverPath));
-                ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created, replacements);
+                ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created);
                 game = game with { CoverPath = coverPath };
             }
 
@@ -625,11 +582,11 @@ public sealed partial class GameRepository(AppDataPaths paths)
             AddScrapedTags(connection, transaction, id, metadata);
 
             ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata, ReadPreviousScraperIds(id)),
-                created, replacements);
+                created);
             if (openingVideo is not null)
                 StoreOpeningVideo(id, openingVideo, created);
             return game.Title;
-        }, replacements, staleCovers);
+        }, staleCovers);
     }
 
     private ScraperGameIds ReadPreviousScraperIds(string id)
@@ -646,7 +603,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
         }
     }
 
-    private void StoreOpeningVideo(string id, string source, List<string> created)
+    private void StoreOpeningVideo(string id, string source, LibraryFileWrite created)
     {
         using var stream = File.OpenRead(source);
         if (stream.Length == 0)
@@ -654,7 +611,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
         CreateFile(OpeningVideoPath(GameDataDirectory(id)), stream.CopyTo, created);
     }
 
-    private void SaveScraperIds(string id, ScraperGameIds ids, List<string> created, List<(string Path, string? Backup)> replacements)
+    private void SaveScraperIds(string id, ScraperGameIds ids, LibraryFileWrite created)
     {
         using var metadata = ReadMetadata(id);
         var details = ReadMetadataDetails(metadata);
@@ -674,7 +631,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             fields["bangumiId"] = bangumiId;
 
         ReplaceFile(Path.Combine(GameDataDirectory(id), "metadata.json"),
-            Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n"), created, replacements);
+            Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n"), created);
     }
 
     private static byte[] SerializeMetadata(ScrapedGame? metadata, ScraperGameIds previousIds = default)
@@ -1046,8 +1003,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             throw new ArgumentException("请选择有效的游玩状态。");
     }
 
-    private string? CopyGameArtwork(string? source, string relativePath, List<string> created,
-        List<(string Path, string? Backup)>? replacements = null)
+    private string? CopyGameArtwork(string? source, string relativePath, LibraryFileWrite created, bool replace = false)
     {
         if (source is null)
             return null;
@@ -1057,10 +1013,10 @@ public sealed partial class GameRepository(AppDataPaths paths)
         if (string.Equals(fullSource, destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             return relativePath;
 
-        if (replacements is null)
+        if (!replace)
             CreateFile(destination, stream => CopyArtwork(fullSource, stream), created);
         else
-            ReplaceFile(destination, stream => CopyArtwork(fullSource, stream), created, replacements);
+            ReplaceFile(destination, stream => CopyArtwork(fullSource, stream), created);
         return relativePath;
     }
 
@@ -1070,31 +1026,33 @@ public sealed partial class GameRepository(AppDataPaths paths)
         source.CopyTo(destination);
     }
 
-    private static void CreateFile(string path, byte[] content, List<string> created) =>
+    private static void CreateFile(string path, byte[] content, LibraryFileWrite created) =>
         CreateFile(path, stream => stream.Write(content), created);
 
-    private static void CreateFile(string path, Action<Stream> write, List<string> created)
+    private static void CreateFile(string path, Action<Stream> write, LibraryFileWrite created)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        created.AddNew(path);
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        created.Add(path);
         write(stream);
+        stream.Flush(flushToDisk: true);
     }
 
-    private static void ReplaceFile(string path, byte[] content, List<string> created,
-        List<(string Path, string? Backup)> replacements) =>
-        ReplaceFile(path, stream => stream.Write(content), created, replacements);
+    private static void ReplaceFile(string path, byte[] content, LibraryFileWrite created) =>
+        ReplaceFile(path, stream => stream.Write(content), created);
 
-    private static void ReplaceFile(string path, Action<Stream> write, List<string> created,
-        List<(string Path, string? Backup)> replacements)
+    private static void ReplaceFile(string path, Action<Stream> write, LibraryFileWrite created)
     {
         string staged = $"{path}.{Guid.NewGuid():N}.tmp";
         CreateFile(staged, write, created);
         string? backup = File.Exists(path) ? staged + ".bak" : null;
         if (backup is null)
+            created.AddNew(path);
+        else
+            created.Record(path, backup);
+        if (backup is null)
             File.Move(staged, path);
         else
             File.Replace(staged, path, backup);
-        replacements.Add((path, backup));
     }
 }

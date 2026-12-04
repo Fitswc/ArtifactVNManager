@@ -315,16 +315,14 @@ public sealed class DesktopApplicationTests
         grid.SelectedIndex = 0;
 
         Click(edit);
-        await desktop.WaitUntilAsync(() => desktop.Window.OwnedWindows.OfType<GameEditorWindow>().Any(), "game editor opened");
-        var editor = Assert.Single(desktop.Window.OwnedWindows.OfType<GameEditorWindow>());
+        var editor = await desktop.DialogAsync<GameEditorWindow>();
         Click(Control<Button>(editor, "CancelButton"));
         await desktop.WaitUntilAsync(() => !editor.IsVisible, "editor cancelled");
         Assert.True(batch.IsEffectivelyVisible);
         Assert.Single(grid.SelectedItems!);
 
         Click(edit);
-        await desktop.WaitUntilAsync(() => desktop.Window.OwnedWindows.OfType<GameEditorWindow>().Any(), "game editor reopened");
-        editor = Assert.Single(desktop.Window.OwnedWindows.OfType<GameEditorWindow>());
+        editor = await desktop.DialogAsync<GameEditorWindow>();
         Control<TextBox>(editor, "GameTitle").Text = "已修改";
         Click(Control<Button>(editor, "SaveButton"));
         await desktop.WaitUntilAsync(() => !batch.IsEffectivelyVisible
@@ -1258,16 +1256,16 @@ public sealed class DesktopApplicationTests
         var form = Control<TabControl>(editor, "Form");
         form.SelectedIndex = 1;
         var media = Control<GameEditorMediaView>(editor, "MediaPage");
-        var cover = Control<TextBox>(media, "CoverPath");
-        var banner = Control<TextBox>(media, "BannerPath");
-        Assert.True(Path.IsPathFullyQualified(cover.Text!));
-        Assert.True(Path.IsPathFullyQualified(banner.Text!));
-        Assert.Equal(original.CoverPath, cover.Text);
-        Assert.Equal(original.BannerPath, banner.Text);
+        var cover = Control<LocalArtwork>(media, "CoverArtwork");
+        var banner = Control<LocalArtwork>(media, "BannerArtwork");
+        Assert.True(Path.IsPathFullyQualified(cover.FilePath!));
+        Assert.True(Path.IsPathFullyQualified(banner.FilePath!));
+        Assert.Equal(original.CoverPath, cover.FilePath);
+        Assert.Equal(original.BannerPath, banner.FilePath);
 
         string newBanner = desktop.CreateFile("replacement-banner.jpg");
         File.WriteAllText(newBanner, "replacement");
-        banner.Text = newBanner;
+        editor.SetBanner(newBanner);
         Click(Control<Button>(editor, "SaveButton"));
         await desktop.WaitUntilAsync(() => !editor.IsVisible, "saved artwork paths");
 

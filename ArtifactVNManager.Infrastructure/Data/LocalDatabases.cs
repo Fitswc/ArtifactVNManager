@@ -16,9 +16,9 @@ public sealed class LocalDatabases(AppDataPaths paths)
 {
     public AppDataPaths Paths => paths;
 
-    public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library-v1.sql", "library-v2.sql", "library-v3.sql");
+    public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library.sql", schemaVersion: 4);
 
-    public void InitializeTelemetry() => Initialize(paths.TelemetryDatabase, "telemetry-v1.sql");
+    public void InitializeTelemetry() => Initialize(paths.TelemetryDatabase, "telemetry-v1.sql", schemaVersion: 1);
 
     public IReadOnlyList<LibraryGame> ReadLibraryGames(CancellationToken cancellationToken)
     {
@@ -42,24 +42,24 @@ public sealed class LocalDatabases(AppDataPaths paths)
             string? directory = Text(9);
             string? executable = Text(10);
             games.Add(new LibraryGame(
-                reader.GetString(0), 
-                reader.GetString(1), 
-                Text(2), 
+                reader.GetString(0),
+                reader.GetString(1),
+                Text(2),
                 Text(3),
-                Text(4), 
-                Text(5), 
+                Text(4),
+                Text(5),
                 reader.IsDBNull(6) ? null : reader.GetDouble(6),
-                ResolveArtworkPath(Text(7)), 
-                ResolveArtworkPath(Text(8)), 
-                directory, 
-                executable, 
+                ResolveArtworkPath(Text(7)),
+                ResolveArtworkPath(Text(8)),
+                directory,
+                executable,
                 Text(11),
-                LocalGameExecutable.CurrentStatus(directory, executable), 
+                LocalGameExecutable.CurrentStatus(directory, executable),
                 reader.GetInt64(13),
-                GameTags.Combine(tags.RootElement.EnumerateArray().Select(tag => tag.GetString())), 
-                reader.GetString(15), 
+                GameTags.Combine(tags.RootElement.EnumerateArray().Select(tag => tag.GetString())),
+                reader.GetString(15),
                 Text(12),
-                Text(16), Text(17), 
+                Text(16), Text(17),
                 Text(18)));
         }
         return games;
@@ -88,7 +88,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         }
     }
 
-    private void Initialize(string path, string schemaResource, params string[] migrations)
+    private void Initialize(string path, string schemaResource, long schemaVersion)
     {
         Directory.CreateDirectory(paths.DataDirectory);
         var connectionString = new SqliteConnectionStringBuilder
@@ -107,19 +107,12 @@ public sealed class LocalDatabases(AppDataPaths paths)
         command.Transaction = transaction;
         command.CommandText = ReadSql("read-schema-version.sql");
         long version = Convert.ToInt64(command.ExecuteScalar());
-        if (version == 0)
-        {
-            command.CommandText = ReadSql(schemaResource);
-            command.ExecuteNonQuery();
-            version = 1;
-        }
-
-        if (version < 1 || version > migrations.Length + 1)
+        if (version < 0 || version > schemaVersion)
             throw new InvalidDataException($"Unsupported database version for {Path.GetFileName(path)}.");
 
-        for (int migration = (int)version - 1; migration < migrations.Length; migration++)
+        if (version < schemaVersion)
         {
-            command.CommandText = ReadSql(migrations[migration]);
+            command.CommandText = ReadSql(schemaResource);
             command.ExecuteNonQuery();
         }
         transaction.Commit();

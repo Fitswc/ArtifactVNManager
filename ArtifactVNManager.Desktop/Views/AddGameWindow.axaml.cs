@@ -673,7 +673,7 @@ public partial class AddGameWindow : WorkWindow
             if (_library.HomeOpeningVideoEnabled && openingVideo?.Video is { } picked)
                 _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, picked, title);
             else if (_library.HomeOpeningVideoEnabled && openingVideo?.Steam is { } trailer)
-                _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, openingVideo.Metadata, trailer);
+                _ = _library.DownloadSteamOpeningVideoAsync(SavedGameId, trailer, openingVideo.Metadata.Title);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

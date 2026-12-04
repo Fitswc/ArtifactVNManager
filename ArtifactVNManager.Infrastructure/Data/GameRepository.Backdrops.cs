@@ -36,6 +36,20 @@ public sealed partial class GameRepository
         }
     }
 
+    public HashSet<string> ReadPendingBackdropPaths(string gameId)
+    {
+        using var connection = Open(SqliteOpenMode.ReadOnly);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT path FROM pending_backdrop_deletions WHERE game_id = $id;";
+        command.Parameters.AddWithValue("$id", gameId);
+        using var rows = command.ExecuteReader();
+        var paths = new HashSet<string>(LocalGameScanner.PathComparer);
+        while (rows.Read())
+            if (ResolvePresentationPath(rows.GetString(0)) is { } path)
+                paths.Add(path);
+        return paths;
+    }
+
     public bool CleanupDeferredBackdrops(string? gameId = null)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
@@ -97,17 +111,7 @@ public sealed partial class GameRepository
         if (Path.GetDirectoryName(deletedPath) is not { } folder
             || !Path.GetFileName(folder).StartsWith("vndb-v", StringComparison.Ordinal))
             return;
-        try
-        {
-            File.Delete(Path.Combine(folder, VndbGalleryCompleteMarker));
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceWarning($"暂时无法清除图库完成标记。{error.Message}");
-        }
+        File.Delete(Path.Combine(folder, VndbGalleryCompleteMarker));
     }
 
     private bool TryDeleteBackdrop(string id, string path)
@@ -119,12 +123,19 @@ public sealed partial class GameRepository
                 || !IsManagedDirectory(directory) || !IsManagedDirectory(Path.GetDirectoryName(path)!))
                 return true;
 
-            var attributes = File.GetAttributes(path);
-            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-                return false;
-            if (attributes.HasFlag(FileAttributes.ReadOnly))
-                File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
-            File.Delete(path);
+            try
+            {
+                var attributes = File.GetAttributes(path);
+                if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                    return false;
+                if (attributes.HasFlag(FileAttributes.ReadOnly))
+                    File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                File.Delete(path);
+            }
+            catch (FileNotFoundException)
+            {
+                // A previous attempt may have deleted the image before clearing the marker.
+            }
             InvalidateGalleryCompletion(path);
             return true;
         }

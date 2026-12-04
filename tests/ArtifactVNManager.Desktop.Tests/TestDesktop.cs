@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -12,6 +13,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.VisualTree;
+using Avalonia.LogicalTree;
 using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure;
 using ArtifactVNManager.Infrastructure.Data;
@@ -107,7 +109,9 @@ internal sealed class TestDesktop : IAsyncDisposable
         button.IsEffectivelyVisible && AutomationProperties.GetName(button) == automationName);
 
     internal static T Control<T>(Control scope, string name) where T : Control =>
-        Assert.IsType<T>(scope.FindControl<T>(name) ?? scope.GetVisualDescendants().OfType<T>().SingleOrDefault(control => control.Name == name));
+        Assert.IsType<T>(scope.FindControl<T>(name)
+            ?? scope.GetVisualDescendants().OfType<T>().SingleOrDefault(control => control.Name == name)
+            ?? scope.GetLogicalDescendants().OfType<T>().SingleOrDefault(control => control.Name == name));
 
     internal static void Click(Button button)
     {
@@ -117,8 +121,9 @@ internal sealed class TestDesktop : IAsyncDisposable
 
     internal async Task<T> DialogAsync<T>() where T : Window
     {
-        await WaitUntilAsync(() => Window.OwnedWindows.OfType<T>().Any(dialog => dialog.IsVisible), typeof(T).Name);
-        return Assert.Single(Window.OwnedWindows.OfType<T>(), dialog => dialog.IsVisible);
+        IEnumerable<T> Windows() => Window.OwnedWindows.Concat(Window.WorkWindows).OfType<T>();
+        await WaitUntilAsync(() => Windows().Any(dialog => dialog.IsVisible), typeof(T).Name);
+        return Assert.Single(Windows(), dialog => dialog.IsVisible);
     }
 
     internal async Task WaitUntilAsync(Func<bool> condition, string description)
@@ -139,7 +144,7 @@ internal sealed class TestDesktop : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var dialog in Window.OwnedWindows.ToArray())
+        foreach (var dialog in Window.OwnedWindows.Concat(Window.WorkWindows).Reverse().ToArray())
             dialog.Close();
         Window.Close();
         await _shutdown.CancelAsync();

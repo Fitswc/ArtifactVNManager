@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -41,29 +42,39 @@ public sealed class BilibiliSearchRejectedException(bool canOpenWebSearch) : IOE
 public sealed partial class OpeningVideos(AppDataPaths paths)
 {
     private static readonly HttpClient ReleaseClient = new();
-    private string ToolPath(string name) => Path.Combine(paths.RootDirectory, "tools", ToolFileName(name));
+    private string ToolPath(string name, ToolRelease release) =>
+        Path.Combine(paths.RootDirectory, "tools", release.Sha256, ToolFileName(name));
 
-    public string? FindYtDlp() => FindInstalledTool("yt-dlp");
+    public string? FindYtDlp() => FindInstalledTool("yt-dlp", YtDlpRelease);
 
-    public string? FindFfmpeg() => FindInstalledTool("ffmpeg");
+    public string? FindFfmpeg() => FindInstalledTool("ffmpeg", FfmpegRelease);
 
-    private string? FindInstalledTool(string name)
+    private string? FindInstalledTool(string name, Func<ToolRelease> release)
     {
-        string installed = ToolPath(name);
-        return FindTool(name) ?? (File.Exists(installed) ? installed : null);
+        if (FindTool(name) is { } provided)
+            return provided;
+
+        try
+        {
+            string installed = ToolPath(name, release());
+            return File.Exists(installed) ? installed : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     public Task<string> InstallYtDlpAsync(IProgress<int?> progress, CancellationToken cancellationToken) =>
-        InstallToolAsync("yt-dlp", $"https://github.com/yt-dlp/yt-dlp/releases/latest/download/{YtDlpReleaseAsset()}",
-            archive: false, progress, cancellationToken);
+        InstallToolAsync("yt-dlp", YtDlpRelease(), archive: false, progress, cancellationToken);
 
     public Task<string> InstallFfmpegAsync(IProgress<int?> progress, CancellationToken cancellationToken) =>
-        InstallToolAsync("FFmpeg", FfmpegReleaseUrl(), archive: true, progress, cancellationToken);
+        InstallToolAsync("FFmpeg", FfmpegRelease(), archive: true, progress, cancellationToken);
 
-    private async Task<string> InstallToolAsync(string name, string address, bool archive,
+    private async Task<string> InstallToolAsync(string name, ToolRelease release, bool archive,
         IProgress<int?> progress, CancellationToken cancellationToken)
     {
-        string installed = ToolPath(name.ToLowerInvariant());
+        string installed = ToolPath(name.ToLowerInvariant(), release);
         string staged = $"{installed}.{Guid.NewGuid():N}.part";
         string download = archive ? $"{staged}.zip" : staged;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -71,7 +82,13 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(installed)!);
-            await DownloadToolAssetAsync(address, download, progress, timeout.Token).ConfigureAwait(false);
+            await DownloadToolAssetAsync(release.Address, download, progress, timeout.Token).ConfigureAwait(false);
+            await using (var file = File.OpenRead(download))
+            {
+                byte[] digest = await SHA256.HashDataAsync(file, timeout.Token).ConfigureAwait(false);
+                if (!digest.AsSpan().SequenceEqual(Convert.FromHexString(release.Sha256)))
+                    throw new InvalidDataException($"{name} 的 SHA-256 校验失败。");
+            }
             if (archive)
             {
                 progress.Report(null);
@@ -156,28 +173,44 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         }
     }
 
-    private static string FfmpegReleaseUrl()
+    private sealed record ToolRelease(string Address, string Sha256);
+
+    private static ToolRelease FfmpegRelease()
     {
+        const string windows = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-";
+        const string unix = "https://ffmpeg.martin-riedl.de/download/";
         var architecture = RuntimeInformation.OSArchitecture;
-        if (OperatingSystem.IsWindows())
-        {
-            string? platform = architecture switch
-            {
-                Architecture.X64 => "win64",
-                Architecture.X86 => "win32",
-                Architecture.Arm64 => "winarm64",
-                _ => null
-            };
-            if (platform is not null)
-                return $"https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-{platform}-gpl.zip";
-        }
-        else if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && architecture is Architecture.X64 or Architecture.Arm64)
-        {
-            string platform = OperatingSystem.IsMacOS() ? "macos" : "linux";
-            string arch = architecture == Architecture.Arm64 ? "arm64" : "amd64";
-            return $"https://ffmpeg.martin-riedl.de/redirect/latest/{platform}/{arch}/release/ffmpeg.zip";
-        }
+        if (OperatingSystem.IsWindows() && architecture == Architecture.X64)
+            return new(windows + "win64-gpl-9.1.zip", "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14");
+        if (OperatingSystem.IsWindows() && architecture == Architecture.Arm64)
+            return new(windows + "winarm64-gpl-9.1.zip", "aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f");
+        if (OperatingSystem.IsMacOS() && architecture == Architecture.X64)
+            return new(unix + "macos/amd64/1795212433_9.1/ffmpeg.zip", "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e");
+        if (OperatingSystem.IsMacOS() && architecture == Architecture.Arm64)
+            return new(unix + "macos/arm64/1795207104_9.1/ffmpeg.zip", "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1");
+        if (OperatingSystem.IsLinux() && architecture == Architecture.X64)
+            return new(unix + "linux/amd64/1795205506_9.1/ffmpeg.zip", "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e");
+        if (OperatingSystem.IsLinux() && architecture == Architecture.Arm64)
+            return new(unix + "linux/arm64/1795204341_9.1/ffmpeg.zip", "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86");
         throw new IOException("当前平台无法自动安装 FFmpeg，请安装 FFmpeg 并加入 PATH。");
+    }
+
+    private static ToolRelease YtDlpRelease()
+    {
+        string asset = YtDlpReleaseAsset();
+        string digest = asset switch
+        {
+            "yt-dlp.exe" => "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+            "yt-dlp_x86.exe" => "7761097c234a9b21126dcc586e22c563680978223a94b401cc6fe71eca02463c",
+            "yt-dlp_arm64.exe" => "9bb324203d02970b70dab6c9f6a48bd5ff185db7859d562cdacd1dc655ccb72a",
+            "yt-dlp_macos" => "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb",
+            "yt-dlp_linux" => "249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d",
+            "yt-dlp_linux_aarch64" => "fb847a2e4a9ddc8cf5fcfb4bb7f42ba8969ecf72068def0278074f9d300bd13c",
+            "yt-dlp_musllinux" => "2c8e854c85f713bee8fa654ba40f39952f0885d9581b90fe7c911ffa56ee2366",
+            "yt-dlp_musllinux_aarch64" => "af5ea01471dc4ba7df0093ab089c27c156fc2ee9d0210e2bb3a498c13b44f16b",
+            _ => throw UnsupportedPlatform()
+        };
+        return new($"https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/{asset}", digest);
     }
 
     private static string YtDlpReleaseAsset()
@@ -346,13 +379,12 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         options.Downloader = "m3u8:native";
         options.DownloaderArgs = "ffmpeg:-nostats -loglevel 0";
         options.NoOverwrites = true;
-        options.NoPart = true;
         options.Progress = true;
 
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(ytDlp)
         {
-            Arguments = $"{options} --newline --progress-template \"download:op-progress:%(progress._percent_str)s\" -- \"{video.Address}\"",
+            Arguments = $"{options} --continue --part --newline --progress-template \"download:op-progress:%(progress._percent_str)s\" -- \"{video.Address}\"",
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -365,6 +397,8 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         if (!process.Start())
             throw new IOException("无法启动 yt-dlp。");
 
+        // The desktop exit handler cancels synchronously and may quit before an async continuation runs.
+        using var stop = timeout.Token.UnsafeRegister(static state => StopOpeningVideoProcess((Process)state!), process);
         var errorsTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
         var outputTask = ReadOpeningVideoProgressAsync(process.StandardOutput, ffmpeg is null ? progress : null);
         try
@@ -373,13 +407,6 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException) when (process.HasExited)
-            {
-            }
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
@@ -396,6 +423,22 @@ public sealed partial class OpeningVideos(AppDataPaths paths)
         string errors = await errorsTask.ConfigureAwait(false);
         Trace.TraceWarning("{0} OP download: {1}", video.Source, errors);
         throw new IOException(DescribeDownloadFailure(errors, video.Source == OpeningVideoSource.Bilibili));
+    }
+
+    private static void StopOpeningVideoProcess(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) when (process.HasExited)
+        {
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or AggregateException)
+        {
+            Trace.TraceWarning($"Could not stop yt-dlp: {error.Message}");
+        }
     }
 
     // yt-dlp writes verbose English diagnostics; the notification shows one short Chinese sentence.

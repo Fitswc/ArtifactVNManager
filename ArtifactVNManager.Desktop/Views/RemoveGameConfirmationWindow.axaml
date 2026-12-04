@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ArtifactVNManager.Views.RemoveGameConfirmationWindow"
+        Title="从库中移除游戏" Width="440" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" WindowDecorations="None"
+        CanResize="False" CanMinimize="False" ShowInTaskbar="False"
+        Background="Transparent" TransparencyLevelHint="Transparent"
+        TransparencyBackgroundFallback="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Border CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+            Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+        <Grid RowDefinitions="Auto,Auto">
+            <StackPanel Margin="24" Spacing="12">
+                <TextBlock Text="从库中移除游戏？" Classes="sectionTitle"
+                           AutomationProperties.HeadingLevel="1" />
+                <TextBlock x:Name="RemovalMessage" TextWrapping="Wrap" />
+            </StackPanel>
+            <Border Grid.Row="1" Padding="24,16"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button Content="从库中移除" Classes="danger" Click="Confirm"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Grid.Column="1" x:Name="CancelButton" Content="取消" Click="Cancel"
+                            IsDefault="True" IsCancel="True"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>
