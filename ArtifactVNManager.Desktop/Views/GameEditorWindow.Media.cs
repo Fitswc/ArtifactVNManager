@@ -15,7 +15,8 @@ public partial class GameEditorWindow
     private readonly List<string> _addedBackdrops = [];
     private readonly HashSet<string> _availableBackdrops = new(LocalGameScanner.PathComparer);
     private string[] _cachedBackdrops = [];
-    private readonly HashSet<string> _excludedVndbBackdrops = new(LocalGameScanner.PathComparer);
+    // 本次编辑中被移除的 VNDB 缓存背景：保存时删掉文件即可，下次下载会重新补回。
+    private readonly HashSet<string> _removedVndbBackdrops = new(LocalGameScanner.PathComparer);
     private bool _hideBannerBackdrop;
     private string? _legacyBackdrop;
     private string? _cachedBanner;
@@ -28,7 +29,6 @@ public partial class GameEditorWindow
     {
         _legacyBackdrop = presentation.BackdropPath;
         _addedBackdrops.AddRange(presentation.AdditionalBackdropPaths ?? []);
-        _excludedVndbBackdrops.UnionWith(presentation.ExcludedVndbBackdropPaths ?? []);
         _hideBannerBackdrop = presentation.HideBannerBackdrop;
     }
 
@@ -79,7 +79,7 @@ public partial class GameEditorWindow
         if (_legacyBackdrop is { } legacy && _availableBackdrops.Contains(legacy))
             tiles = tiles.Prepend(new EditorBackdrop(legacy, "自定义背景"));
         else
-            tiles = _cachedBackdrops.Where(path => !_excludedVndbBackdrops.Contains(path))
+            tiles = _cachedBackdrops.Where(path => !_removedVndbBackdrops.Contains(path))
                 .Select(path => new EditorBackdrop(path, "VNDB 缓存背景")).Concat(tiles);
         var visible = tiles.DistinctBy(tile => tile.Path, LocalGameScanner.PathComparer).ToArray();
         MediaPage.ShowBackdrops(visible.Length == 0 && !_hideBannerBackdrop && _detailBannerFallback is { } fallback
@@ -134,7 +134,7 @@ public partial class GameEditorWindow
     {
         foreach (string path in paths)
         {
-            _excludedVndbBackdrops.Remove(path);
+            _removedVndbBackdrops.Remove(path);
             if (LocalGameScanner.PathComparer.Equals(_legacyBackdrop, path)
                 || _addedBackdrops.Contains(path, LocalGameScanner.PathComparer)
                 || _legacyBackdrop is null && _cachedBackdrops.Contains(path, LocalGameScanner.PathComparer))
@@ -153,7 +153,7 @@ public partial class GameEditorWindow
         {
             string path = backdrop.Path;
             if (_cachedBackdrops.Contains(path, LocalGameScanner.PathComparer))
-                _excludedVndbBackdrops.Add(path);
+                _removedVndbBackdrops.Add(path);
             if (LocalGameScanner.PathComparer.Equals(_legacyBackdrop, path))
                 _legacyBackdrop = null;
             _addedBackdrops.RemoveAll(candidate => LocalGameScanner.PathComparer.Equals(candidate, path));

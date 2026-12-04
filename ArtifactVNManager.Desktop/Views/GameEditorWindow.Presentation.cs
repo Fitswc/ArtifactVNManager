@@ -193,9 +193,11 @@ public partial class GameEditorWindow
             _addedBackdrops.SequenceEqual(_initialPresentation.AdditionalBackdropPaths ?? [])
                 ? _storedPresentation.AdditionalBackdropPaths
                 : _addedBackdrops.Count == 0 ? null : _addedBackdrops.ToArray(),
-            _excludedVndbBackdrops.Count == 0 ? null : _excludedVndbBackdrops.ToArray(),
             _hideBannerBackdrop);
     }
+
+    /// <summary>被移除的 VNDB 背景只删缓存文件，不写进展示配置，下次下载会重新补回图库。</summary>
+    private string[] ReadRemovedVndbBackdrops() => [.. _removedVndbBackdrops];
 
     protected override async void OnClosed(EventArgs e)
     {

@@ -337,6 +337,11 @@ public sealed class DesktopApplicationTests
     public Task DetailsShowsCharacterPortraitsWithThemeAwareCaptions() => RunAsync(async desktop =>
     {
         var game = Assert.Single(desktop.Model.LibraryGames);
+        // 详情页只读本地图，先把角色头像下载到缓存，再验证卡片渲染。
+        using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(desktop.Cancellation))
+        using (var portrait_img = await desktop.Model.LoadCharacterPortraitAsync(game.Game.Id,
+                   new Uri("https://cdn.ymgal.games/character.webp"), 0, cancellation))
+            Assert.NotNull(portrait_img);
         await desktop.Model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
         var host = Control<ContentControl>(desktop.Window, "PageContentHost");
         await desktop.WaitUntilAsync(() => host.GetVisualDescendants().OfType<GameDetailsView>().Any(), "game details page");
@@ -423,6 +428,9 @@ public sealed class DesktopApplicationTests
     public Task GameDetailsFillsTheLibraryPaneAndShowsMetadata() => RunAsync(async desktop =>
         {
             await desktop.OpenLibraryAsync();
+            // 详情页不再自动补图：先手动下载一次图库，再验证背景铺满布局。
+            var seeded = Assert.Single(desktop.Model.LibraryGames);
+            await desktop.Model.ReadVndbArtworkAsync(seeded.Game.Id, "v17", seeded.Title);
             desktop.Model.SearchText = "朝露";
             var library = Control<ListBox>(desktop.Window, "LibraryGrid");
             library.SelectedIndex = 0;

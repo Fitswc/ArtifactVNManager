@@ -7,5 +7,4 @@ public sealed record GamePresentation(
     string? OpeningVideoPath = null,
     GameCharacter[]? Characters = null,
     string[]? AdditionalBackdropPaths = null,
-    string[]? ExcludedVndbBackdropPaths = null,
     bool HideBannerBackdrop = false);

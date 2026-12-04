@@ -136,7 +136,7 @@
             </Border>
         </Panel>
         <Button.Flyout>
-            <Flyout views:AcrylicPopup.Enabled="True"
+            <Flyout views:AcrylicPopup.Enabled="True" views:AcrylicPopup.Solid="True"
                     Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
                     Opened="OnNotificationFlyoutOpened">
                 <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">

@@ -106,16 +106,10 @@ public partial class GameDetailsView : UserControl
                 return;
             }
             token.ThrowIfCancellationRequested();
+            // 详情页只读本地缓存：没图就留空，下载由搜索信息或编辑器里的手动操作触发。
             string? vndbId = card.Game.VndbId;
             var local = vndbId is null ? [] : (await library.ReadLocalVndbArtworkAsync(gameId, vndbId, token)).Images;
             var image = await Task.Run(() => DecodeRandomArtwork(added, local, token), token);
-            bool loadedLocally = image is not null;
-            if (!loadedLocally && vndbId is not null)
-            {
-                await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title).WaitAsync(token);
-                var downloaded = await library.ReadLocalVndbArtworkAsync(gameId, vndbId, token);
-                image = await Task.Run(() => DecodeRandomArtwork([], downloaded.Images, token), token);
-            }
             if (request.IsCancellationRequested)
             {
                 image?.Dispose();
@@ -123,8 +117,6 @@ public partial class GameDetailsView : UserControl
             }
 
             SetBackdrop(image);
-            if (loadedLocally && vndbId is not null)
-                await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

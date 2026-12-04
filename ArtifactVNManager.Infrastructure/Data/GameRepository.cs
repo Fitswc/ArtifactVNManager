@@ -88,6 +88,9 @@ public sealed partial class GameRepository(AppDataPaths paths)
     public bool TryCreateVndbArtworkDirectory(string id, string vndbId) =>
         TryCreateGameDirectory(id, VndbArtworkDirectory(id, vndbId));
 
+    /// <summary>图库下载完成的标记文件。删掉缓存背景时一并清掉，下次下载才会把这张图补回来。</summary>
+    public const string VndbGalleryCompleteMarker = "complete-png";
+
     public string CharacterPortraitDirectory(string id) => Path.Combine(GameDataDirectory(id), "cache", "portraits");
 
     public bool TryCreateCharacterPortraitDirectory(string id) => TryCreateGameDirectory(id, CharacterPortraitDirectory(id));
@@ -381,7 +384,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
 
     // SQLite 事务只负责数据库记录。调用方需登记新建和替换的文件，以便失败时恢复文件。
     private T WriteLibraryFiles<T>(Func<SqliteConnection, SqliteTransaction, List<string>, T> write,
-        List<(string Path, string? Backup)>? replacements = null)
+        List<(string Path, string? Backup)>? replacements = null, List<string>? deleteAfterCommit = null)
     {
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using var transaction = connection.BeginTransaction();
@@ -444,7 +447,35 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 }
             }
         }
+        if (deleteAfterCommit is not null)
+        {
+            // 事务已提交，旧封面不再被引用；此时删除才不会拖累回滚。
+            foreach (string path in deleteAfterCommit)
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning($"无法删除旧封面 {path}。{error.Message}");
+                }
+            }
+        }
         return result;
+    }
+
+    /// <summary>同目录里与本次写入不同扩展名的旧封面，提交后清掉，避免 cover.img 与 cover.jpg 并存。</summary>
+    private string[] StaleCoverFiles(string id, string coverPath)
+    {
+        string directory = GameDataDirectory(id);
+        if (!Directory.Exists(directory))
+            return [];
+
+        string keep = Path.GetFileName(coverPath);
+        return [.. Directory.EnumerateFiles(directory, "cover.*")
+            .Where(path => Path.GetFileNameWithoutExtension(path).Equals("cover", StringComparison.OrdinalIgnoreCase)
+                && !Path.GetFileName(path).Equals(keep, StringComparison.OrdinalIgnoreCase))];
     }
 
     private string Insert(SqliteConnection connection, SqliteTransaction transaction, List<string> created,
@@ -476,9 +507,11 @@ public sealed partial class GameRepository(AppDataPaths paths)
     }
 
     public void Update(string id, GameDraft original, GameDraft draft,
-        GamePresentation? originalPresentation = null, GamePresentation? presentation = null, ScraperGameIds scraperIds = default)
+        GamePresentation? originalPresentation = null, GamePresentation? presentation = null,
+        ScraperGameIds scraperIds = default, IReadOnlyCollection<string>? removedVndbBackdrops = null)
     {
         var replacements = new List<(string Path, string? Backup)>();
+        var staleCovers = new List<string>();
         WriteLibraryFiles((connection, transaction, created) =>
         {
             var previous = Find(connection, transaction, id);
@@ -495,7 +528,12 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 EnsureGameNameAvailable(connection, transaction, game, excludeId: id);
             var localStatus = Validate(game, previous);
             if (game.CoverPath != original.CoverPath)
+            {
+                // 只有真的换上了新封面才清理旧文件；清空封面时保留原图，便于反悔。
+                if (game.CoverPath is not null)
+                    staleCovers.AddRange(StaleCoverFiles(id, CoverFile(id)));
                 game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created, replacements) };
+            }
             if (game.BannerPath != original.BannerPath)
                 game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created, replacements) };
 
@@ -512,7 +550,6 @@ public sealed partial class GameRepository(AppDataPaths paths)
                     AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
                         .Select(path => CopyPresentationMedia(path, "backdrop.img", video: false))
                         .OfType<string>().ToArray(),
-                    ExcludedVndbBackdropPaths = NormalizeExcludedBackdrops(id, presentation.ExcludedVndbBackdropPaths),
                     OpeningVideoPath = CopyPresentationMedia(presentation.OpeningVideoPath, "opening", video: true),
                     Characters = presentation.Characters?.Select((character, index) => character with
                     {
@@ -523,7 +560,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
                         JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
                     ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created, replacements);
-                QueueRemovedBackdrops(connection, transaction, id, previousPresentation!, saved);
+                QueueRemovedBackdrops(connection, transaction, id, previousPresentation!, saved, removedVndbBackdrops);
             }
             if (!scraperIds.IsEmpty)
                 SaveScraperIds(id, scraperIds, created, replacements);
@@ -547,13 +584,14 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 }
                 return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replacements);
             }
-        }, replacements);
+        }, replacements, staleCovers);
     }
 
     public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         ValidateMetadataIdentity(metadata);
         var replacements = new List<(string Path, string? Backup)>();
+        var staleCovers = new List<string>();
         return WriteLibraryFiles((connection, transaction, created) =>
         {
             var previous = Find(connection, transaction, id);
@@ -573,6 +611,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             if (cover is { Length: > 0 })
             {
                 string coverPath = ScrapedCoverFile(id, cover);
+                staleCovers.AddRange(StaleCoverFiles(id, coverPath));
                 ReplaceFile(Path.Combine(paths.RootDirectory, coverPath), cover, created, replacements);
                 game = game with { CoverPath = coverPath };
             }
@@ -590,7 +629,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             if (openingVideo is not null)
                 StoreOpeningVideo(id, openingVideo, created);
             return game.Title;
-        }, replacements);
+        }, replacements, staleCovers);
     }
 
     private ScraperGameIds ReadPreviousScraperIds(string id)

@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -12,6 +14,13 @@ namespace ArtifactVNManager.Views;
 
 internal sealed class HomeVideoPlayback : IDisposable
 {
+    // 缩略图按播放位置取，而不是按帧计数：4 秒通常已经过了片头黑场和 logo，
+    // 而且结果不随帧率、丢帧或机器快慢漂移。
+    private static readonly TimeSpan ThumbnailPosition = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan ThumbnailPositionTolerance = TimeSpan.FromMilliseconds(250);
+    // start-time 被容器忽略时，最多再等这么久就用手上这一帧，避免预览迟迟不出现。
+    private static readonly TimeSpan CaptureWaitLimit = TimeSpan.FromMilliseconds(800);
+
     private readonly LibVLC _library;
     private readonly MediaPlayer _player;
     private readonly object _frames = new();
@@ -22,6 +31,9 @@ internal sealed class HomeVideoPlayback : IDisposable
     private byte[]? _latestFrame;
     private PixelSize _size;
     private int _stride;
+    private TimeSpan _capturePosition;
+    private long _captureStarted;
+    private long _playbackTime;
     private bool _newFrame;
     private volatile bool _hasDisplayedFrame;
 
@@ -46,6 +58,9 @@ internal sealed class HomeVideoPlayback : IDisposable
             {
                 if (_capture is null)
                     SetMuted(muted);
+                else
+                    // 在 vout 回调里不去问 LibVLC 当前时间（有重入风险），改由事件推动。
+                    _player.TimeChanged += OnTimeChanged;
                 _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
                 _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
                 _player.EndReached += OnFinished;
@@ -77,15 +92,17 @@ internal sealed class HomeVideoPlayback : IDisposable
 
             try
             {
-                using var decoder = new HomeVideoPlayback(muted: true, thumbnailWidth: Math.Clamp(width, 1, 1280));
-                if (!decoder.Play(path) || await decoder._capture!.Task.WaitAsync(TimeSpan.FromSeconds(5), token) is not { } frame)
+                // 先按目标位置取帧；短于目标位置的片子会直接走到结尾，退回第一帧。
+                var frame = await ReadFrameAsync(path, width, ThumbnailPosition, token)
+                    ?? await ReadFrameAsync(path, width, TimeSpan.Zero, token);
+                if (frame is not { } captured)
                     return null;
 
                 token.ThrowIfCancellationRequested();
-                var bitmap = CreateBitmap(frame.Size);
+                var bitmap = CreateBitmap(captured.Size);
                 try
                 {
-                    CopyPixels(bitmap, frame.Pixels, frame.Stride);
+                    CopyPixels(bitmap, captured.Pixels, captured.Stride);
                     return bitmap;
                 }
                 catch
@@ -100,9 +117,25 @@ internal sealed class HomeVideoPlayback : IDisposable
             }
         }, token);
 
-    public bool Play(string path)
+    private static async Task<CapturedFrame?> ReadFrameAsync(string path, int width, TimeSpan position,
+        CancellationToken token)
     {
+        using var decoder = new HomeVideoPlayback(muted: true, thumbnailWidth: Math.Clamp(width, 1, 1280));
+        if (!decoder.Play(path, position))
+            return null;
+
+        // start-time 正常能让第一帧就落在目标位置（几百毫秒出图）；个别容器忽略它时，
+        // DisplayFrame 里有等待上限，最多 CaptureWaitLimit 就用当前帧，不会让预览干等几秒。
+        return await decoder._capture!.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+    }
+
+    public bool Play(string path, TimeSpan capturePosition = default)
+    {
+        _capturePosition = capturePosition;
+        _captureStarted = Stopwatch.GetTimestamp();
         using var media = new Media(_library, path, FromType.FromPath);
+        if (capturePosition > TimeSpan.Zero)
+            media.AddOption($":start-time={capturePosition.TotalSeconds.ToString(CultureInfo.InvariantCulture)}");
         return _player.Play(media);
     }
 
@@ -217,18 +250,36 @@ internal sealed class HomeVideoPlayback : IDisposable
         return _pixels;
     }
 
+    // 播放位置已经到达抓取点（含容差，避免卡在边界上永远取不到帧）。
+    private bool ReachedCapturePosition() =>
+        _capturePosition <= TimeSpan.Zero
+        || TimeSpan.FromMilliseconds(Math.Max(0, _playbackTime)) + ThumbnailPositionTolerance >= _capturePosition;
+
+    private void OnTimeChanged(object? sender, MediaPlayerTimeChangedEventArgs args) => _playbackTime = args.Time;
+
     private void DisplayFrame(IntPtr opaque, IntPtr picture)
     {
         lock (_frames)
         {
             if (picture == _pixels && picture != IntPtr.Zero && _latestFrame is not null)
             {
-                if (_capture?.Task.IsCompleted == true)
+                if (_capture is { } capture)
+                {
+                    if (capture.Task.IsCompleted)
+                        return;
+
+                    // 到目标位置就取帧；start-time 被忽略时也不再无限等，超过预算就用当前帧。
+                    if (!ReachedCapturePosition() && Stopwatch.GetElapsedTime(_captureStarted) < CaptureWaitLimit)
+                        return;
+
+                    Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
+                    capture.TrySetResult(new CapturedFrame(_latestFrame, _size, _stride));
+                    _hasDisplayedFrame = true;
                     return;
+                }
 
                 // 原生缓冲区会被下一帧复用。把本帧复制到托管缓冲区供界面刷新读取。
                 Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
-                _capture?.TrySetResult(new CapturedFrame(_latestFrame, _size, _stride));
                 _newFrame = true;
                 _hasDisplayedFrame = true;
             }
@@ -253,6 +304,8 @@ internal sealed class HomeVideoPlayback : IDisposable
     {
         _player.EndReached -= OnFinished;
         _player.EncounteredError -= OnFailed;
+        if (_capture is not null)
+            _player.TimeChanged -= OnTimeChanged;
         _player.Stop();
         _player.Dispose();
         _library.Dispose();

@@ -40,6 +40,8 @@ public sealed class VndbArtworkTests
             var home = Assert.Single(desktop.Window.GetVisualDescendants().OfType<HomeView>());
             var hero = Assert.Single(home.GetVisualDescendants().OfType<LocalArtwork>(), image => image.PreviewDecodeWidth > 0);
             model.SelectedGame = game;
+            // 主页不再自动下载图库，由搜索保存触发的下载在这里显式模拟。
+            var download = model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title);
             var ring = Control<ProgressBar>(desktop.Window, "BackgroundActivityRing");
             var status = Control<Button>(desktop.Window, "BackgroundStatusButton");
             var flyout = Assert.IsType<Flyout>(status.Flyout);
@@ -60,6 +62,7 @@ public sealed class VndbArtworkTests
             }
             await desktop.WaitUntilAsync(() => hero.Source is Bitmap && hero.FilePath == model.HomeArtworkPath,
                 "the selected game's downloaded landscape is displayed on home");
+            await download;
             Assert.False(ring.IsIndeterminate);
 
             string path = Assert.IsType<string>(hero.FilePath);
@@ -165,6 +168,8 @@ public sealed class VndbArtworkTests
             var model = desktop.Model;
             var game = Assert.Single(model.LibraryGames);
             await desktop.OpenLibraryAsync();
+            // 详情页不再自动补图：先手动下载图库，再验证背景只挑横图。
+            await model.ReadVndbArtworkAsync(game.Game.Id, "v17", game.Title);
             await model.OpenGameDetailsAsync(game, _ => Task.CompletedTask, _ => Task.CompletedTask);
             var host = Control<ContentControl>(desktop.Window, "PageContentHost");
             GameDetailsView? page = null;

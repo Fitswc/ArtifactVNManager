@@ -10,39 +10,16 @@ namespace ArtifactVNManager.Infrastructure.Data;
 
 public sealed partial class GameRepository
 {
-    public HashSet<string> ReadExcludedVndbBackdropKeys(string id, string directory) =>
-        (ReadPresentation(id).ExcludedVndbBackdropPaths ?? [])
-        .Select(ResolvePresentationPath).OfType<string>()
-        .Where(path => LocalGameScanner.PathComparer.Equals(Path.GetDirectoryName(path), directory))
-        .Select(path => Path.GetFileNameWithoutExtension(path))
-        .Select(name => name[(name.IndexOf('-') + 1)..]).ToHashSet(StringComparer.Ordinal);
-
-    public void PublishVndbArtwork(string id, string directory, string key, Action publish)
-    {
-        // Serialize the final cache rename with edits that exclude the same image.
-        using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var transaction = connection.BeginTransaction(deferred: false);
-        if (!ReadExcludedVndbBackdropKeys(id, directory).Contains(key))
-            publish();
-        transaction.Commit();
-    }
-
-    private string[]? NormalizeExcludedBackdrops(string id, string[]? excluded)
-    {
-        var normalized = (excluded ?? []).Select(path => ManagedBackdropFile(id, path, cached: true))
-            .OfType<string>().Select(RelativeBackdropPath).Distinct(LocalGameScanner.PathComparer).ToArray();
-        return normalized.Length != 0 ? normalized : null;
-    }
-
     private void QueueRemovedBackdrops(SqliteConnection connection, SqliteTransaction transaction,
-        string id, GamePresentation previous, GamePresentation saved)
+        string id, GamePresentation previous, GamePresentation saved, IReadOnlyCollection<string>? removedVndbBackdrops)
     {
         var kept = PresentationMedia(saved).Select(ResolvePresentationPath).OfType<string>()
             .ToHashSet(LocalGameScanner.PathComparer);
         var custom = BackdropPaths(previous).Select(path => ManagedBackdropFile(id, path, cached: false))
             .OfType<string>().Where(path => !kept.Contains(path)).Select(RelativeBackdropPath);
-        var cached = (saved.ExcludedVndbBackdropPaths ?? []).Except(previous.ExcludedVndbBackdropPaths ?? [],
-            LocalGameScanner.PathComparer);
+        // 移除 VNDB 背景只删缓存文件，不记排除名单：下次下载会把它重新补回图库。
+        var cached = (removedVndbBackdrops ?? []).Select(path => ManagedBackdropFile(id, path, cached: true))
+            .OfType<string>().Where(path => !kept.Contains(path)).Select(RelativeBackdropPath);
         var removed = custom.Concat(cached).Distinct(LocalGameScanner.PathComparer).ToArray();
         if (removed.Length == 0)
             return;
@@ -88,14 +65,12 @@ public sealed partial class GameRepository
                 var presentation = ReadPresentation(game.Key);
                 var kept = PresentationMedia(presentation).Select(ResolvePresentationPath).OfType<string>()
                     .ToHashSet(LocalGameScanner.PathComparer);
-                var excluded = (presentation.ExcludedVndbBackdropPaths ?? []).ToHashSet(LocalGameScanner.PathComparer);
                 idParameter.Value = game.Key;
                 foreach (var entry in game)
                 {
-                    string? cached = ManagedBackdropFile(game.Key, entry.Path, cached: true);
-                    string? path = cached ?? ManagedBackdropFile(game.Key, entry.Path, cached: false);
-                    if (path is not null && !kept.Contains(path) && (cached is null || excluded.Contains(entry.Path))
-                        && !TryDeleteBackdrop(game.Key, path))
+                    string? path = ManagedBackdropFile(game.Key, entry.Path, cached: true)
+                        ?? ManagedBackdropFile(game.Key, entry.Path, cached: false);
+                    if (path is not null && !kept.Contains(path) && !TryDeleteBackdrop(game.Key, path))
                     {
                         allRemoved = false;
                         continue;
@@ -114,6 +89,27 @@ public sealed partial class GameRepository
         return allRemoved;
     }
 
+    /// <summary>
+    /// 缓存图库少了一张图后撤掉完成标记，下次打开详情页会重新补齐（已有的图仍然跳过）。
+    /// </summary>
+    private static void InvalidateGalleryCompletion(string deletedPath)
+    {
+        if (Path.GetDirectoryName(deletedPath) is not { } folder
+            || !Path.GetFileName(folder).StartsWith("vndb-v", StringComparison.Ordinal))
+            return;
+        try
+        {
+            File.Delete(Path.Combine(folder, VndbGalleryCompleteMarker));
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning($"暂时无法清除图库完成标记。{error.Message}");
+        }
+    }
+
     private bool TryDeleteBackdrop(string id, string path)
     {
         try
@@ -129,6 +125,7 @@ public sealed partial class GameRepository
             if (attributes.HasFlag(FileAttributes.ReadOnly))
                 File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
             File.Delete(path);
+            InvalidateGalleryCompletion(path);
             return true;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)

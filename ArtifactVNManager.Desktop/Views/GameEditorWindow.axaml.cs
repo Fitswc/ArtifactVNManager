@@ -14,7 +14,7 @@ namespace ArtifactVNManager.Views;
 
 public partial class GameEditorWindow : WorkWindow
 {
-    private readonly Func<GameDraft, GamePresentation, ScraperGameIds, Task>? _save;
+    private readonly Func<GameDraft, GamePresentation, IReadOnlyCollection<string>, ScraperGameIds, Task>? _save;
     private readonly string? _metadataLanguage;
     private readonly string? _originalDirectory;
     private readonly string? _originalExecutable;
@@ -34,7 +34,7 @@ public partial class GameEditorWindow : WorkWindow
 
     internal GameEditorWindow(string title, GameDraft initial, bool local, MainViewModel library, GameCard card,
         GamePresentation stored, GamePresentation presentation, ScraperGameIds scraperIds,
-        Func<GameDraft, GamePresentation, ScraperGameIds, Task> save) : this()
+        Func<GameDraft, GamePresentation, IReadOnlyCollection<string>, ScraperGameIds, Task> save) : this()
     {
         Title = title;
         _save = save;
@@ -89,7 +89,7 @@ public partial class GameEditorWindow : WorkWindow
         Form.IsEnabled = CancelButton.IsEnabled = SaveButton.IsEnabled = false;
         try
         {
-            await _save(ReadForm(), ReadPresentation(), _scraperIds);
+            await _save(ReadForm(), ReadPresentation(), ReadRemovedVndbBackdrops(), _scraperIds);
         }
         catch (Exception error)
         {

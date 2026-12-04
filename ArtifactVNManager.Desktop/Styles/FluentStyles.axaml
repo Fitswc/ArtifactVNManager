@@ -9,10 +9,12 @@
     <Style Selector="Window.mica[ActualTransparencyLevel=Mica]">
         <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- 仍然使用真实弹层窗口的控件（ToolTip、DatePicker 等）靠这条兜底。
+         弹层窗口不做逐像素透明：背景设成透明时，圆角外侧和半透明描边会被 Win32 合成成黑色。
+         底色取 flyout 表面色，和 ToolTip/下拉本身的 #F9F9F9 一致，圆角外看不出接缝。
+         菜单和 ComboBox 已经改走窗内覆盖层，不经过这里。 -->
     <Style Selector="PopupRoot">
-        <Setter Property="TransparencyLevelHint" Value="AcrylicBlur, None" />
-        <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorTertiaryBrush}" />
     </Style>
     <Style Selector="FlyoutPresenter, MenuFlyoutPresenter, ContextMenu">
         <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
@@ -26,10 +28,18 @@
     <Style Selector="Popup.acrylicPopup > ContextMenu, Popup.acrylicPopup > MenuFlyoutPresenter, Popup.acrylicPopup > FlyoutPresenter">
         <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- ComboBox 的下拉也走窗内覆盖层：真实的弹层窗口在拿不到丙烯酸时会把圆角外侧合成成黑底。
+         背景交给覆盖层，PopupBorder 只保留圆角描边。 -->
+    <Style Selector="ComboBox /template/ Popup#PART_Popup">
+        <Setter Property="ShouldUseOverlayLayer" Value="True" />
+    </Style>
+    <Style Selector="ComboBox /template/ Popup#PART_Popup > Border#PopupBorder">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="Popup.acrylicPopup MenuItem /template/ Popup#PART_Popup > Border">
         <Setter Property="Background" Value="Transparent" />
     </Style>
-    <Style Selector="Popup.acrylicPopup OverlayPopupHost">
+    <Style Selector="OverlayPopupHost">
         <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
         <Setter Property="Template">
             <ControlTemplate>
@@ -54,12 +64,13 @@
             </ControlTemplate>
         </Setter>
     </Style>
-    <Style Selector="Popup.acrylicPopup.contextMenuPopup OverlayPopupHost">
+    <!-- 不透明表面：和右键菜单同一套观感（0.92 表面色 + 投影），用 AcrylicPopup.Solid 打开。 -->
+    <Style Selector="Popup.acrylicPopup.solidPopup OverlayPopupHost">
         <Setter Property="Background">
             <SolidColorBrush Color="{DynamicResource SolidBackgroundFillColorBase}" Opacity="0.92" />
         </Setter>
     </Style>
-    <Style Selector="Popup.acrylicPopup.contextMenuPopup OverlayPopupHost /template/ Border#PART_AcrylicShadow">
+    <Style Selector="Popup.acrylicPopup.solidPopup OverlayPopupHost /template/ Border#PART_AcrylicShadow">
         <Setter Property="BoxShadow" Value="0 4 14 0 #26000000, 0 1 3 0 #18000000" />
     </Style>
     <Style Selector="TextBlock.pageTitle">

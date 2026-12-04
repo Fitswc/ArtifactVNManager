@@ -11,9 +11,17 @@ public sealed class CharacterCard(GameCharacter character, MainViewModel library
 {
     public string Name => character.Name;
     public string? VoiceActor => character.VoiceActor;
-    public Func<int, CancellationTokenSource, Task<Bitmap?>>? PortraitLoader { get; } = character.LocalImagePath is { } path
-        ? (width, request) => Task.Run(() => File.Exists(path) ? Views.LocalArtwork.Decode(path, width) : null, request.Token)
-        : character.Image is { } address
-        ? (width, request) => library.LoadCharacterPortraitAsync(gameId, address, width, request)
-        : null;
+
+    // 详情页只显示本地已有的图，缺图就交给占位提示，不再按需下载。
+    public Func<int, CancellationTokenSource, Task<Bitmap?>>? PortraitLoader { get; } = Loader(library, gameId, character);
+
+    private static Func<int, CancellationTokenSource, Task<Bitmap?>>? Loader(
+        MainViewModel library, string gameId, GameCharacter character)
+    {
+        string? path = character.LocalImagePath
+            ?? (character.Image is { } address ? library.FindCachedCharacterPortraitPath(gameId, address) : null);
+        return path is null
+            ? null
+            : (width, request) => Task.Run(() => File.Exists(path) ? Views.LocalArtwork.Decode(path, width) : null, request.Token);
+    }
 }

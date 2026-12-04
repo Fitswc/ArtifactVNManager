@@ -346,6 +346,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 token.ThrowIfCancellationRequested();
                 if (card.VndbHomeArtwork is null)
                 {
+                    // 只读本地缓存；缺图时主页用封面兜底，下载交给搜索信息触发。
                     var local = await ReadLocalVndbArtworkAsync(card.Game.Id, vndbId, token);
                     token.ThrowIfCancellationRequested();
                     if (card.VndbHomeArtwork is null)
@@ -353,14 +354,6 @@ public sealed partial class MainViewModel : ViewModelBase
                     PresentHomeArtwork();
                 }
             }
-
-            if (card.VndbHomeArtwork?.IsComplete == true)
-                return;
-
-            await Task.Delay(250, token);
-            token.ThrowIfCancellationRequested();
-            if (card.VndbHomeArtwork?.IsComplete != true)
-                await EnsureVndbArtworkAsync(card.Game.Id, vndbId, card.Title).WaitAsync(token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -663,8 +656,6 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         BackdropPath = _gameRepository.ResolvePresentationPath(presentation.BackdropPath),
         AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
-            .Select(_gameRepository.ResolvePresentationPath).OfType<string>().ToArray(),
-        ExcludedVndbBackdropPaths = presentation.ExcludedVndbBackdropPaths?
             .Select(_gameRepository.ResolvePresentationPath).OfType<string>().ToArray()
     };
 
@@ -1069,13 +1060,14 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     internal async Task UpdateGameAsync(string id, GameDraft original, GameDraft form, GameDraft game,
-        GamePresentation originalPresentation, GamePresentation presentation, ScraperGameIds scraperIds)
+        GamePresentation originalPresentation, GamePresentation presentation, ScraperGameIds scraperIds,
+        IReadOnlyCollection<string> removedVndbBackdrops)
     {
         await RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game with
         {
             CoverPath = (game.CoverPath ?? "") == (form.CoverPath ?? "") ? original.CoverPath : game.CoverPath,
             BannerPath = (game.BannerPath ?? "") == (form.BannerPath ?? "") ? original.BannerPath : game.BannerPath
-        }, originalPresentation, presentation, scraperIds));
+        }, originalPresentation, presentation, scraperIds, removedVndbBackdrops));
         _ = CleanupDeletedBackdropsAsync(id);
     }
 

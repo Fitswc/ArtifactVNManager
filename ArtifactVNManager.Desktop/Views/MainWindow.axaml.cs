@@ -67,7 +67,8 @@ public partial class MainWindow : Window
         bool local = !string.IsNullOrWhiteSpace(original.InstallDirectory) || !string.IsNullOrWhiteSpace(original.ExecutablePath);
         var dialog = new GameEditorWindow("修改游戏信息", form, local, viewModel, card, storedPresentation,
             presentation, scraperIds,
-            (game, editedPresentation, editedIds) => viewModel.UpdateGameAsync(id, original, form, game, storedPresentation, editedPresentation, editedIds));
+            (game, editedPresentation, removedBackdrops, editedIds) => viewModel.UpdateGameAsync(
+                id, original, form, game, storedPresentation, editedPresentation, editedIds, removedBackdrops));
         dialog.RequestedThemeVariant = ActualThemeVariant;
         await dialog.ShowAsync(this);
         if (dialog.Saved)
