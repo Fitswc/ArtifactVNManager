@@ -38,9 +38,9 @@ public sealed partial class MainViewModel
         try
         {
             await SaveSettingsAsync(settings => settings with { HomeOpeningVideoEnabled = enabled });
-            if (!enabled)
-                HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
             HomeOpeningVideoEnabled = enabled;
+            if (!enabled && HomePlaybackStopRequested is { } stopPlayback)
+                await stopPlayback();
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
         {

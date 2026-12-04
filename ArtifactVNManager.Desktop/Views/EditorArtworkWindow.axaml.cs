@@ -17,6 +17,7 @@ namespace ArtifactVNManager.Views;
 public partial class EditorArtworkWindow : Window
 {
     private MainViewModel? _library;
+    private readonly ArtworkPreviewSession? _previews;
     private Func<byte[], CancellationToken, Task<string>>? _stage;
     private CancellationTokenSource? _operation;
     private readonly bool _includePortraits;
@@ -27,10 +28,13 @@ public partial class EditorArtworkWindow : Window
     public EditorArtworkWindow() => InitializeComponent();
 
     internal EditorArtworkWindow(MainViewModel library, string title, string? preferredSource,
-        IEnumerable<IMetadataScraper> sources, ScraperGameIds ids, Func<byte[], CancellationToken, Task<string>> stage,
+        IEnumerable<IMetadataScraper> sources, ScraperGameIds ids, ArtworkPreviewSession previews,
+        Func<byte[], CancellationToken, Task<string>> stage,
         bool includePortraits, bool allowsMultiple) : this()
     {
         _library = library;
+        _previews = previews;
+        Images.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, previews.Bitmaps);
         _stage = stage;
         _includePortraits = includePortraits;
         AllowsMultiple = allowsMultiple;
@@ -102,11 +106,7 @@ public partial class EditorArtworkWindow : Window
     }
 
     private EditorArtworkCandidate CreateCandidate(IMetadataScraper source, Uri thumbnail, Uri original, string label) =>
-        new(label, source, original, async (width, request) =>
-        {
-            var bytes = await _library!.DownloadScraperImageAsync(source, thumbnail, original: false, request, showActivity: false);
-            return await ScraperCover.DecodeAsync(bytes, width, request.Token);
-        });
+        new(label, source, original, _previews!.GetLoader(_library!, source, thumbnail));
 
     private async void PickLocal(object? sender, RoutedEventArgs e) => await RunAsync(async request =>
     {
@@ -147,8 +147,8 @@ public partial class EditorArtworkWindow : Window
                 Status.Text = $"正在导入 {paths.Count + 1}/{selected.Length} · {image.Label}";
                 if (!_staged.TryGetValue(image, out string? path))
                 {
-                    var bytes = await _library!.DownloadScraperImageAsync(image.Source, image.Original, original: true,
-                        request, showActivity: false);
+                    var bytes = await Task.Run(() => _library!.DownloadScraperImageAsync(image.Source, image.Original,
+                        original: true, request, showActivity: false), request.Token);
                     using var preview = await ScraperCover.DecodeAsync(bytes, 180, request.Token);
                     path = await _stage(bytes, request.Token);
                     _staged.Add(image, path);

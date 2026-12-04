@@ -40,6 +40,7 @@
                     <Border Classes="surfaceCard" Padding="10" GotFocus="SelectCharacter">
                         <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
                             <views:LocalArtwork FilePath="{Binding PreviewPath}" DecodeWidth="112" Height="76"
+                                                CacheThumbnail="True" LoadInViewport="True"
                                                 Stretch="Uniform" />
                             <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
                                   ColumnSpacing="8" RowSpacing="6" VerticalAlignment="Center">

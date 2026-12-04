@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ArtifactVNManager.Core.Library;
+using ArtifactVNManager.Views;
 
 namespace ArtifactVNManager.ViewModels;
 
@@ -12,16 +13,19 @@ internal sealed class ScraperSearchRow : ObservableObject
 {
     private readonly Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? _readThumbnailDetails;
     private readonly Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? _trackThumbnailLoad;
+    private readonly ArtworkPreviewSession? _previews;
     private bool _isBatchMatch;
 
     internal ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game,
         Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? readThumbnailDetails = null,
-        Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? trackThumbnailLoad = null)
+        Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? trackThumbnailLoad = null,
+        ArtworkPreviewSession? previews = null)
     {
         Scraper = scraper;
         Game = game;
         _readThumbnailDetails = scraper is IMetadataScraperWithDetails ? readThumbnailDetails : null;
         _trackThumbnailLoad = trackThumbnailLoad;
+        _previews = previews;
         CoverThumbnailLoader = CreateCoverLoader(game);
     }
 
@@ -60,22 +64,30 @@ internal sealed class ScraperSearchRow : ObservableObject
 
     private Func<int, CancellationTokenSource, Task<Bitmap?>>? CreateCoverLoader(ScrapedGame metadata) =>
         ScraperCover.HasAddress(metadata) || _readThumbnailDetails is not null
-            ? (width, request) => _trackThumbnailLoad is null
-                ? LoadCoverThumbnailAsync(metadata, width, request)
-                : _trackThumbnailLoad(() => LoadCoverThumbnailAsync(metadata, width, request))
+            ? (width, request) => LoadVisibleCoverAsync(metadata, width, request)
             : null;
+
+    private async Task<Bitmap?> LoadVisibleCoverAsync(ScrapedGame metadata, int width, CancellationTokenSource request)
+    {
+        await Task.Delay(60, request.Token);
+        return _trackThumbnailLoad is null
+            ? await LoadCoverThumbnailAsync(metadata, width, request)
+            : await _trackThumbnailLoad(() => LoadCoverThumbnailAsync(metadata, width, request));
+    }
 
     private async Task<Bitmap?> LoadCoverThumbnailAsync(ScrapedGame metadata, int width, CancellationTokenSource request)
     {
         var current = LoadedDetails ?? metadata;
-        var cover = await ScraperCover.LoadAsync(Scraper, current, width, request.Token, selected: PreviewedCover);
+        var cover = await ScraperCover.LoadAsync(Scraper, current, width, request.Token, selected: PreviewedCover,
+            download: _previews is null ? null : ReadPreviewBytesAsync);
         if (cover is null && _readThumbnailDetails is not null && LoadedDetails is null && PreviewedCover is null)
         {
             var details = await _readThumbnailDetails(this, request);
             request.Token.ThrowIfCancellationRequested();
             LoadedDetails = details;
             if (!ScraperCover.HasSameAddresses(current, details))
-                cover = await ScraperCover.LoadAsync(Scraper, details, width, request.Token);
+                cover = await ScraperCover.LoadAsync(Scraper, details, width, request.Token,
+                    download: _previews is null ? null : ReadPreviewBytesAsync);
         }
 
         if (cover is not { } loaded)
@@ -90,4 +102,7 @@ internal sealed class ScraperSearchRow : ObservableObject
         PreviewedCover = loaded.Source;
         return loaded.Preview;
     }
+
+    private Task<byte[]> ReadPreviewBytesAsync(ScraperCoverSource image, CancellationToken token) =>
+        _previews!.GetBytesAsync(Scraper, image, token);
 }

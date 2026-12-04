@@ -9,6 +9,7 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using LibVLCSharp.Shared;
+using SkiaSharp;
 
 namespace ArtifactVNManager.Views;
 
@@ -20,6 +21,7 @@ internal sealed class HomeVideoPlayback : IDisposable
     private static readonly TimeSpan ThumbnailPositionTolerance = TimeSpan.FromMilliseconds(250);
     // start-time 被容器忽略时，最多再等这么久就用手上这一帧，避免预览迟迟不出现。
     private static readonly TimeSpan CaptureWaitLimit = TimeSpan.FromMilliseconds(800);
+    private static readonly SKSamplingOptions FrameSampling = new(SKFilterMode.Linear);
 
     private readonly LibVLC _library;
     private readonly MediaPlayer _player;
@@ -29,6 +31,8 @@ internal sealed class HomeVideoPlayback : IDisposable
     private IntPtr _allocation;
     private IntPtr _pixels;
     private byte[]? _latestFrame;
+    private SKPixmap? _nativeFrame;
+    private SKPixmap? _scaledFrame;
     private PixelSize _size;
     private int _stride;
     private TimeSpan _capturePosition;
@@ -169,7 +173,11 @@ internal sealed class HomeVideoPlayback : IDisposable
 
     public bool TryCopyFrame(ref WriteableBitmap? bitmap)
     {
-        lock (_frames)
+        // The decoder can hold this lock while it allocates or scales a frame.
+        if (!Monitor.TryEnter(_frames))
+            return false;
+
+        try
         {
             if (!_newFrame || _latestFrame is null)
                 return false;
@@ -183,6 +191,10 @@ internal sealed class HomeVideoPlayback : IDisposable
             CopyPixels(bitmap, _latestFrame, _stride);
             _newFrame = false;
             return true;
+        }
+        finally
+        {
+            Monitor.Exit(_frames);
         }
     }
 
@@ -205,42 +217,48 @@ internal sealed class HomeVideoPlayback : IDisposable
         if (width == 0 || height == 0)
             return 0;
 
-        // Direct3D surfaces need to keep their size during LibVLC's format negotiation.
-        string inputChroma = Marshal.PtrToStringAnsi(chroma, 4);
-        int maxWidth = _capture is null ? 1280 : _thumbnailWidth;
-        int maxHeight = Math.Max(1, maxWidth * 9 / 16);
-        double scale = inputChroma is "DX11" or "DX10" or "DXA9" or "DXA0"
-            ? 1d
-            : Math.Min(1d, Math.Min((double)maxWidth / width, (double)maxHeight / height));
-        var pixelWidth = Math.Max(1, (int)Math.Round(width * scale));
-        var pixelHeight = Math.Max(1, (int)Math.Round(height * scale));
-        var stride = (pixelWidth * 4 + 31) & ~31;
-        var bufferHeight = (pixelHeight + 31) & ~31;
-
         lock (_frames)
         {
             FreeFrames();
             try
             {
-                _latestFrame = new byte[stride * pixelHeight];
-                _allocation = Marshal.AllocHGlobal(stride * bufferHeight + 31);
+                int sourceWidth = checked((int)width);
+                int sourceHeight = checked((int)height);
+                int sourceStride = checked(sourceWidth * 4 + 31) & ~31;
+                int sourceLines = checked(sourceHeight + 31) & ~31;
+                int maxWidth = _capture is null ? 1280 : _thumbnailWidth;
+                int maxHeight = Math.Max(1, maxWidth * 9 / 16);
+                double scale = Math.Min(1d, Math.Min((double)maxWidth / sourceWidth, (double)maxHeight / sourceHeight));
+                int pixelWidth = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+                int pixelHeight = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+                _size = new PixelSize(pixelWidth, pixelHeight);
+                _stride = (pixelWidth * 4 + 31) & ~31;
+
+                // Keep resize out of VLC's chroma conversion chain and retain its aligned RV32 buffer.
+                _allocation = Marshal.AllocHGlobal(checked(sourceStride * sourceLines + 31));
+                _pixels = _allocation + (int)((32 - (_allocation.ToInt64() & 31)) & 31);
+                bool scaleFrame = scale < 1d;
+                _latestFrame = GC.AllocateUninitializedArray<byte>(_stride * pixelHeight, pinned: scaleFrame);
+                if (scaleFrame)
+                {
+                    _nativeFrame = new SKPixmap(
+                        new SKImageInfo(sourceWidth, sourceHeight, SKColorType.Bgra8888, SKAlphaType.Opaque),
+                        _pixels, sourceStride);
+                    _scaledFrame = new SKPixmap(
+                        new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Bgra8888, SKAlphaType.Opaque),
+                        Marshal.UnsafeAddrOfPinnedArrayElement(_latestFrame, 0), _stride);
+                }
+
+                Marshal.Copy("RV32"u8.ToArray(), 0, chroma, 4);
+                pitch = (uint)sourceStride;
+                lines = (uint)sourceLines;
+                return 1;
             }
-            catch (OutOfMemoryException)
+            catch (Exception error) when (error is OutOfMemoryException or OverflowException)
             {
                 FreeFrames();
                 return 0;
             }
-
-            // LibVLC requires 32-byte-aligned planes. RV32 maps to opaque BGRA on the desktop runtimes we ship.
-            _pixels = _allocation + (int)((32 - (_allocation.ToInt64() & 31)) & 31);
-            _stride = stride;
-            _size = new PixelSize(pixelWidth, pixelHeight);
-            Marshal.Copy("RV32"u8.ToArray(), 0, chroma, 4);
-            width = (uint)pixelWidth;
-            height = (uint)pixelHeight;
-            pitch = (uint)stride;
-            lines = (uint)bufferHeight;
-            return 1;
         }
     }
 
@@ -261,28 +279,24 @@ internal sealed class HomeVideoPlayback : IDisposable
     {
         lock (_frames)
         {
-            if (picture == _pixels && picture != IntPtr.Zero && _latestFrame is not null)
-            {
-                if (_capture is { } capture)
-                {
-                    if (capture.Task.IsCompleted)
-                        return;
+            if (picture != _pixels || picture == IntPtr.Zero || _latestFrame is not { } frame)
+                return;
 
-                    // 到目标位置就取帧；start-time 被忽略时也不再无限等，超过预算就用当前帧。
-                    if (!ReachedCapturePosition() && Stopwatch.GetElapsedTime(_captureStarted) < CaptureWaitLimit)
-                        return;
+            // 到目标位置就取帧；start-time 被忽略时也不再无限等，超过预算就用当前帧。
+            if (_capture is not null && (_capture.Task.IsCompleted
+                    || !ReachedCapturePosition() && Stopwatch.GetElapsedTime(_captureStarted) < CaptureWaitLimit))
+                return;
 
-                    Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
-                    capture.TrySetResult(new CapturedFrame(_latestFrame, _size, _stride));
-                    _hasDisplayedFrame = true;
-                    return;
-                }
+            if (_nativeFrame is null)
+                Marshal.Copy(picture, frame, 0, frame.Length);
+            else if (!_nativeFrame.ScalePixels(_scaledFrame!, FrameSampling))
+                return;
 
-                // 原生缓冲区会被下一帧复用。把本帧复制到托管缓冲区供界面刷新读取。
-                Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
+            if (_capture is null)
                 _newFrame = true;
-                _hasDisplayedFrame = true;
-            }
+            else
+                _capture.TrySetResult(new CapturedFrame(frame, _size, _stride));
+            _hasDisplayedFrame = true;
         }
     }
 
@@ -294,6 +308,9 @@ internal sealed class HomeVideoPlayback : IDisposable
 
     private void FreeFrames()
     {
+        _scaledFrame?.Dispose();
+        _nativeFrame?.Dispose();
+        _scaledFrame = _nativeFrame = null;
         Marshal.FreeHGlobal(_allocation);
         _allocation = _pixels = IntPtr.Zero;
         _latestFrame = null;

@@ -72,9 +72,9 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
                 Evict(node);
     }
 
-    public async Task<Lease?> GetAsync(string path, int width)
+    public async Task<Lease?> GetAsync(string path, int width, Func<string, int, Bitmap?>? decode = null)
     {
-        var key = await Task.Run(() => ReadKey(path, width));
+        var key = await Task.Run(() => ReadKey(path, width)).ConfigureAwait(false);
         if (key is null)
             return null;
 
@@ -88,7 +88,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
             }
             else
             {
-                node = Cache(new Entry(key.Value, Task.Run(() => LocalArtwork.Decode(path, width))));
+                node = Cache(new Entry(key.Value, Task.Run(() => decode is null ? LocalArtwork.Decode(path, width) : decode(path, width))));
             }
 
             node.Value.Leases++;
@@ -96,7 +96,7 @@ internal sealed class ArtworkCache(int capacity, long maxCachedPixels)
 
         try
         {
-            var bitmap = await node.Value.Load;
+            var bitmap = await node.Value.Load.ConfigureAwait(false);
             // 空结果留待下次重试。超出缓存上限的位图立即移出 LRU，本次租用仍然有效。
             if (bitmap is null || !FitsCache(bitmap))
             {

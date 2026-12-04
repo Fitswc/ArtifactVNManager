@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ArtifactVNManager.Core.Library;
@@ -43,6 +44,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly LibraryPage _libraryContent;
     private readonly SettingsPage _settingsContent;
     private NavigationPage? _selectedPage;
+    private CancellationTokenSource? _detailsNavigation;
     private readonly int _builtInPageCount;
     private readonly SemaphoreSlim _settingsWrite = new(1);
     private readonly SemaphoreSlim _libraryViewUpdate = new(1);
@@ -140,12 +142,28 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task OpenGameDetailsAsync(GameCard card, Func<GameCard, Task> edit, Func<GameCard, Task> search)
     {
-        if (GameDetails?.Card.Game.Id == card.Game.Id)
+        if (_shutdown.IsCancellationRequested || GameDetails?.Card.Game.Id == card.Game.Id)
             return;
 
         var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
         NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
-        await details.RefreshAsync(card);
+        if (!ReferenceEquals(GameDetails, details))
+            return;
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _detailsNavigation = request;
+        try
+        {
+            // Give the content presenter and entrance priority over the initial details load.
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            if (!request.IsCancellationRequested)
+                await details.RefreshAsync(card, request.Token);
+        }
+        finally
+        {
+            if (ReferenceEquals(_detailsNavigation, request))
+                _detailsNavigation = null;
+        }
     }
 
     [RelayCommand]
@@ -156,6 +174,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void NavigateTo(NavigationPage? page, GameDetailsViewModel? details = null)
     {
+        _detailsNavigation?.Cancel();
         bool selectionChanged = _selectedPage != page;
         var previousDetails = GameDetails;
         bool wasHomeShowcase = IsHomeShowcase;
@@ -186,6 +205,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (wasHomeShowcase != IsHomeShowcase)
             OnPropertyChanged(nameof(IsHomeShowcase));
         OnPropertyChanged(nameof(CurrentPage));
+        previousDetails?.ReleaseBackdrop();
     }
 
     [ObservableProperty] public partial bool ShowLibraryPlayStatus { get; set; }
@@ -611,7 +631,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (card is null)
             BackFromGameDetails();
         else
-            _ = details.RefreshAsync(card);
+            _ = details.RefreshAsync(card, _shutdown);
     }
 
     internal Task<(GameDraft Original, GameDraft Form, GamePresentation OriginalPresentation, GamePresentation Presentation, ScraperGameIds ScraperIds)>
@@ -639,8 +659,8 @@ public sealed partial class MainViewModel : ViewModelBase
             return (original, form, stored, presentation, scraperIds);
         });
 
-    internal Task<GamePresentation> ReadEditedBackdropsAsync(string id) =>
-        Task.Run(() => ResolveDetailBackdrops(_gameRepository.ReadPresentation(id)), _shutdown);
+    internal Task<GamePresentation> ReadEditedBackdropsAsync(string id, CancellationToken token) =>
+        Task.Run(() => ResolveDetailBackdrops(_gameRepository.ReadPresentation(id)), token);
 
     private GamePresentation ResolveDetailBackdrops(GamePresentation presentation) => presentation with
     {
@@ -676,8 +696,9 @@ public sealed partial class MainViewModel : ViewModelBase
         return [.. imported.Select(game => game.Id)];
     }
 
-    internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(string id) =>
-        RunLibraryIoAsync("读取游戏资料", () => _gameRepository.ReadScrapedDetails(id));
+    internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(
+        string id, CancellationTokenSource? request = null) =>
+        RunBackgroundAsync("读取游戏资料", token => Task.Run(() => _gameRepository.ReadScrapedDetails(id), token), request);
 
     internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
@@ -1129,7 +1150,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     // Lets the home view release the video file it is playing before the game directory is cleaned up.
-    public event EventHandler? HomePlaybackStopRequested;
+    internal event Func<Task>? HomePlaybackStopRequested;
 
     internal async Task RemoveGamesAsync(IReadOnlyList<string> ids)
     {
@@ -1144,7 +1165,8 @@ public sealed partial class MainViewModel : ViewModelBase
             await StopGameDownloadsAsync(targets);
 
             // A playing OP can keep its file open on Windows while the repository tries to delete it.
-            HomePlaybackStopRequested?.Invoke(this, EventArgs.Empty);
+            if (HomePlaybackStopRequested is { } stopPlayback)
+                await stopPlayback();
 
             var deferred = await RunBackgroundAsync(title,
                 token => Task.Run(() => _gameRepository.RemoveMany(targets), token), showActivity: false);

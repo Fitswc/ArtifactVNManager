@@ -14,10 +14,10 @@ public partial class MainWindow
 {
     private const uint GetClientAreaAnimation = 0x1042;
 
-    // Fluent 2 durationFast and curveDecelerateMid.
-    private readonly CrossFade _pageEntrance = new(TimeSpan.FromMilliseconds(150))
+    // Fluent 2 durationSlow.
+    private readonly CrossFade _pageEntrance = new(TimeSpan.FromMilliseconds(300))
     {
-        FadeInEasing = new SplineEasing(0, 0, 0, 1),
+        FadeInEasing = new SplineEasing(0, 0, 0),
         FillMode = FillMode.None
     };
 
@@ -32,6 +32,7 @@ public partial class MainWindow
 
     protected override void OnClosed(EventArgs e)
     {
+        _navigationModel?.GameDetails?.ReleaseBackdrop();
         ObserveNavigation(null);
         base.OnClosed(e);
     }

@@ -39,10 +39,14 @@ public partial class AddGameWindow : WorkWindow
     private bool _enteredSearch;
     private bool _saving;
     private bool _closed;
+    private readonly CancellationTokenSource _previewLifetime = new();
+    private readonly ArtworkPreviewSession _artworkPreviews;
 
     public AddGameWindow()
     {
         InitializeComponent();
+        _artworkPreviews = new ArtworkPreviewSession(_previewLifetime.Token);
+        SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _artworkPreviews.Bitmaps);
         PathStep.Owner = this;
         SearchStep.Owner = this;
         SearchStep.PreviewPane.Owner = this;
@@ -79,6 +83,10 @@ public partial class AddGameWindow : WorkWindow
             ClearGallery();
             CancelOpeningVideoSearch();
             CancelSteamTrailerCheck();
+            _previewLifetime.Cancel();
+            ClearValue(RemoteArtworkThumbnail.PreviewCacheProperty);
+            _artworkPreviews.Clear();
+            _previewLifetime.Dispose();
         };
     }
 
@@ -298,7 +306,8 @@ public partial class AddGameWindow : WorkWindow
                 return;
 
             _resultsQuery = title;
-            SearchStep.SearchResults.ItemsSource = result.Games.Select(game => new ScraperSearchRow(scraper, game)).ToArray();
+            SearchStep.SearchResults.ItemsSource = result.Games
+                .Select(game => new ScraperSearchRow(scraper, game, previews: _artworkPreviews)).ToArray();
             SearchStep.SearchStatus.Text = result.Games.Count == 0
                 ? "未找到匹配游戏。试试其他标题" + ManualAddSuffix
                 : result.More ? $"显示前 {result.Games.Count} 条结果，可用更完整的标题缩小范围。"
@@ -442,12 +451,11 @@ public partial class AddGameWindow : WorkWindow
             if (_galleryRequest != gallery)
                 return;
 
-            SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = result.Images.Select(image => new VndbArtworkTile(image, async (address, thumbnail) =>
-            {
-                using var download = CancellationTokenSource.CreateLinkedTokenSource(galleryToken, thumbnail.Token);
-                return await _library.DownloadScraperImageAsync(row.Scraper, address, original: false, download);
-            })).ToArray();
-            SearchStep.PreviewPane.Gallery.GalleryScroll.IsVisible = result.Images.Count > 0;
+            SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = result.Images.Select(image =>
+                new VndbArtworkTile(image, _artworkPreviews.GetLoader(_library, row.Scraper, image.Thumbnail))).ToArray();
+            SearchStep.PreviewPane.Gallery.GalleryImages.IsVisible = result.Images.Count > 0;
+            if (result.Images.Count > 0)
+                SearchStep.PreviewPane.Gallery.GalleryImages.ScrollIntoView(0);
             SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
             SearchStep.PreviewPane.Gallery.GalleryStatus.Text = result.IsIncomplete
                 ? result.Images.Count == 0 ? "图片暂不可用。" : "部分图片暂不可用。"
@@ -475,8 +483,7 @@ public partial class AddGameWindow : WorkWindow
         request?.Dispose();
         SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = null;
         SearchStep.PreviewPane.GallerySeparator.IsVisible = SearchStep.PreviewPane.Gallery.IsVisible = false;
-        SearchStep.PreviewPane.Gallery.GalleryScroll.IsVisible = false;
-        SearchStep.PreviewPane.Gallery.GalleryScroll.Offset = default;
+        SearchStep.PreviewPane.Gallery.GalleryImages.IsVisible = false;
         SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = false;
     }
 
@@ -516,8 +523,8 @@ public partial class AddGameWindow : WorkWindow
             return;
 
         var preview = new VndbImagePreviewWindow(images, index,
-            (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: false, token),
-            (address, token) => _library.DownloadScraperImageAsync(row.Scraper, address, original: true, token))
+            (address, token) => _artworkPreviews.GetBytesAsync(row.Scraper, new ScraperCoverSource(address, false), token),
+            (address, token) => _artworkPreviews.GetBytesAsync(row.Scraper, new ScraperCoverSource(address, true), token))
         {
             Width = Math.Clamp(Bounds.Width - 64, 320, 1100),
             Height = Math.Clamp(Bounds.Height - 56, 250, 720),
@@ -548,13 +555,15 @@ public partial class AddGameWindow : WorkWindow
         string? decodeError = null;
         try
         {
-            var cover = await _library.LoadScraperCoverAsync(row.Scraper, metadata, 360, request,
+            using var activity = _library.BeginBackgroundActivity($"Downloading cover · {row.Scraper.Name} · {metadata.Title}",
+                cancellation: request);
+            var cover = await ScraperCover.LoadAsync(row.Scraper, metadata, 360, request.Token,
                 failed: (address, stage, error) =>
                 {
                     if (stage == "解码")
                         decodeError = error.Message;
                     LogCoverFailure(row, $"{stage}失败（{address.IdnHost}）。{Environment.NewLine}{error}");
-                });
+                }, download: (image, token) => _artworkPreviews.GetBytesAsync(row.Scraper, image, token));
             if (_coverRequest != request || request.IsCancellationRequested)
             {
                 cover?.Preview.Dispose();

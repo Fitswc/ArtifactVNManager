@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -49,17 +50,23 @@ public sealed partial class GameDetailsViewModel(
 
     public bool HasCharacters => Characters.Length > 0;
 
-    internal async Task RefreshAsync(GameCard current)
+    internal Task RefreshAsync(GameCard current, CancellationToken token)
     {
         Card = current;
+        return Task.WhenAll(LoadBackdropAsync(current, token), RefreshTextAsync(current, token));
+    }
+
+    private async Task RefreshTextAsync(GameCard current, CancellationToken token)
+    {
         int revision = ++_refreshRevision;
         RatingSources = null;
         EstimatedPlaytime = null;
         Characters = [];
 
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
-            var (description, details) = await library.ReadScrapedDetailsAsync(current.Game.Id);
+            var (description, details) = await library.ReadScrapedDetailsAsync(current.Game.Id, request);
             // 编辑或刮削后可能再次刷新。同一详情页只接受最后一次刷新结果。
             if (revision != _refreshRevision)
                 return;
@@ -68,7 +75,13 @@ public sealed partial class GameDetailsViewModel(
             RatingSources = ScrapedDetailsText.FormatRatingSources(details);
             EstimatedPlaytime = ScrapedDetailsText.FormatEstimatedPlaytime(details);
             var characters = details?.Characters ?? [];
-            Characters = [.. characters.Select(character => new CharacterCard(character, library, current.Game.Id))];
+            var portraits = await Task.Run(() => characters.Select(character => new CharacterCard(character, library, current.Game.Id)).ToArray(),
+                request.Token);
+            if (!request.IsCancellationRequested && revision == _refreshRevision)
+                Characters = portraits;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
         }
         catch (Exception error)
         {

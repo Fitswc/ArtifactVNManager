@@ -323,7 +323,8 @@
                                         <Panel>
                                             <PathIcon Data="{DynamicResource FluentIconBookOpenRegular}" Width="30" Height="30"
                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                                            <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="280" CacheThumbnail="True"
+                                            <views:LocalArtwork FilePath="{Binding CoverPath}" DecodeWidth="280"
+                                                                CacheThumbnail="True" LoadInViewport="True"
                                                                 Stretch="UniformToFill"
                                                                 RenderOptions.BitmapInterpolationMode="HighQuality" />
                                         </Panel>

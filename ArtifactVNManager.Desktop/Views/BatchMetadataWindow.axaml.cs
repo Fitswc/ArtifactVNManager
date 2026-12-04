@@ -26,7 +26,7 @@ public partial class BatchMetadataWindow : WorkWindow
     private readonly MainViewModel? _library;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _thumbnailDetailSlots = new(MaxParallelThumbnailDetails, MaxParallelThumbnailDetails);
-    private readonly ArtworkCache _thumbnailCache = new(capacity: 64, maxCachedPixels: 32_768);
+    private readonly ArtworkPreviewSession _artworkPreviews;
     private readonly BatchMatchRow[] _rows = [];
 
     private readonly DispatcherTimer _selectionSearch = new(DispatcherPriority.Background)
@@ -48,7 +48,8 @@ public partial class BatchMetadataWindow : WorkWindow
     public BatchMetadataWindow()
     {
         InitializeComponent();
-        SearchResults.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _thumbnailCache);
+        _artworkPreviews = new ArtworkPreviewSession(_lifetime.Token);
+        SearchResults.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _artworkPreviews.Bitmaps);
         _selectionSearch.Tick += RefreshSelectedGame;
     }
 
@@ -300,7 +301,7 @@ public partial class BatchMetadataWindow : WorkWindow
             var item = results[index];
             var existing = previous[(item.SourceId, item.Id)].FirstOrDefault(row => ReferenceEquals(row.Scraper, source) && SameSearchResult(row.Game, item) && retained.Add(row));
             next[index] = existing ?? new ScraperSearchRow(source, item,
-                (row, cancellation) => ReadThumbnailDetailsAsync(game, row, cancellation), TrackThumbnailLoadAsync);
+                (row, cancellation) => ReadThumbnailDetailsAsync(game, row, cancellation), TrackThumbnailLoadAsync, _artworkPreviews);
         }
 
         for (int index = rows.Count - 1; index >= 0; index--)
@@ -563,11 +564,11 @@ public partial class BatchMetadataWindow : WorkWindow
         _closed = true;
         StopSelectionSearch();
         SearchResults.ClearValue(RemoteArtworkThumbnail.PreviewCacheProperty);
-        _thumbnailCache.Clear();
         if (_library is not null)
             _library.PropertyChanged -= OnLibraryPropertyChanged;
         EndThumbnailActivity();
         _lifetime.Cancel();
+        _artworkPreviews.Clear();
         _lifetime.Dispose();
         base.OnClosed(e);
     }

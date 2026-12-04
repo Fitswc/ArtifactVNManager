@@ -16,7 +16,8 @@ internal static class ScraperCover
 {
     internal static async Task<(byte[] Bytes, Bitmap Preview, ScraperCoverSource Source)?> LoadAsync(IMetadataScraper scraper,
         ScrapedGame game, int width, CancellationToken token, Action<Uri, string, Exception>? failed = null,
-        ScraperCoverSource? selected = null, bool preferOriginal = false)
+        ScraperCoverSource? selected = null, bool preferOriginal = false,
+        Func<ScraperCoverSource, CancellationToken, Task<byte[]>>? download = null)
     {
         // The picker previews a thumbnail; saving for the library passes preferOriginal so the stored
         // cover is the full-size artwork whenever the source publishes one.
@@ -31,7 +32,8 @@ internal static class ScraperCover
             string stage = "下载";
             try
             {
-                byte[] bytes = await scraper.DownloadImageAsync(address, original, token).ConfigureAwait(false);
+                byte[] bytes = await (download?.Invoke(source, token) ?? scraper.DownloadImageAsync(address, original, token))
+                    .ConfigureAwait(false);
                 stage = "解码";
                 var preview = await DecodeAsync(bytes, width, token).ConfigureAwait(false);
                 return (bytes, preview, source);

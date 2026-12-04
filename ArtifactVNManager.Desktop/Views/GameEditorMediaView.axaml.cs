@@ -8,7 +8,13 @@ namespace ArtifactVNManager.Views;
 
 public partial class GameEditorMediaView : UserControl
 {
-    public GameEditorMediaView() => InitializeComponent();
+    private readonly ArtworkCache _videoPreviews = new(capacity: 4, maxCachedPixels: 256_000);
+
+    public GameEditorMediaView()
+    {
+        InitializeComponent();
+        OpeningVideoThumbnail.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _videoPreviews);
+    }
 
     internal GameEditorWindow? Owner { get; set; }
 
@@ -26,13 +32,16 @@ public partial class GameEditorMediaView : UserControl
 
     internal void ShowOpeningVideo(string? path, bool canClear)
     {
+        bool changed = OpeningVideoPath != path;
         OpeningVideoPath = path;
         OpeningVideoTile.IsVisible = ReplaceOpeningVideoButton.IsVisible = !string.IsNullOrWhiteSpace(path);
         OpeningVideoTile.ContextMenu = canClear ? OpeningVideoMenu : null;
         ToolTip.SetTip(OpeningVideoTile, Path.GetFileName(path));
-        OpeningVideoThumbnail.Loader = string.IsNullOrWhiteSpace(path) ? null : (width, request) =>
-            HomeVideoPlayback.ReadThumbnailAsync(path, width, request.Token);
+        if (changed)
+            OpeningVideoThumbnail.Loader = string.IsNullOrWhiteSpace(path) ? null : (width, request) => HomeVideoPlayback.ReadThumbnailAsync(path, width, request.Token);
     }
+
+    internal void ClearPreviews() => _videoPreviews.Clear();
 
     internal void ShowBackdrops(IEnumerable<EditorBackdrop> backdrops) => BackdropTiles.ItemsSource = backdrops;
 

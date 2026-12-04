@@ -113,9 +113,9 @@
                                 <GradientStop Offset="0.96" Color="Transparent" />
                             </LinearGradientBrush>
                         </Panel.OpacityMask>
-                        <views:LocalArtwork x:Name="DetailBanner" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
-                                            RenderOptions.BitmapInterpolationMode="HighQuality" />
-                        <Image x:Name="DetailBackdrop" Stretch="UniformToFill"
+                        <Image x:Name="DetailBanner" Source="{Binding Banner}" Stretch="UniformToFill"
+                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <Image x:Name="DetailBackdrop" Source="{Binding Backdrop}" Stretch="UniformToFill"
                                RenderOptions.BitmapInterpolationMode="HighQuality" />
                         <Border Background="{DynamicResource DetailHorizontalScrim}" />
                         <Border Background="{DynamicResource DetailVerticalScrim}" />

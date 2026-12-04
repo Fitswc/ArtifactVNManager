@@ -6,7 +6,7 @@ using ArtifactVNManager.Infrastructure.Metadata;
 
 namespace ArtifactVNManager.ViewModels;
 
-public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationTokenSource, Task<byte[]>> download)
+public sealed class VndbArtworkTile(VndbArtwork artwork, Func<int, CancellationTokenSource, Task<Bitmap?>> thumbnailLoader)
 {
     internal VndbArtwork Artwork { get; } = artwork;
 
@@ -22,6 +22,5 @@ public sealed class VndbArtworkTile(VndbArtwork artwork, Func<Uri, CancellationT
         _ => "发行版图片"
     };
 
-    public Func<int, CancellationTokenSource, Task<Bitmap?>> ThumbnailLoader { get; } = async (width, cancellation) =>
-        await ScraperCover.DecodeAsync(await download(artwork.Thumbnail, cancellation), width, cancellation.Token);
+    public Func<int, CancellationTokenSource, Task<Bitmap?>> ThumbnailLoader { get; } = thumbnailLoader;
 }

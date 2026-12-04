@@ -202,6 +202,9 @@ public partial class GameEditorWindow
     protected override async void OnClosed(EventArgs e)
     {
         _imageLifetime.Cancel();
+        _artworkPreviews?.Clear();
+        _artworkPreviews = null;
+        MediaPage.ClearPreviews();
         base.OnClosed(e);
         await Task.WhenAll(_imageLoad, _sourceLoad, _characterLoad);
         _imageLifetime.Dispose();

@@ -21,7 +21,7 @@ public partial class HomeView : UserControl
 
     private readonly DispatcherTimer _frameTimer;
     private HomeVideoPlayback? _playback;
-    private Task _playbackCleanup = Task.CompletedTask;
+    private Task _playbackWork = Task.CompletedTask;
     private WriteableBitmap? _frame;
     private bool _paused;
     private bool _repeatPending;
@@ -58,14 +58,10 @@ public partial class HomeView : UserControl
             _viewModel.HomePlaybackStopRequested += OnPlaybackStopRequested;
     }
 
-    private void OnPlaybackStopRequested(object? sender, EventArgs e)
+    private Task OnPlaybackStopRequested()
     {
-        // The removal runs right after this returns, so stop synchronously when already on the UI
-        // thread; posting would let the directory rename race the file handle release.
-        if (Dispatcher.UIThread.CheckAccess())
-            StopPlayback();
-        else
-            Dispatcher.UIThread.Post(StopPlayback);
+        StopPlayback();
+        return _playbackWork;
     }
 
     // Launching hands the machine to the game, so stop the showcase audio competing with it.
@@ -93,35 +89,76 @@ public partial class HomeView : UserControl
 
         var request = new CancellationTokenSource();
         _openingVideoStart = request;
-        _ = StartOpeningVideoAsync(request, autoplay);
+        _playbackWork = StartOpeningVideoAsync(_playbackWork, request, autoplay);
     }
 
     // Flipping through covers used to build a LibVLC player per click; only the selection that
     // survives the debounce window is allowed to start playback.
-    private async Task StartOpeningVideoAsync(CancellationTokenSource request, bool autoplay)
+    private async Task StartOpeningVideoAsync(Task previous, CancellationTokenSource request, bool autoplay)
     {
+        HomeVideoPlayback? starting = null;
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MainViewModel? viewModel = null;
+        string? path = null;
+        var token = request.Token;
         try
         {
+            // A superseded native startup still owns its player until it returns and is disposed.
+            await previous;
+            token.ThrowIfCancellationRequested();
             if (autoplay)
-                // Long enough for the navigation rail's selection motion to finish before LibVLC
-                // takes the UI thread; building the player mid-motion chops the trail in half.
-                await Task.Delay(300, request.Token);
-            await _playbackCleanup.WaitAsync(request.Token);
-            if (request.IsCancellationRequested || _playback is not null || !IsLoaded || !IsEffectivelyVisible)
-                return;
-            if (DataContext is not MainViewModel viewModel)
+                await Task.Delay(300, token);
+            if (DataContext is not MainViewModel { IsHomeShowcase: true } model
+                || _playback is not null || !IsLoaded || !IsEffectivelyVisible)
                 return;
 
-            if ((autoplay ? OpeningVideoPath : viewModel.HomeVideoPath) is { } path)
-                PlayVideo(path, viewModel);
+            viewModel = model;
+            path = autoplay ? OpeningVideoPath : model.HomeVideoPath;
+            if (path is null)
+                return;
+
+            bool muted = model.IsHomeVideoMuted;
+            VideoLoadingOverlay.IsVisible = true;
+            starting = await Task.Run(() => CreatePlayback(path, muted, ready.Task, token), token);
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(DataContext, model) || !model.IsHomeShowcase || !IsLoaded || !IsEffectivelyVisible)
+                return;
+
+            _playback = starting;
+            starting = null;
+            SetPlaybackAction("暂停", showPauseIcon: true);
+            UpdateMuteButton(muted);
+            _frameTimer.Start();
+            ready.SetResult(true);
         }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+        }
+        catch (Exception error) when (!token.IsCancellationRequested
+                                      && error is (FileNotFoundException or DirectoryNotFoundException)
+                                      && path is not null && path == viewModel?.HomeOpeningVideoPath)
+        {
+            viewModel.ReportMissingHomeOpeningVideo(path);
+        }
+        catch (Exception error)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                Trace.TraceError(error.ToString());
+                viewModel?.Notify($"无法播放主页视频。{error.Message}");
+            }
         }
         finally
         {
+            ready.TrySetResult(false);
             if (ReferenceEquals(_openingVideoStart, request))
+            {
                 _openingVideoStart = null;
+                if (_playback is null)
+                    VideoLoadingOverlay.IsVisible = false;
+            }
+            if (starting is { } unused)
+                await Task.Run(() => DisposePlayback(unused));
             request.Dispose();
         }
     }
@@ -133,35 +170,31 @@ public partial class HomeView : UserControl
         request?.Cancel();
     }
 
-    private void PlayVideo(string path, MainViewModel viewModel)
+    private HomeVideoPlayback CreatePlayback(string path, bool muted, Task<bool> ready, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        _ = File.GetAttributes(path);
+        var playback = new HomeVideoPlayback(muted);
         try
         {
-            _ = File.GetAttributes(path);
-
-            var playback = new HomeVideoPlayback(viewModel.IsHomeVideoMuted);
-            _playback = playback;
-            playback.Finished += (_, _) => Dispatcher.UIThread.Post(() => OnVideoFinished(playback));
-            playback.Failed += (_, _) => Dispatcher.UIThread.Post(() => FailPlayback(playback, "无法播放这个视频，请检查文件。"));
-            VideoLoadingOverlay.IsVisible = true;
+            token.ThrowIfCancellationRequested();
+            playback.Finished += (_, _) => _ = DispatchPlaybackEventAsync(ready, () => OnVideoFinished(playback));
+            playback.Failed += (_, _) => _ = DispatchPlaybackEventAsync(ready, () => FailPlayback(playback, "无法播放这个视频，请检查文件。"));
             if (!playback.Play(path))
                 throw new InvalidOperationException("播放器无法打开所选视频。");
+            return playback;
+        }
+        catch
+        {
+            DisposePlayback(playback);
+            throw;
+        }
+    }
 
-            SetPlaybackAction("暂停", showPauseIcon: true);
-            UpdateMuteButton(viewModel.IsHomeVideoMuted);
-            _frameTimer.Start();
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException
-                                      && path == viewModel.HomeOpeningVideoPath)
-        {
-            viewModel.ReportMissingHomeOpeningVideo(path);
-        }
-        catch (Exception error)
-        {
-            StopPlayback();
-            Trace.TraceError(error.ToString());
-            viewModel.Notify($"无法播放主页视频。{error.Message}");
-        }
+    private static async Task DispatchPlaybackEventAsync(Task<bool> ready, Action action)
+    {
+        if (await ready.ConfigureAwait(false))
+            Dispatcher.UIThread.Post(action, DispatcherPriority.Background);
     }
 
     private void TogglePause(HomeVideoPlayback playback)
@@ -227,8 +260,11 @@ public partial class HomeView : UserControl
 
     private async void OpenFeaturedDetails(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainViewModel { SelectedGame: { } card } && TopLevel.GetTopLevel(this) is MainWindow window)
+        if (DataContext is MainViewModel { IsReady: true, SelectedGame: { } card } && TopLevel.GetTopLevel(this) is MainWindow window)
+        {
+            StopPlayback();
             await window.OpenFeaturedDetailsAsync(card);
+        }
     }
 
     private void OnVideoFinished(HomeVideoPlayback playback)
@@ -292,6 +328,8 @@ public partial class HomeView : UserControl
     {
         // Also cancels a start that is still inside the debounce window.
         CancelOpeningVideoStart();
+        if (VideoLoadingOverlay is { } overlay)
+            overlay.IsVisible = false;
 
         var playback = _playback;
         if (playback is null)
@@ -299,19 +337,7 @@ public partial class HomeView : UserControl
 
         _playback = null;
         _frameTimer.Stop();
-        // LibVLC waits for its decoder threads in Stop. Only this task owns the detached player.
-        _playbackCleanup = Task.Run(() =>
-        {
-            try
-            {
-                playback.Dispose();
-            }
-            catch (Exception error)
-            {
-                Trace.TraceError($"Could not release the home video player: {error}");
-            }
-        });
-        VideoLoadingOverlay.IsVisible = false;
+        _playbackWork = ReleasePlaybackAsync(_playbackWork, playback);
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;
         Poster.IsVisible = true;
@@ -322,6 +348,24 @@ public partial class HomeView : UserControl
         _repeatPending = false;
         VideoMuteButton.IsEnabled = false;
         SetPlaybackAction("播放视频", showPauseIcon: false);
+    }
+
+    private static async Task ReleasePlaybackAsync(Task previous, HomeVideoPlayback playback)
+    {
+        await previous.ConfigureAwait(false);
+        await Task.Run(() => DisposePlayback(playback)).ConfigureAwait(false);
+    }
+
+    private static void DisposePlayback(HomeVideoPlayback playback)
+    {
+        try
+        {
+            playback.Dispose();
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError($"Could not release the home video player: {error}");
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

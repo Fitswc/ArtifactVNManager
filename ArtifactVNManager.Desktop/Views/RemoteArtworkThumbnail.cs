@@ -117,29 +117,12 @@ public sealed class RemoteArtworkThumbnail : Image
 
         using var request = new CancellationTokenSource();
         _request = request;
+        Bitmap? image = null;
+        bool failed = false;
         try
         {
-            var image = await load(width, request);
-            if (_request != request)
-            {
-                image?.Dispose();
-                return;
-            }
-
-            // Keep this request active until the dispatcher applies its result.
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (_request != request)
-                {
-                    image?.Dispose();
-                    return;
-                }
-
-                if (image is not null)
-                    _previewLease = GetValue(PreviewCacheProperty)?.KeepPreview(load, width, image);
-                Source = image;
-                HasFailed = image is null;
-            });
+            image = await load(width, request).ConfigureAwait(false);
+            failed = image is null;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -147,13 +130,24 @@ public sealed class RemoteArtworkThumbnail : Image
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException
                                           or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            if (_request == request)
-                HasFailed = true;
+            failed = true;
         }
         finally
         {
-            if (_request == request)
+            bool applied = await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_request != request)
+                    return false;
+
                 _request = null;
+                if (image is not null)
+                    _previewLease = GetValue(PreviewCacheProperty)?.KeepPreview(load, width, image);
+                Source = image;
+                HasFailed = failed;
+                return true;
+            }, DispatcherPriority.Background);
+            if (!applied)
+                image?.Dispose();
         }
     }
 

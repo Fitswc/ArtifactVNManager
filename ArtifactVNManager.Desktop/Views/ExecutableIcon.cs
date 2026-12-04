@@ -6,16 +6,18 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace ArtifactVNManager.Views;
 
 public sealed class ExecutableIcon : Image
 {
-    public static readonly StyledProperty<string?> FilePathProperty =
-        AvaloniaProperty.Register<ExecutableIcon, string?>(nameof(FilePath));
+    public static readonly StyledProperty<string?> FilePathProperty = AvaloniaProperty.Register<ExecutableIcon, string?>(nameof(FilePath));
 
     private int _version;
+    private static readonly ArtworkCache Icons = new(capacity: 64, maxCachedPixels: 1024);
+    private ArtworkCache.Lease? _icon;
 
     public string? FilePath
     {
@@ -51,17 +53,21 @@ public sealed class ExecutableIcon : Image
             || !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             return;
 
-        var bitmap = await Task.Run(() => WindowsExecutableIcon.Read(path));
-        if (version == _version)
-            Replace(bitmap);
-        else
-            bitmap?.Dispose();
+        var icon = await Icons.GetAsync(path, 32, static (file, _) => WindowsExecutableIcon.Read(file)).ConfigureAwait(false);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (version == _version)
+                Replace(icon);
+            else
+                icon?.Dispose();
+        }, DispatcherPriority.Background);
     }
 
-    private void Replace(Bitmap? bitmap)
+    private void Replace(ArtworkCache.Lease? icon)
     {
-        var previous = Source as Bitmap;
-        Source = bitmap;
+        var previous = _icon;
+        _icon = icon;
+        Source = icon?.Bitmap;
         previous?.Dispose();
     }
 }

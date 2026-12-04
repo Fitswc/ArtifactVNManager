@@ -23,6 +23,7 @@ public partial class GameEditorWindow
     private string? _bannerPath;
     private string? _detailBannerFallback;
     private bool _pickerOpen;
+    private ArtworkPreviewSession? _artworkPreviews;
     private Task _stagedImage = Task.CompletedTask;
 
     private void InitializeBackdropFiles(GamePresentation presentation)
@@ -177,7 +178,8 @@ public partial class GameEditorWindow
             await _sourceLoad;
             if (_imageLifetime.IsCancellationRequested || _saving)
                 return;
-            var picker = new EditorArtworkWindow(library, title, _preferredScraper, _mediaSources, _scraperIds,
+            _artworkPreviews ??= new ArtworkPreviewSession(_imageLifetime.Token);
+            var picker = new EditorArtworkWindow(library, title, _preferredScraper, _mediaSources, _scraperIds, _artworkPreviews,
                 StageImageAsync, includePortraits, allowsMultiple)
             {
                 RequestedThemeVariant = ActualThemeVariant

@@ -18,6 +18,11 @@
         </StackPanel>
         <ListBox Grid.Row="2" x:Name="Images" AutomationProperties.Name="刮削图片"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ChangeSelection">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="views:EditorArtworkCandidate">
                     <Grid ColumnDefinitions="Auto,124,*" ColumnSpacing="8">

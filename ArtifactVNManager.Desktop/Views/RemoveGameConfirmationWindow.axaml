@@ -6,7 +6,8 @@
         CanResize="False" CanMinimize="False" ShowInTaskbar="False"
         Background="Transparent" TransparencyLevelHint="Transparent"
         TransparencyBackgroundFallback="{DynamicResource SolidBackgroundFillColorBaseBrush}">
-    <Border CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+    <Border x:Name="DialogSurface" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
+            RenderTransformOrigin="50%,50%"
             Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
         <Grid RowDefinitions="Auto,Auto">

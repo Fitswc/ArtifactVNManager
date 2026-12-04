@@ -299,8 +299,9 @@ public partial class AddGameWindow
         OpeningVideoStep.OpeningVideoCaption.Text = video?.Title;
         OpeningVideoStep.OpeningVideoCaption.IsVisible = video is not null;
         OpeningVideoStep.PreviewOpeningVideoButton.Content = video?.Source == OpeningVideoSource.Bilibili ? "在 bilibili 查看" : "在 YouTube 查看";
-        OpeningVideoStep.OpeningVideoThumbnail.Loader = video is null ? null : async (width, request) =>
-            await ScraperCover.DecodeAsync(await OpeningVideos.DownloadThumbnailAsync(video, request.Token), width, request.Token);
+        OpeningVideoStep.OpeningVideoThumbnail.Loader = video?.Thumbnail is { } thumbnail
+            ? _artworkPreviews.GetLoader((video.Source, thumbnail), token => OpeningVideos.DownloadThumbnailAsync(video, token))
+            : null;
     }
 
     private void UpdateOpeningVideoActions()

@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace ArtifactVNManager.Views;
@@ -86,7 +87,8 @@ public sealed class LocalArtwork : Image
         var width = DecodeWidth;
         if (CacheThumbnail)
         {
-            ApplyLease(await LocalThumbnailCache.GetAsync(path, width), request);
+            var thumbnail = await LocalThumbnailCache.GetAsync(path, width).ConfigureAwait(false);
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyLease(thumbnail, request), DispatcherPriority.Background);
             return;
         }
 
@@ -99,9 +101,9 @@ public sealed class LocalArtwork : Image
                 return;
 
             // The artwork cache keeps a few decoded backdrops alive, so switching back is free.
-            var lease = await LocalThumbnailCache.GetArtworkAsync(path, width);
+            var lease = await LocalThumbnailCache.GetArtworkAsync(path, width).ConfigureAwait(false);
             if (lease is not null)
-                ApplyLease(lease, request);
+                await Dispatcher.UIThread.InvokeAsync(() => ApplyLease(lease, request), DispatcherPriority.Background);
         }
         finally
         {
