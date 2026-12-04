@@ -242,7 +242,6 @@ public sealed class Phase1InfrastructureTests : IDisposable
         await config.InitializeAsync(TestCancellation);
 
         Assert.Equal("auto", (await config.ReadSettingsAsync(TestCancellation)).VideoDecodeMode);
-        Assert.Equal("d3d11va", (await config.ReadSettingsAsync(TestCancellation)).HardwareDecodeModule);
         Assert.Equal(1, (await config.ReadSettingsAsync(TestCancellation)).YtDlpConcurrentFragments);
         Assert.Equal(6, (await config.ReadSettingsAsync(TestCancellation)).HlsSegmentConcurrency);
 
@@ -250,14 +249,12 @@ public sealed class Phase1InfrastructureTests : IDisposable
         await config.WriteSettingsAsync(settings with
         {
             VideoDecodeMode = "software",
-            HardwareDecodeModule = "dxva2",
             YtDlpConcurrentFragments = 4,
             HlsSegmentConcurrency = 8
         }, TestCancellation);
 
         var saved = await new JsonConfigStore(paths).ReadSettingsAsync(TestCancellation);
         Assert.Equal("software", saved.VideoDecodeMode);
-        Assert.Equal("dxva2", saved.HardwareDecodeModule);
         Assert.Equal(4, saved.YtDlpConcurrentFragments);
         Assert.Equal(8, saved.HlsSegmentConcurrency);
     }

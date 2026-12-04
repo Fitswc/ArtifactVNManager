@@ -24,7 +24,7 @@ public partial class HomeView : UserControl
 {
     public static readonly StyledProperty<string?> OpeningVideoPathProperty = AvaloniaProperty.Register<HomeView, string?>(nameof(OpeningVideoPath));
 
-    private readonly DispatcherTimer _frameTimer;
+    private bool _frameLoop;
     private HomeVideoPlayback? _playback;
     private Task _playbackWork = Task.CompletedTask;
     private WriteableBitmap? _frame;
@@ -51,8 +51,6 @@ public partial class HomeView : UserControl
             if (IsLoaded)
                 AttachViewModel(DataContext as MainViewModel);
         };
-        _frameTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000d / 30), DispatcherPriority.Render, RenderFrame);
-        _frameTimer.Stop();
     }
 
     // Removing a game renames its folder, and Windows refuses that while the OP file is still open.
@@ -127,7 +125,7 @@ public partial class HomeView : UserControl
 
             bool muted = model.IsHomeVideoMuted;
             VideoLoadingOverlay.IsVisible = true;
-            starting = await Task.Run(() => CreatePlayback(path, muted, model.VideoDecodeMode, model.HardwareDecodeModule, ready.Task, token), token);
+            starting = await Task.Run(() => CreatePlayback(path, muted, model.VideoDecodeMode, ready.Task, token), token);
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(DataContext, model) || !model.IsHomeShowcase || !IsLoaded || !IsEffectivelyVisible)
                 return;
@@ -136,7 +134,7 @@ public partial class HomeView : UserControl
             starting = null;
             SetPlaybackAction("暂停", showPauseIcon: true);
             UpdateMuteButton(muted);
-            _frameTimer.Start();
+            StartFrameLoop();
             ready.SetResult(true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -179,12 +177,12 @@ public partial class HomeView : UserControl
         request?.Cancel();
     }
 
-    private HomeVideoPlayback CreatePlayback(string path, bool muted, string decodeMode, string hardwareModule,
+    private HomeVideoPlayback CreatePlayback(string path, bool muted, string decodeMode,
         Task<bool> ready, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         _ = File.GetAttributes(path);
-        var playback = new HomeVideoPlayback(muted, decodeMode, hardwareModule);
+        var playback = new HomeVideoPlayback(muted, decodeMode);
         try
         {
             token.ThrowIfCancellationRequested();
@@ -222,9 +220,9 @@ public partial class HomeView : UserControl
 
         SetPlaybackAction(_paused ? "继续" : "暂停", showPauseIcon: !_paused);
         if (_paused)
-            _frameTimer.Stop();
+            StopFrameLoop();
         else
-            _frameTimer.Start();
+            StartFrameLoop();
     }
 
     private void ToggleVideoMute(object? sender, RoutedEventArgs args)
@@ -512,12 +510,43 @@ public partial class HomeView : UserControl
             viewModel.Notify(error);
     }
 
-    private void RenderFrame(object? sender, EventArgs args)
+    // 跟着合成器的刷新节拍取帧，不再用固定 30Hz 定时器（24fps 片源会和时间片打拍子，看起来掉帧）。
+    private void StartFrameLoop()
+    {
+        if (_frameLoop)
+            return;
+        _frameLoop = true;
+        ScheduleFrame();
+    }
+
+    private void ScheduleFrame()
+    {
+        if (!_frameLoop)
+            return;
+        if (TopLevel.GetTopLevel(this) is not { } topLevel)
+        {
+            _frameLoop = false;
+            return;
+        }
+
+        topLevel.RequestAnimationFrame(_ =>
+        {
+            if (!_frameLoop)
+                return;
+            RenderFrame();
+            ScheduleFrame();
+        });
+    }
+
+    private void StopFrameLoop() => _frameLoop = false;
+
+    private void RenderFrame()
     {
         if (_playback?.TryCopyFrame(ref _frame) != true)
             return;
 
-        VideoSurface.Source = _frame;
+        if (!ReferenceEquals(VideoSurface.Source, _frame))
+            VideoSurface.Source = _frame;
         VideoSurface.InvalidateVisual();
         if (VideoBackdrop.IsVisible)
             return;
@@ -541,7 +570,7 @@ public partial class HomeView : UserControl
             return;
 
         _playback = null;
-        _frameTimer.Stop();
+        StopFrameLoop();
         _playbackWork = ReleasePlaybackAsync(_playbackWork, playback);
         VideoSurface.Source = null;
         VideoBackdrop.IsVisible = false;

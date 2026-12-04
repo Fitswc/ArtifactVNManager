@@ -52,47 +52,15 @@ public sealed partial class MainViewModel
     public VideoDecodeOption[] VideoDecodeModeOptions { get; } =
     [
         new("auto", "自动"),
-        new("hardware", "硬件解码"),
-        new("software", "软件解码"),
-        new("fast", "软件解码（快速）")
+        new("fast", "快速（非严格解码）")
     ];
 
     [ObservableProperty] public partial VideoDecodeOption? SelectedVideoDecodeMode { get; set; }
     [ObservableProperty] public partial string VideoDecodeMode { get; private set; } = "auto";
-    [ObservableProperty] public partial string? SelectedHardwareDecodeModule { get; set; }
-    [ObservableProperty] public partial string HardwareDecodeModule { get; private set; } = "d3d11va";
-
-    public string[] HardwareDecodeModuleOptions { get; } = ["d3d11va", "dxva2"];
-
-    partial void OnSelectedHardwareDecodeModuleChanged(string? value)
-    {
-        if (!IsReady || value is null || value == HardwareDecodeModule)
-            return;
-
-        SaveHardwareDecodeModuleCommand.Execute(value);
-    }
-
-    [RelayCommand]
-    private async Task SaveHardwareDecodeModuleAsync(string module)
-    {
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { HardwareDecodeModule = module });
-            HardwareDecodeModule = module;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SelectedHardwareDecodeModule = HardwareDecodeModule;
-            ReportError("无法保存硬件解码模块", error);
-        }
-    }
 
     public int[] YtDlpConcurrentFragmentsOptions { get; } = [1, 2, 3, 4];
-    [ObservableProperty] public partial int SelectedYtDlpConcurrentFragments { get; set; } = 1;
-    [ObservableProperty] public partial int YtDlpConcurrentFragments { get; private set; } = 1;
+    [ObservableProperty] public partial int SelectedYtDlpConcurrentFragments { get; set; } = AppSettings.DefaultYtDlpConcurrentFragments;
+    [ObservableProperty] public partial int YtDlpConcurrentFragments { get; private set; } = AppSettings.DefaultYtDlpConcurrentFragments;
 
     partial void OnSelectedYtDlpConcurrentFragmentsChanged(int value)
     {
@@ -122,8 +90,8 @@ public sealed partial class MainViewModel
     }
 
     public int[] HlsSegmentConcurrencyOptions { get; } = [1, 2, 3, 4, 5, 6, 7, 8];
-    [ObservableProperty] public partial int SelectedHlsSegmentConcurrency { get; set; } = 6;
-    [ObservableProperty] public partial int HlsSegmentConcurrency { get; private set; } = 6;
+    [ObservableProperty] public partial int SelectedHlsSegmentConcurrency { get; set; } = AppSettings.DefaultHlsSegmentConcurrency;
+    [ObservableProperty] public partial int HlsSegmentConcurrency { get; private set; } = AppSettings.DefaultHlsSegmentConcurrency;
 
     partial void OnSelectedHlsSegmentConcurrencyChanged(int value)
     {

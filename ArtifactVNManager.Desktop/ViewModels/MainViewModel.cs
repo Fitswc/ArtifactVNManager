@@ -586,10 +586,6 @@ public sealed partial class MainViewModel : ViewModelBase
                 ? settings.VideoDecodeMode
                 : "auto";
             SelectedVideoDecodeMode = VideoDecodeModeOptions.First(option => option.Id == VideoDecodeMode);
-            HardwareDecodeModule = HardwareDecodeModuleOptions.Contains(settings.HardwareDecodeModule)
-                ? settings.HardwareDecodeModule
-                : "d3d11va";
-            SelectedHardwareDecodeModule = HardwareDecodeModule;
             YtDlpConcurrentFragments = Math.Clamp(settings.YtDlpConcurrentFragments, 1, 4);
             SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments;
             HlsSegmentConcurrency = Math.Clamp(settings.HlsSegmentConcurrency, 1, 8);

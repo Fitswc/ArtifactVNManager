@@ -41,25 +41,20 @@ internal sealed class HomeVideoPlayback : IDisposable
     private bool _newFrame;
     private volatile bool _hasDisplayedFrame;
 
-    public HomeVideoPlayback(bool muted, string decodeMode = "auto", string hardwareModule = "d3d11va")
-        : this(muted, thumbnailWidth: 0, decodeMode, hardwareModule)
+    public HomeVideoPlayback(bool muted, string decodeMode = "auto")
+        : this(muted, thumbnailWidth: 0, decodeMode)
     {
     }
 
-    private static string[] DecodeOptions(string mode, string hardwareModule)
+    // 内存 vout 只吃 CPU 平面，硬件解码的帧会被拒收再回退，所以两种模式都走软件解码。
+    private static string[] DecodeOptions(string mode) => mode switch
     {
-        string hw = string.IsNullOrWhiteSpace(hardwareModule) ? "d3d11va" : hardwareModule.Trim();
-        return mode switch
-        {
-            "software" => ["--avcodec-hw=none"],
-            // Non-spec-compliant decoding is faster but can misrender rare streams.
-            "fast" => ["--avcodec-hw=none", "--avcodec-fast"],
-            "hardware" => [OperatingSystem.IsWindows() ? $"--avcodec-hw={hw}" : "--avcodec-hw=any"],
-            _ => ["--avcodec-hw=any"]
-        };
-    }
+        // Non-spec-compliant decoding is faster but can misrender rare streams.
+        "fast" => ["--avcodec-hw=none", "--avcodec-fast"],
+        _ => ["--avcodec-hw=none"]
+    };
 
-    private HomeVideoPlayback(bool muted, int thumbnailWidth, string decodeMode = "auto", string hardwareModule = "d3d11va")
+    private HomeVideoPlayback(bool muted, int thumbnailWidth, string decodeMode = "auto")
     {
         _thumbnailWidth = thumbnailWidth;
         if (thumbnailWidth > 0)
@@ -67,7 +62,7 @@ internal sealed class HomeVideoPlayback : IDisposable
 
         LibVLCSharp.Shared.Core.Initialize();
         // 取帧实例只要一帧，硬件解码没有收益，还会让 VLC 先探测 D3D 格式再回退，直接关掉。
-        string[] decode = _capture is null ? DecodeOptions(decodeMode, hardwareModule) : ["--avcodec-hw=none"];
+        string[] decode = _capture is null ? DecodeOptions(decodeMode) : ["--avcodec-hw=none"];
         // Keep decoder buffers independent of the video output when playback is stopped early.
         string[] options = ["--no-video-title-show", "--no-avcodec-dr", .. decode];
         _library = new LibVLC(_capture is null ? options : [.. options, "--no-audio"]);

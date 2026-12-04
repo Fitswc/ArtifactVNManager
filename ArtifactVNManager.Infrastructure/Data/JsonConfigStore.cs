@@ -14,6 +14,8 @@ public sealed record AppSettings
 {
     public const int DefaultImageDownloadConcurrency = 3;
     public const int DefaultVideoDownloadConcurrency = 2;
+    public const int DefaultYtDlpConcurrentFragments = 1;
+    public const int DefaultHlsSegmentConcurrency = 6;
 
     public string Theme { get; init; } = "system";
     public bool GpuAccelerationEnabled { get; init; } = true;
@@ -21,9 +23,8 @@ public sealed record AppSettings
     public bool HomeOpeningVideoEnabled { get; init; } = true;
     public string HomeVideoEndBehavior { get; init; } = "loop";
     public string VideoDecodeMode { get; init; } = "auto";
-    public string HardwareDecodeModule { get; init; } = "d3d11va";
-    public int YtDlpConcurrentFragments { get; init; } = 1;
-    public int HlsSegmentConcurrency { get; init; } = 6;
+    public int YtDlpConcurrentFragments { get; init; } = DefaultYtDlpConcurrentFragments;
+    public int HlsSegmentConcurrency { get; init; } = DefaultHlsSegmentConcurrency;
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int VideoDownloadConcurrency { get; init; } = DefaultVideoDownloadConcurrency;

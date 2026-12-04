@@ -71,7 +71,7 @@
                                 <StackPanel Spacing="4" VerticalAlignment="Center">
                                     <TextBlock Text="视频解码" FontWeight="SemiBold" />
                                     <TextBlock Classes="secondary" TextWrapping="Wrap"
-                                               Text="主页 OP 的 LibVLC 解码方式。高清视频建议使用硬件解码。" />
+                                               Text="主页 OP 的 LibVLC 解码方式。" />
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" MinWidth="160"
                                           ItemsSource="{Binding VideoDecodeModeOptions}"
@@ -82,18 +82,6 @@
                                             <TextBlock Text="{Binding Label}" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
-                                </ComboBox>
-                            </Grid>
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" MinWidth="340">
-                                <StackPanel Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock Text="硬件解码模块" FontWeight="SemiBold" />
-                                    <TextBlock Classes="secondary" TextWrapping="Wrap"
-                                               Text="仅 Windows 生效。" />
-                                </StackPanel>
-                                <ComboBox Grid.Column="1" MinWidth="160"
-                                          ItemsSource="{Binding HardwareDecodeModuleOptions}"
-                                          SelectedItem="{Binding SelectedHardwareDecodeModule, Mode=TwoWay}"
-                                          AutomationProperties.Name="硬件解码模块">
                                 </ComboBox>
                             </Grid>
                         </StackPanel>
