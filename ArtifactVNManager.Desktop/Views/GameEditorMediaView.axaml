@@ -2,67 +2,192 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="using:ArtifactVNManager.Views"
              x:Class="ArtifactVNManager.Views.GameEditorMediaView">
+    <UserControl.Styles>
+        <Style Selector="Border.artworkTile">
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+        </Style>
+        <Style Selector="Button.artworkAdd">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Border.portraitArtwork, Button.portraitArtwork">
+            <Setter Property="Width" Value="88" />
+            <Setter Property="Height" Value="132" />
+        </Style>
+        <Style Selector="Border.landscapeArtwork, Button.landscapeArtwork">
+            <Setter Property="Width" Value="184" />
+            <Setter Property="Height" Value="104" />
+        </Style>
+        <Style Selector="Button.artworkReplace">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Path.artworkReplaceIcon">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Stroke" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="StrokeThickness" Value="1.5" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="Data" Value="M 15,8 L 2,8 M 2,8 L 8,2 M 2,8 L 8,14" />
+        </Style>
+        <Style Selector="Rectangle.artworkOutline">
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="RadiusX" Value="7" />
+            <Setter Property="RadiusY" Value="7" />
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="StrokeDashArray" Value="4,4" />
+            <Setter Property="Stroke" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style
+            Selector="Button.backdropRemove:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.backdropRemove:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </UserControl.Styles>
     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="20" Margin="0,12,8,4">
-            <StackPanel Spacing="10">
-                <TextBlock Text="图片与片头视频" Classes="sectionTitle" />
-                <StackPanel Spacing="4">
-                    <TextBlock Text="封面" />
-                    <views:LocalArtwork FilePath="{Binding #CoverPath.Text}" DecodeWidth="240" Height="120" Stretch="Uniform" HorizontalAlignment="Left" />
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBox x:Name="CoverPath" AutomationProperties.Name="封面路径" />
-                        <Button Grid.Column="1" Content="浏览…" Click="ChooseCover" AutomationProperties.Name="选择封面" />
-                    </Grid>
+        <StackPanel Spacing="20" Margin="0,12,8,8">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="24">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="封面" Classes="sectionTitle" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border x:Name="CoverTile" Classes="artworkTile portraitArtwork" IsVisible="False">
+                                <Border.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="清除封面" Click="ClearCover" />
+                                    </ContextMenu>
+                                </Border.ContextMenu>
+                                <views:LocalArtwork x:Name="CoverArtwork" DecodeWidth="264" Stretch="UniformToFill"
+                                                    AutomationProperties.Name="当前封面" />
+                            </Border>
+                            <Button x:Name="ReplaceCoverButton" Classes="quiet artworkReplace" IsVisible="False"
+                                    AutomationProperties.Name="从本地替换封面" ToolTip.Tip="从本地替换封面" Click="ChooseCover">
+                                <Path Classes="artworkReplaceIcon" />
+                            </Button>
+                            <Button Classes="quiet artworkAdd portraitArtwork" Click="PickCover"
+                                    AutomationProperties.Name="选择封面图片" ToolTip.Tip="选择封面图片">
+                                <Grid>
+                                    <Rectangle Classes="artworkOutline" />
+                                    <PathIcon Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Data="{DynamicResource FluentIconAddRegular}" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
                 </StackPanel>
-                <StackPanel Spacing="4">
-                    <TextBlock Text="主页横幅" />
-                    <views:LocalArtwork FilePath="{Binding #BannerPath.Text}" DecodeWidth="380" Height="108" Stretch="Uniform" HorizontalAlignment="Left" />
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBox x:Name="BannerPath" AutomationProperties.Name="横幅路径" />
-                        <Button Grid.Column="1" Content="浏览…" Click="ChooseBanner" AutomationProperties.Name="选择横幅" />
-                    </Grid>
+                <StackPanel Grid.Column="1" Spacing="8">
+                    <TextBlock Text="主页横幅" Classes="sectionTitle" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Border x:Name="BannerTile" Classes="artworkTile landscapeArtwork" IsVisible="False">
+                                <Border.ContextMenu>
+                                    <ContextMenu x:Name="BannerMenu">
+                                        <MenuItem Header="清除自定义横幅" Click="ClearBanner" />
+                                    </ContextMenu>
+                                </Border.ContextMenu>
+                                <views:LocalArtwork x:Name="BannerArtwork" DecodeWidth="368" Stretch="UniformToFill" />
+                            </Border>
+                            <Button x:Name="ReplaceBannerButton" Classes="quiet artworkReplace" IsVisible="False"
+                                    AutomationProperties.Name="从本地替换主页横幅" ToolTip.Tip="从本地替换主页横幅" Click="ChooseBanner">
+                                <Path Classes="artworkReplaceIcon" />
+                            </Button>
+                            <Button Classes="quiet artworkAdd landscapeArtwork" Click="PickBanner"
+                                    AutomationProperties.Name="选择主页横幅图片" ToolTip.Tip="选择主页横幅图片">
+                                <Grid>
+                                    <Rectangle Classes="artworkOutline" />
+                                    <PathIcon Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Data="{DynamicResource FluentIconAddRegular}" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
                 </StackPanel>
-                <TextBlock Text="详情页背景" />
-                <views:LocalArtwork FilePath="{Binding #BackdropPath.Text}" DecodeWidth="380" Height="108"
-                                    Stretch="Uniform" HorizontalAlignment="Left" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox x:Name="BackdropPath" AutomationProperties.Name="详情页背景路径" />
-                    <Button Grid.Column="1" Content="从本地选择…" Click="ChooseBackdrop" />
-                </Grid>
-                <TextBlock Text="片头视频（OP）" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox x:Name="OpeningVideoPath" AutomationProperties.Name="片头视频路径" />
-                    <Button Grid.Column="1" Content="从本地选择…" Click="ChooseOpeningVideo" />
-                </Grid>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Spacing="10">
-                <TextBlock Text="刮削图片" Classes="sectionTitle" />
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                    <ComboBox x:Name="ImageSource" MinWidth="112" AutomationProperties.Name="图片来源" />
-                    <TextBox Grid.Column="1" x:Name="ImageQuery" AutomationProperties.Name="图片搜索词" />
-                    <Button Grid.Column="2" Content="搜索图片" Click="SearchImages" />
-                </Grid>
-                <TextBlock x:Name="ImageStatus" Classes="secondary" TextWrapping="Wrap" />
-                <ListBox x:Name="ImageChoices" MaxHeight="230" AutomationProperties.Name="刮削图片候选">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="views:EditorImage">
-                            <Grid ColumnDefinitions="100,*" ColumnSpacing="10">
-                                <views:LocalArtwork FilePath="{Binding Path}" DecodeWidth="180" Height="72" Stretch="Uniform" />
-                                <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </Grid>
+            <StackPanel Spacing="8">
+                <TextBlock Text="详情页背景" Classes="sectionTitle" />
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ItemsControl x:Name="BackdropTiles" AutomationProperties.Name="详情页背景图片">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="views:EditorBackdrop">
+                                    <Border Classes="artworkTile" Width="152" Height="88" ToolTip.Tip="{Binding Label}">
+                                        <Grid>
+                                            <views:LocalArtwork FilePath="{Binding Path}" DecodeWidth="304"
+                                                                CacheThumbnail="True" LoadInViewport="True" Stretch="UniformToFill"
+                                                                AutomationProperties.Name="{Binding Label}" />
+                                            <Button Classes="backdropRemove" Width="26" Height="26" Padding="0"
+                                                    Margin="4"
+                                                    Background="Transparent" BorderThickness="0"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                    HorizontalContentAlignment="Center"
+                                                    Click="RemoveBackdrop"
+                                                    AutomationProperties.Name="删除此背景" ToolTip.Tip="删除此背景">
+                                                <TextBlock Text="×"
+                                                           Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Classes="quiet artworkAdd" Width="152" Height="88" Click="PickBackdrop"
+                                AutomationProperties.Name="添加详情页背景" ToolTip.Tip="添加详情页背景">
+                            <Grid>
+                                <Rectangle Classes="artworkOutline" />
+                                <PathIcon Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Data="{DynamicResource FluentIconAddRegular}" />
                             </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <ComboBox x:Name="ImageTarget" SelectedIndex="0" AutomationProperties.Name="图片用途">
-                        <ComboBoxItem Content="封面" />
-                        <ComboBoxItem Content="主页横幅" />
-                        <ComboBoxItem Content="详情页背景" />
-                        <ComboBoxItem Content="当前角色头像" />
-                    </ComboBox>
-                    <Button Content="使用选中的图片" Click="UseImage" />
-                </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
             </StackPanel>
-        </Grid>
+            <StackPanel Spacing="8">
+                <TextBlock Text="片头视频（OP）" Classes="sectionTitle" />
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border x:Name="OpeningVideoTile" Classes="artworkTile landscapeArtwork" IsVisible="False">
+                            <Border.ContextMenu>
+                                <ContextMenu x:Name="OpeningVideoMenu">
+                                    <MenuItem Header="清除手动选择" Click="ClearOpeningVideo" />
+                                </ContextMenu>
+                            </Border.ContextMenu>
+                            <Grid>
+                                <views:RemoteArtworkThumbnail x:Name="OpeningVideoThumbnail" DecodeWidth="368" Stretch="UniformToFill"
+                                                              AutomationProperties.Name="片头视频缩略图" />
+                                <TextBlock Text="无法生成缩略图" Classes="secondary" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                           IsVisible="{Binding #OpeningVideoThumbnail.HasFailed}" />
+                            </Grid>
+                        </Border>
+                        <Button x:Name="ReplaceOpeningVideoButton" Classes="quiet artworkReplace" IsVisible="False"
+                                AutomationProperties.Name="从本地替换片头视频" ToolTip.Tip="从本地替换片头视频" Click="ChooseOpeningVideo">
+                            <Path Classes="artworkReplaceIcon" />
+                        </Button>
+                        <Button Classes="quiet artworkAdd landscapeArtwork" Click="ChooseOpeningVideo"
+                                AutomationProperties.Name="从本地选择片头视频" ToolTip.Tip="从本地选择片头视频">
+                            <Grid>
+                                <Rectangle Classes="artworkOutline" />
+                                <PathIcon Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Data="{DynamicResource FluentIconAddRegular}" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
+            </StackPanel>
+        </StackPanel>
     </ScrollViewer>
 </UserControl>

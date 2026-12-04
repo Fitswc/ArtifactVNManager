@@ -36,6 +36,17 @@ public partial class GameEditorCharactersView : UserControl
             Characters.Remove(character);
     }
 
+    private void FetchCharacters(object? sender, RoutedEventArgs e) => Owner?.FetchCharacters();
+
+    private async void PickCharacterArtwork(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: EditorCharacter character } && Owner is { } editor)
+        {
+            CharacterList.SelectedItem = character;
+            await editor.PickCharacterArtworkAsync(character);
+        }
+    }
+
     private void ChooseCharacterImage(object? sender, RoutedEventArgs e)
     {
         if (sender is not Control { DataContext: EditorCharacter character } || Owner is not { } owner)

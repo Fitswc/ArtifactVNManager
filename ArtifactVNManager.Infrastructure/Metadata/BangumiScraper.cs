@@ -62,7 +62,7 @@ public sealed class BangumiScraper(HttpClient client) : IMetadataScraper
         var thumbnail = ParseImage(subject.Images?.Common) ?? ParseImage(subject.Images?.Small) ?? ParseImage(subject.Images?.Grid);
         var original = ParseImage(subject.Images?.Large) ?? ParseImage(subject.Images?.Medium);
         if (thumbnail is null && original is null)
-            original = new Uri($"{ApiOrigin}/v0/subjects/{id}/image?type=large");
+            original = CoverAddress(id);
 
         var tags = GameTags.Combine(subject.Tags?.Select(tag => tag.Name), subject.MetaTags);
         return new ScrapedGame(Id, id, subject.Name!, subject.Name, Clean(subject.NameCn), ReadDeveloper(subject.Infobox),
@@ -70,6 +70,11 @@ public sealed class BangumiScraper(HttpClient client) : IMetadataScraper
             subject.Rating?.Score is > 0 and <= 10 ? subject.Rating.Score : null, Clean(subject.Summary), thumbnail, original,
             tags.Length > 0 ? new ScrapedGameDetails(Tags: tags) : null);
     }
+
+    public static Uri? CoverAddress(string id) =>
+        int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int subjectId) && subjectId > 0
+            ? new Uri($"{ApiOrigin}/v0/subjects/{id}/image?type=large")
+            : null;
 
     private static Uri? ParseImage(string? text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var url) && IsImage(url) ? url : null;

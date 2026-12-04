@@ -26,15 +26,21 @@ internal static class ArtworkCacheFile
         return png.ToArray();
     }
 
-    internal static async Task WriteAsync(string path, byte[] content, CancellationToken cancellationToken)
+    internal static async Task WriteAsync(string path, byte[] content, CancellationToken cancellationToken,
+        Action<Action>? commit = null)
     {
         string staging = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             await File.WriteAllBytesAsync(staging, content, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+
             // 先写完同目录临时文件，再发布缓存路径，避免解码器读到半写入的 PNG。
-            File.Move(staging, path, overwrite: true);
+            void Publish() => File.Move(staging, path, overwrite: true);
+            if (commit is null)
+                Publish();
+            else
+                commit(Publish);
         }
         finally
         {

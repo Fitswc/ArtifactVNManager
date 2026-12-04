@@ -5,7 +5,7 @@
         xmlns:vm="using:ArtifactVNManager.ViewModels"
         x:Class="ArtifactVNManager.Views.ScrapedTextWindow"
         Title="从刮削源获取文字" Width="790" Height="620" MinWidth="560" MinHeight="420"
-        Classes="mica" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+        Classes="mica" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" CanMinimize="False">
     <Grid Margin="24" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
             <ComboBox x:Name="Source" MinWidth="140" SelectionChanged="ChangeSource" AutomationProperties.Name="刮削来源">

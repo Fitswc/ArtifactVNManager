@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure.Metadata;
@@ -13,7 +14,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ArtifactVNManager.Infrastructure.Data;
 
-public sealed class GameRepository(AppDataPaths paths)
+public sealed partial class GameRepository(AppDataPaths paths)
 {
     private static string CoverFile(string id) => $"games/{id}/cover.img";
 
@@ -172,8 +173,10 @@ public sealed class GameRepository(AppDataPaths paths)
     public (string? Description, ScrapedGameDetails? Details) ReadScrapedDetails(string id)
     {
         using var document = ReadMetadata(id);
-        var details = MetadataProperty(document, "details") is { ValueKind: JsonValueKind.Object } value
-            ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
+        var details = ReadMetadataDetails(document);
+        var ids = ReadMetadataScraperIds(document, details);
+        if (!ids.IsEmpty)
+            details = ids.ApplyTo(details);
         var presentation = ReadPresentation(id);
         if (presentation.Characters is { } characters)
             details = (details ?? new ScrapedGameDetails()) with
@@ -215,6 +218,20 @@ public sealed class GameRepository(AppDataPaths paths)
 
     private static string? MetadataText(JsonDocument? document, string name) =>
         MetadataProperty(document, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private static ScrapedGameDetails? ReadMetadataDetails(JsonDocument? metadata) =>
+        MetadataProperty(metadata, "details") is { ValueKind: JsonValueKind.Object } value
+            ? value.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails) : null;
+
+    private static ScraperGameIds ReadMetadataScraperIds(JsonDocument? metadata, ScrapedGameDetails? details)
+    {
+        string? source = MetadataText(metadata, "sourceId");
+        string? externalId = MetadataText(metadata, "id");
+        // Earlier VNDB records were saved without a sourceId field.
+        if (source is null && externalId is ['v', _, ..] && externalId.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0)
+            source = "vndb";
+        return ScraperGameIds.From(source, externalId, details);
+    }
 
     private JsonDocument? ReadMetadata(string id)
     {
@@ -459,7 +476,7 @@ public sealed class GameRepository(AppDataPaths paths)
     }
 
     public void Update(string id, GameDraft original, GameDraft draft,
-        GamePresentation? originalPresentation = null, GamePresentation? presentation = null)
+        GamePresentation? originalPresentation = null, GamePresentation? presentation = null, ScraperGameIds scraperIds = default)
     {
         var replacements = new List<(string Path, string? Backup)>();
         WriteLibraryFiles((connection, transaction, created) =>
@@ -467,8 +484,9 @@ public sealed class GameRepository(AppDataPaths paths)
             var previous = Find(connection, transaction, id);
             if (previous.Game != original)
                 throw new InvalidOperationException("这条游戏记录已更改，请重新打开编辑窗口。");
-            if (presentation is not null && originalPresentation is not null &&
-                JsonSerializer.Serialize(ReadPresentation(id), ConfigJsonContext.Default.GamePresentation) !=
+            var previousPresentation = presentation is null ? null : ReadPresentation(id);
+            if (previousPresentation is not null && originalPresentation is not null &&
+                JsonSerializer.Serialize(previousPresentation, ConfigJsonContext.Default.GamePresentation) !=
                 JsonSerializer.Serialize(originalPresentation, ConfigJsonContext.Default.GamePresentation))
                 throw new InvalidOperationException("游戏的展示内容已更改，请重新打开编辑窗口。");
 
@@ -491,6 +509,10 @@ public sealed class GameRepository(AppDataPaths paths)
                 var saved = presentation with
                 {
                     BackdropPath = CopyPresentationMedia(presentation.BackdropPath, "backdrop.img", video: false),
+                    AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
+                        .Select(path => CopyPresentationMedia(path, "backdrop.img", video: false))
+                        .OfType<string>().ToArray(),
+                    ExcludedVndbBackdropPaths = NormalizeExcludedBackdrops(id, presentation.ExcludedVndbBackdropPaths),
                     OpeningVideoPath = CopyPresentationMedia(presentation.OpeningVideoPath, "opening", video: true),
                     Characters = presentation.Characters?.Select((character, index) => character with
                     {
@@ -501,7 +523,10 @@ public sealed class GameRepository(AppDataPaths paths)
                 if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
                         JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
                     ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created, replacements);
+                QueueRemovedBackdrops(connection, transaction, id, previousPresentation!, saved);
             }
+            if (!scraperIds.IsEmpty)
+                SaveScraperIds(id, scraperIds, created, replacements);
             return true;
 
             string? CopyPresentationMedia(string? source, string name, bool video)
@@ -560,12 +585,26 @@ public sealed class GameRepository(AppDataPaths paths)
             ExecuteForGame(command);
             AddScrapedTags(connection, transaction, id, metadata);
 
-            ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata),
+            ReplaceFile(Path.Combine(paths.RootDirectory, "games", id, "metadata.json"), SerializeMetadata(metadata, ReadPreviousScraperIds(id)),
                 created, replacements);
             if (openingVideo is not null)
                 StoreOpeningVideo(id, openingVideo, created);
             return game.Title;
         }, replacements);
+    }
+
+    private ScraperGameIds ReadPreviousScraperIds(string id)
+    {
+        try
+        {
+            using var metadata = ReadMetadata(id);
+            return ReadMetadataScraperIds(metadata, ReadMetadataDetails(metadata));
+        }
+        catch (JsonException error)
+        {
+            Trace.TraceWarning($"重新刮削时无法保留原来的来源 ID。{error.Message}");
+            return default;
+        }
     }
 
     private void StoreOpeningVideo(string id, string source, List<string> created)
@@ -576,8 +615,38 @@ public sealed class GameRepository(AppDataPaths paths)
         CreateFile(OpeningVideoPath(GameDataDirectory(id)), stream.CopyTo, created);
     }
 
-    private static byte[] SerializeMetadata(ScrapedGame? metadata)
+    private void SaveScraperIds(string id, ScraperGameIds ids, List<string> created, List<(string Path, string? Backup)> replacements)
     {
+        using var metadata = ReadMetadata(id);
+        var details = ReadMetadataDetails(metadata);
+        var stored = new ScraperGameIds(details?.VndbId, details?.YmgalId, details?.BangumiId);
+        var merged = ReadMetadataScraperIds(metadata, details).WithFallback(ids);
+        if (stored == merged)
+            return;
+
+        var root = metadata is null ? new JsonObject() : JsonNode.Parse(metadata.RootElement.GetRawText())!.AsObject();
+        if (root["details"] is not JsonObject fields)
+            root["details"] = fields = new JsonObject();
+        if (merged.VndbId is { } vndbId)
+            fields["vndbId"] = vndbId;
+        if (merged.YmgalId is { } ymgalId)
+            fields["ymgalId"] = ymgalId;
+        if (merged.BangumiId is { } bangumiId)
+            fields["bangumiId"] = bangumiId;
+
+        ReplaceFile(Path.Combine(GameDataDirectory(id), "metadata.json"),
+            Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n"), created, replacements);
+    }
+
+    private static byte[] SerializeMetadata(ScrapedGame? metadata, ScraperGameIds previousIds = default)
+    {
+        if (metadata is not null)
+        {
+            var ids = ScraperGameIds.From(metadata).WithFallback(previousIds);
+            if (!ids.IsEmpty)
+                metadata = metadata with { Details = ids.ApplyTo(metadata.Details) };
+        }
+
         string json = metadata switch
         {
             null => "{}",

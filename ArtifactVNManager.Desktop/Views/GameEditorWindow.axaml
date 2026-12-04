@@ -1,10 +1,9 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="using:ArtifactVNManager.Views"
-        x:Class="ArtifactVNManager.Views.GameEditorWindow"
-        Width="1120" Height="820" MinWidth="620" MinHeight="450"
-        Classes="mica"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+<views:WorkWindow xmlns="https://github.com/avaloniaui"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:views="using:ArtifactVNManager.Views"
+                  x:Class="ArtifactVNManager.Views.GameEditorWindow"
+                  Width="1120" Height="820" MinWidth="620" MinHeight="450"
+                  Classes="mica">
     <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="14" Margin="24">
         <TextBlock Text="{Binding $parent[Window].Title}" Classes="sectionTitle" />
         <TabControl Grid.Row="1" x:Name="Form">
@@ -30,4 +29,4 @@
             </StackPanel>
         </StackPanel>
     </Grid>
-</Window>
+</views:WorkWindow>

@@ -21,7 +21,7 @@ using ArtifactVNManager.Infrastructure.Metadata;
 
 namespace ArtifactVNManager.Views;
 
-public partial class AddGameWindow : Window
+public partial class AddGameWindow : WorkWindow
 {
     private readonly MainViewModel? _library;
     private readonly string? _targetGameId;
@@ -523,7 +523,7 @@ public partial class AddGameWindow : Window
             Height = Math.Clamp(Bounds.Height - 56, 250, 720),
             RequestedThemeVariant = ActualThemeVariant
         };
-        await preview.ShowOwnedAsync(this);
+        await preview.ShowUntilClosedAsync(this);
         if (IsActive)
             button?.Focus();
     }
@@ -701,10 +701,5 @@ public partial class AddGameWindow : Window
 
     private void Cancel(object? sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
-    {
-        if (_saving)
-            e.Cancel = true;
-        base.OnClosing(e);
-    }
+    internal override bool PreventsClosing => _saving;
 }

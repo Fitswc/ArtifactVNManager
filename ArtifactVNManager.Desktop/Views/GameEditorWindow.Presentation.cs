@@ -1,8 +1,7 @@
 using System;
-using System.Collections.ObjectModel;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -17,171 +16,163 @@ namespace ArtifactVNManager.Views;
 
 public partial class GameEditorWindow
 {
-    private readonly ObservableCollection<EditorImage> _images = [];
     private readonly CancellationTokenSource _imageLifetime = new();
     private MainViewModel? _editorLibrary;
+    private LibraryGame? _editedGame;
     private string? _preferredScraper;
     private GamePresentation _storedPresentation = new();
     private GamePresentation _initialPresentation = new();
-    private string? _scrapedHomeDetails;
     private Task _imageLoad = Task.CompletedTask;
+    private Task _sourceLoad = Task.CompletedTask;
+    private IReadOnlyList<IMetadataScraper> _mediaSources = [];
+    private Task _characterLoad = Task.CompletedTask;
     private DirectoryInfo? _imageDownloads;
 
     private void InitializePresentation(MainViewModel library, GameCard card, GamePresentation stored,
-        GamePresentation initial, string[] coverUrls)
+        GamePresentation initial)
     {
         _editorLibrary = library;
+        _editedGame = card.Game;
         _preferredScraper = card.Game.ExternalSource ?? (card.Game.VndbId is null ? null : "vndb");
         _storedPresentation = stored;
         _initialPresentation = initial;
         BasicPage.DescriptionText.Text = initial.Description;
-        MediaPage.BackdropPath.Text = initial.BackdropPath;
-        MediaPage.OpeningVideoPath.Text = initial.OpeningVideoPath;
-        MediaPage.ImageQuery.Text = card.Title;
-        MediaPage.ImageChoices.ItemsSource = _images;
+        InitializeBackdropFiles(initial);
+        MediaPage.ShowOpeningVideo(initial.OpeningVideoPath, canClear: stored.OpeningVideoPath is not null);
         foreach (var character in initial.Characters ?? [])
-            CharactersPage.Characters.Add(new EditorCharacter(character));
+        {
+            var entry = new EditorCharacter(character);
+            LoadCachedCharacterPreview(library, card.Game.Id, entry);
+            CharactersPage.Characters.Add(entry);
+        }
         CharactersPage.CharacterList.SelectedIndex = CharactersPage.Characters.Count == 0 ? -1 : 0;
 
-        Opened += (_, _) => _imageLoad = LoadImagesAsync(async () =>
+        Opened += (_, _) =>
         {
-            var (sources, warning) = await library.ReadScraperSourcesAsync();
-            _imageLifetime.Token.ThrowIfCancellationRequested();
-            var options = sources.Select(source => new EditorSource(source)).ToArray();
-            MediaPage.ImageSource.ItemsSource = options;
-            var savedSource = sources.FirstOrDefault(source => source.Id == card.Game.ExternalSource)
-                ?? sources.FirstOrDefault(source => source.Id == "vndb" && card.Game.VndbId is not null);
-            MediaPage.ImageSource.SelectedItem = options.FirstOrDefault(option => option.Source == savedSource)
-                ?? options.FirstOrDefault();
-
-            AddImage(card.CoverPath, "当前封面");
-            AddImage(card.HeroPath, "当前主页横幅");
-            AddImage(initial.BackdropPath, "当前详情页背景");
-
-            bool loadedSourceCover = false;
-            if (savedSource is not null)
-            {
-                foreach (string url in coverUrls.Distinct())
-                    if (Uri.TryCreate(url, UriKind.Absolute, out var address))
-                        loadedSourceCover |= await DownloadImageAsync(savedSource, address, $"{savedSource.Name} · 封面") is not null;
-            }
-
-            foreach (var character in CharactersPage.Characters.ToArray())
-            {
-                if (character.Source.Image is not { } address)
-                    continue;
-                var scraper = address.IdnHost is "cdn.ymgal.games" or "store.ymgal.games"
-                    ? sources.FirstOrDefault(source => source.Id == YmgalScraper.SourceId)
-                    : savedSource ?? sources.FirstOrDefault(source => source.Id == "vndb");
-                if (scraper is not null)
-                    character.SourcePreviewPath = await DownloadImageAsync(scraper, address, $"{scraper.Name} · {character.Name}头像");
-            }
-
-            if (card.Game.VndbId is { } id)
-            {
-                var gallery = await library.ReadVndbArtworkAsync(card.Game.Id, id, card.Title).WaitAsync(_imageLifetime.Token);
-                foreach (string image in gallery.Images)
-                    AddImage(image, "VNDB · 游戏图片");
-            }
-
-            if (!loadedSourceCover && MediaPage.ImageSource.SelectedItem is EditorSource selected)
-                await SearchSourceAsync(selected.Source, card.Title);
-
-            if (warning is not null)
-                MediaPage.ImageStatus.Text = warning;
-        });
+            _sourceLoad = LoadEditorSourcesAsync(library, card);
+            _imageLoad = LoadLocalMediaAsync(library, card);
+        };
     }
 
-    internal async void SearchImages(object? sender, RoutedEventArgs e)
+    private async Task LoadEditorSourcesAsync(MainViewModel library, GameCard card)
     {
-        if (!_imageLoad.IsCompleted || MediaPage.ImageSource.SelectedItem is not EditorSource source
-            || string.IsNullOrWhiteSpace(MediaPage.ImageQuery.Text))
-            return;
-
-        _imageLoad = LoadImagesAsync(() => SearchSourceAsync(source.Source, MediaPage.ImageQuery.Text.Trim()));
-        await _imageLoad;
-    }
-
-    private async Task SearchSourceAsync(IMetadataScraper scraper, string query)
-    {
-        var found = await _editorLibrary!.SearchMetadataAsync(scraper, query, _imageLifetime, showActivity: false);
-        foreach (var game in found.Games.Take(8))
+        try
         {
-            if ((game.CoverOriginal ?? game.CoverThumbnail) is { } address)
-                await DownloadImageAsync(scraper, address, $"{scraper.Name} · {game.Title}");
+            var (sources, _) = await library.ReadScraperSourcesAsync();
+            if (_imageLifetime.IsCancellationRequested)
+                return;
+
+            _mediaSources = sources;
+            var roleSources = sources.OfType<IMetadataScraperWithDetails>().Select(source => new EditorSource(source)).ToArray();
+            CharactersPage.CharacterSource.ItemsSource = roleSources;
+            CharactersPage.CharacterSource.SelectedItem = roleSources.FirstOrDefault(option => option.Source.Id == card.Game.ExternalSource)
+                ?? roleSources.FirstOrDefault(option => option.Source.Id == YmgalScraper.SourceId)
+                ?? roleSources.FirstOrDefault();
+            if (roleSources.Length == 0)
+                SetCharacterFetchStatus("没有启用支持角色信息的刮削器。");
+        }
+        catch (Exception error)
+        {
+            if (!_imageLifetime.IsCancellationRequested)
+                ReportError(error.Message);
         }
     }
 
-    private async Task LoadImagesAsync(Func<Task> load)
+    internal void FetchCharacters()
     {
-        MediaPage.ImageStatus.Text = "正在加载图片…";
+        if (_saving || !_characterLoad.IsCompleted || _editorLibrary is not { } library || _editedGame is not { } game
+            || CharactersPage.CharacterSource.SelectedItem is not EditorSource { Source: IMetadataScraperWithDetails source })
+            return;
+
+        bool needsYmgalId = source is YmgalScraper or MixedScraper;
+        string? sourceGameId = needsYmgalId ? _scraperIds.YmgalId : game.ExternalSource == source.Id ? game.ExternalId : null;
+        if (string.IsNullOrWhiteSpace(sourceGameId))
+        {
+            string sourceName = needsYmgalId ? "月幕Gal" : source.Name;
+            SetCharacterFetchStatus($"缺少 {sourceName} 游戏 ID。请先在「信息」页从刮削源导入这款游戏的资料。");
+            return;
+        }
+
+        var metadata = source is MixedScraper
+            ? new ScrapedGame(source.Id, $"{YmgalScraper.SourceId}:{sourceGameId}", game.Title,
+                Details: new ScrapedGameDetails(YmgalId: sourceGameId))
+            : new ScrapedGame(source.Id, sourceGameId, game.Title);
+        _characterLoad = FetchCharactersAsync(library, game.Id, new ScraperSearchRow(source, metadata));
+    }
+
+    private async Task FetchCharactersAsync(MainViewModel library, string gameId, ScraperSearchRow row)
+    {
+        CharactersPage.CharacterFetchPanel.IsEnabled = SaveButton.IsEnabled = false;
+        SetCharacterFetchStatus($"正在从 {row.Scraper.Name} 获取角色信息…");
         try
         {
-            await load();
-            if (MediaPage.ImageStatus.Text == "正在加载图片…")
-                MediaPage.ImageStatus.Text = _images.Count == 0 ? "暂无候选图片，可换来源搜索或从本地选择。" : $"可选图片 {_images.Count} 张";
+            var details = await library.ReadScraperDetailsAsync(row, _imageLifetime, showActivity: false);
+            _imageLifetime.Token.ThrowIfCancellationRequested();
+            if (details.Details?.Characters is not { Length: > 0 } characters)
+            {
+                SetCharacterFetchStatus($"{row.Scraper.Name} 的这条游戏档案没有角色信息。");
+                return;
+            }
+
+            var imported = characters.Select(MergeCharacter).Distinct().ToArray();
+            AddScraperIds(ScraperGameIds.From(details));
+            if (CharactersPage.CharacterList.SelectedItem is null)
+                CharactersPage.CharacterList.SelectedIndex = 0;
+
+            foreach (var character in imported)
+                LoadCachedCharacterPreview(library, gameId, character);
+
+            bool missingImage = imported.Any(character => character.Source.Image is not null && character.PreviewPath is null);
+            SetCharacterFetchStatus(missingImage
+                ? $"已获取 {imported.Length} 名角色，部分头像尚无本地文件。点击保存写入游戏库。"
+                : $"已获取 {imported.Length} 名角色。点击保存写入游戏库。");
         }
         catch (OperationCanceledException) when (_imageLifetime.IsCancellationRequested)
         {
         }
         catch (Exception error)
         {
-            MediaPage.ImageStatus.Text = $"部分图片加载失败。{error.Message}";
+            if (!_imageLifetime.IsCancellationRequested)
+                SetCharacterFetchStatus($"无法获取角色信息。{error.Message}");
         }
-    }
-
-    private async Task<string?> DownloadImageAsync(IMetadataScraper scraper, Uri address, string label)
-    {
-        try
+        finally
         {
-            var bytes = await _editorLibrary!.DownloadScraperImageAsync(scraper, address, original: true,
-                _imageLifetime, showActivity: false);
-            using var preview = await ScraperCover.DecodeAsync(bytes, 160, _imageLifetime.Token);
-            _imageDownloads ??= Directory.CreateTempSubdirectory("GalManager-Editor-");
-            string path = Path.Combine(_imageDownloads.FullName, $"{Guid.NewGuid():N}.img");
-            await File.WriteAllBytesAsync(path, bytes, _imageLifetime.Token);
-            AddImage(path, label);
-            return path;
-        }
-        catch (Exception error) when (!_imageLifetime.IsCancellationRequested &&
-                                      error is HttpRequestException or IOException or ArgumentException
-                                          or InvalidOperationException or NotSupportedException or OperationCanceledException)
-        {
-            MediaPage.ImageStatus.Text = $"无法加载部分图片，可继续选择已加载的图片。{error.Message}";
-            return null;
+            if (!_imageLifetime.IsCancellationRequested)
+                CharactersPage.CharacterFetchPanel.IsEnabled = SaveButton.IsEnabled = true;
         }
     }
 
-    private void AddImage(string? path, string label)
+    private EditorCharacter MergeCharacter(GameCharacter incoming)
     {
-        if (path is not null && !_images.Any(image => image.Path == path))
-            _images.Add(new EditorImage(path, label));
-    }
-
-    internal void UseImage(object? sender, RoutedEventArgs e)
-    {
-        if (MediaPage.ImageChoices.SelectedItem is not EditorImage image)
-            return;
-        switch (MediaPage.ImageTarget.SelectedIndex)
+        var names = GameNames.Keys(incoming.Name);
+        var existing = CharactersPage.Characters.FirstOrDefault(character => incoming.Id is { } id && character.Source.Id == id)
+            ?? CharactersPage.Characters.FirstOrDefault(character => (incoming.Id is null || character.Source.Id is null)
+                && GameNames.Keys(character.Name, character.Source.Name).Overlaps(names));
+        if (existing is not null)
         {
-            case 0: MediaPage.CoverPath.Text = image.Path; break;
-            case 1: MediaPage.BannerPath.Text = image.Path; break;
-            case 2: MediaPage.BackdropPath.Text = image.Path; break;
-            case 3 when CharactersPage.CharacterList.SelectedItem is EditorCharacter character:
-                character.ImagePath = image.Path;
-                break;
-            case 3: MediaPage.ImageStatus.Text = "请先选择要更换头像的角色。"; break;
+            existing.ApplyScrapedDetails(incoming);
+            return existing;
         }
+
+        var character = new EditorCharacter(incoming);
+        CharactersPage.Characters.Add(character);
+        return character;
     }
 
-    internal async void ChooseBackdrop(object? sender, RoutedEventArgs e) =>
-        await ChooseImageAsync(MediaPage.BackdropPath, "选择详情页背景");
+    private static void LoadCachedCharacterPreview(MainViewModel library, string gameId, EditorCharacter character) =>
+        character.CachedPortraitPath = library.FindCachedCharacterPortraitPath(gameId, character.Source.Image);
 
-    internal async void ChooseOpeningVideo(object? sender, RoutedEventArgs e) => await PickAsync(async () =>
+    private void SetCharacterFetchStatus(string message)
+    {
+        CharactersPage.CharacterFetchStatus.Text = message;
+        CharactersPage.CharacterFetchStatus.IsVisible = true;
+    }
+
+    internal Task ChooseOpeningVideoAsync() => PickAsync(async () =>
     {
         FilePickerFileType video = new("片头视频") { Patterns = ["*.mp4", "*.webm", "*.ts"] };
         if (await StorageProvider.PickLocalFileAsync("选择片头视频", [video]) is { } path)
-            MediaPage.OpeningVideoPath.Text = path;
+            MediaPage.ShowOpeningVideo(path, canClear: true);
     });
 
     internal Task ChooseCharacterImageAsync(EditorCharacter character) => PickAsync(async () =>
@@ -195,20 +186,31 @@ public partial class GameEditorWindow
         var characters = CharactersPage.Characters.Select(character => character.Read()).ToArray();
         return new GamePresentation(
             BasicPage.DescriptionText.Text == _initialPresentation.Description ? _storedPresentation.Description : BasicPage.DescriptionText.Text ?? "",
-            _scrapedHomeDetails is { } homeDetails && homeDetails != _initialPresentation.HomeDetails
-                ? homeDetails
-                : _storedPresentation.HomeDetails,
-            MediaPage.BackdropPath.Text == _initialPresentation.BackdropPath ? _storedPresentation.BackdropPath : MediaPage.BackdropPath.Text,
-            MediaPage.OpeningVideoPath.Text == _initialPresentation.OpeningVideoPath ? _storedPresentation.OpeningVideoPath : MediaPage.OpeningVideoPath.Text,
-            characters.SequenceEqual(_initialPresentation.Characters ?? []) ? _storedPresentation.Characters : characters);
+            _storedPresentation.HomeDetails,
+            _legacyBackdrop == _initialPresentation.BackdropPath ? _storedPresentation.BackdropPath : _legacyBackdrop,
+            MediaPage.OpeningVideoPath == _initialPresentation.OpeningVideoPath ? _storedPresentation.OpeningVideoPath : MediaPage.OpeningVideoPath,
+            characters.SequenceEqual(_initialPresentation.Characters ?? []) ? _storedPresentation.Characters : characters,
+            _addedBackdrops.SequenceEqual(_initialPresentation.AdditionalBackdropPaths ?? [])
+                ? _storedPresentation.AdditionalBackdropPaths
+                : _addedBackdrops.Count == 0 ? null : _addedBackdrops.ToArray(),
+            _excludedVndbBackdrops.Count == 0 ? null : _excludedVndbBackdrops.ToArray(),
+            _hideBannerBackdrop);
     }
 
     protected override async void OnClosed(EventArgs e)
     {
         _imageLifetime.Cancel();
         base.OnClosed(e);
-        await _imageLoad;
+        await Task.WhenAll(_imageLoad, _sourceLoad, _characterLoad);
         _imageLifetime.Dispose();
+        try
+        {
+            await _stagedImage;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            // The image picker reports write failures before the editor closes.
+        }
         try
         {
             _imageDownloads?.Delete(recursive: true);
@@ -225,18 +227,16 @@ public partial class GameEditorWindow
     }
 }
 
-public sealed record EditorImage(string Path, string Label);
-
 public sealed partial class EditorCharacter : ObservableObject
 {
-    internal GameCharacter Source { get; }
+    internal GameCharacter Source { get; private set; }
 
     internal EditorCharacter(GameCharacter source)
     {
         Source = source;
         Name = source.Name;
         VoiceActor = source.VoiceActor;
-        ImagePath = source.LocalImagePath;
+        ImagePath = File.Exists(source.LocalImagePath) ? source.LocalImagePath : null;
     }
 
     [ObservableProperty] public partial string Name { get; set; }
@@ -244,14 +244,38 @@ public sealed partial class EditorCharacter : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewPath))]
     public partial string? ImagePath { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewPath))]
-    public partial string? SourcePreviewPath { get; set; }
+    public partial string? CachedPortraitPath { get; set; }
 
-    public string? PreviewPath => string.IsNullOrWhiteSpace(ImagePath) ? SourcePreviewPath : ImagePath;
+    public string? PreviewPath
+    {
+        get => string.IsNullOrWhiteSpace(ImagePath) ? CachedPortraitPath : ImagePath;
+        set
+        {
+            // 自动显示缓存图时保留原头像设置，只有手动改动才记录覆盖。
+            if (value != PreviewPath)
+                ImagePath = value ?? "";
+        }
+    }
+
+    internal void ApplyScrapedDetails(GameCharacter character)
+    {
+        if (string.IsNullOrWhiteSpace(VoiceActor))
+            VoiceActor = character.VoiceActor;
+
+        Source = Source with
+        {
+            Id = character.Id ?? Source.Id,
+            VoiceActorId = character.VoiceActorId ?? Source.VoiceActorId,
+            Position = character.Position ?? Source.Position,
+            Image = character.Image ?? Source.Image
+        };
+    }
 
     internal GameCharacter Read()
     {
         if (string.IsNullOrWhiteSpace(Name))
             throw new ArgumentException("请输入角色名。");
-        return Source with { Name = Name.Trim(), VoiceActor = VoiceActor?.Trim(), LocalImagePath = ImagePath };
+        string? path = ImagePath is null ? Source.LocalImagePath : string.IsNullOrWhiteSpace(ImagePath) ? null : ImagePath;
+        return Source with { Name = Name.Trim(), VoiceActor = VoiceActor?.Trim(), LocalImagePath = path };
     }
 }

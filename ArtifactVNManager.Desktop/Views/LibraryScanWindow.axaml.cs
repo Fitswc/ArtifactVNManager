@@ -11,7 +11,7 @@ using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
 
-public partial class LibraryScanWindow : Window
+public partial class LibraryScanWindow : WorkWindow
 {
     private const string InitialSummary = "通过“浏览”选择文件夹后会自动扫描。";
     private readonly MainViewModel? _library;
@@ -132,7 +132,7 @@ public partial class LibraryScanWindow : Window
             {
                 RequestedThemeVariant = ActualThemeVariant
             };
-            await dialog.ShowNextStepAsync(this, () => dialog.ImportResult is null);
+            await ShowNextStepAsync(dialog, () => dialog.ImportResult is null);
             ImportResult = dialog.ImportResult;
         }
         catch (Exception error)
@@ -171,12 +171,7 @@ public partial class LibraryScanWindow : Window
 
     private void Cancel(object? sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
-    {
-        if (_matching)
-            e.Cancel = true;
-        base.OnClosing(e);
-    }
+    internal override bool PreventsClosing => _matching;
 
     protected override void OnClosed(EventArgs e)
     {

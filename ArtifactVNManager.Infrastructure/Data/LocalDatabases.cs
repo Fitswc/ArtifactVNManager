@@ -16,7 +16,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
 {
     public AppDataPaths Paths => paths;
 
-    public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library-v1.sql", "library-v2.sql");
+    public void InitializeLibrary() => Initialize(paths.LibraryDatabase, "library-v1.sql", "library-v2.sql", "library-v3.sql");
 
     public void InitializeTelemetry() => Initialize(paths.TelemetryDatabase, "telemetry-v1.sql");
 
@@ -88,7 +88,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         }
     }
 
-    private void Initialize(string path, string schemaResource, string? migration = null)
+    private void Initialize(string path, string schemaResource, params string[] migrations)
     {
         Directory.CreateDirectory(paths.DataDirectory);
         var connectionString = new SqliteConnectionStringBuilder
@@ -114,17 +114,13 @@ public sealed class LocalDatabases(AppDataPaths paths)
             version = 1;
         }
 
-        switch (version)
+        if (version < 1 || version > migrations.Length + 1)
+            throw new InvalidDataException($"Unsupported database version for {Path.GetFileName(path)}.");
+
+        for (int migration = (int)version - 1; migration < migrations.Length; migration++)
         {
-            case 1 when migration is not null:
-                command.CommandText = ReadSql(migration);
-                command.ExecuteNonQuery();
-                break;
-            case 1:
-            case 2 when migration is not null:
-                break;
-            default:
-                throw new InvalidDataException($"Unsupported database version for {Path.GetFileName(path)}.");
+            command.CommandText = ReadSql(migrations[migration]);
+            command.ExecuteNonQuery();
         }
         transaction.Commit();
     }

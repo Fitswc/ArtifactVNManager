@@ -117,7 +117,7 @@ public partial class LibraryView : UserControl
     private async void ScanLibrary(object? sender, RoutedEventArgs e) => await Owner.RunLibraryActionAsync(async viewModel =>
     {
         var dialog = new LibraryScanWindow(viewModel) { RequestedThemeVariant = Owner.ActualThemeVariant };
-        await dialog.ShowOwnedAsync(Owner);
+        await dialog.ShowAsync(Owner);
         if (dialog.ImportResult is not { } result)
             return;
         if (result.Ids.Count != 0)

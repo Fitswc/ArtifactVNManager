@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -10,6 +11,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
+using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -75,6 +77,7 @@ public partial class GameDetailsView : UserControl
         _backdropCard = card;
         _backdropRequest?.Cancel();
         _backdropRequest = null;
+        DetailBanner.FilePath = null;
         SetBackdrop(null);
         if (model is not null && card is not null)
             _ = LoadBackdropAsync(model.Library, card);
@@ -87,8 +90,14 @@ public partial class GameDetailsView : UserControl
         try
         {
             string gameId = card.Game.Id;
-            if (await library.ReadEditedBackdropAsync(gameId) is { } custom
-                && await Task.Run(() => LocalArtwork.Decode(custom, 1600), request.Token) is { } edited)
+            var presentation = await library.ReadEditedBackdropsAsync(gameId);
+            request.Token.ThrowIfCancellationRequested();
+            if (!presentation.HideBannerBackdrop)
+                DetailBanner.FilePath = card.HeroPath;
+            var added = presentation.AdditionalBackdropPaths ?? [];
+            var token = request.Token;
+            var edited = await Task.Run(() => DecodeCustomBackdrop(presentation.BackdropPath, added, token), token);
+            if (edited is not null)
             {
                 if (request.IsCancellationRequested)
                     edited.Dispose();
@@ -96,15 +105,16 @@ public partial class GameDetailsView : UserControl
                     SetBackdrop(edited);
                 return;
             }
-            if (request.IsCancellationRequested || card.Game.VndbId is not { } vndbId)
-                return;
-            var local = await library.ReadLocalVndbArtworkAsync(gameId, vndbId, request.Token);
-            var image = await DecodeRandomArtworkAsync(local.Images, request.Token);
+            token.ThrowIfCancellationRequested();
+            string? vndbId = card.Game.VndbId;
+            var local = vndbId is null ? [] : (await library.ReadLocalVndbArtworkAsync(gameId, vndbId, token)).Images;
+            var image = await Task.Run(() => DecodeRandomArtwork(added, local, token), token);
             bool loadedLocally = image is not null;
-            if (!loadedLocally)
+            if (!loadedLocally && vndbId is not null)
             {
-                var downloaded = await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title).WaitAsync(request.Token);
-                image = await DecodeRandomArtworkAsync(downloaded.Images, request.Token);
+                await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title).WaitAsync(token);
+                var downloaded = await library.ReadLocalVndbArtworkAsync(gameId, vndbId, token);
+                image = await Task.Run(() => DecodeRandomArtwork([], downloaded.Images, token), token);
             }
             if (request.IsCancellationRequested)
             {
@@ -113,7 +123,7 @@ public partial class GameDetailsView : UserControl
             }
 
             SetBackdrop(image);
-            if (loadedLocally)
+            if (loadedLocally && vndbId is not null)
                 await library.ReadVndbArtworkAsync(gameId, vndbId, card.Title);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -136,18 +146,51 @@ public partial class GameDetailsView : UserControl
         }
     }
 
-    private static Task<Bitmap?> DecodeRandomArtworkAsync(string[] paths, CancellationToken token) => Task.Run(() =>
+    private static Bitmap? DecodeCustomBackdrop(string? path, string[] added, CancellationToken token)
     {
-        Random.Shared.Shuffle(paths);
-        foreach (string path in paths)
+        if (path is null || LocalArtwork.Decode(path, 1600) is not { } original)
+            return null;
+
+        try
+        {
+            // Existing custom backdrops keep precedence over the automatic VNDB gallery.
+            var candidates = added.Append(path).Distinct(LocalGameScanner.PathComparer).ToArray();
+            Random.Shared.Shuffle(candidates);
+            foreach (string candidate in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                if (LocalGameScanner.PathComparer.Equals(candidate, path))
+                    break;
+                if (LocalArtwork.Decode(candidate, 1600) is not { } image)
+                    continue;
+                original.Dispose();
+                return image;
+            }
+
+            return original;
+        }
+        catch
+        {
+            original.Dispose();
+            throw;
+        }
+    }
+
+    private static Bitmap? DecodeRandomArtwork(string[] custom, string[] cached, CancellationToken token)
+    {
+        var candidates = custom.Select(path => (Path: path, LandscapeOnly: false))
+            .Concat(cached.Select(path => (Path: path, LandscapeOnly: true)))
+            .DistinctBy(candidate => candidate.Path, LocalGameScanner.PathComparer).ToArray();
+        Random.Shared.Shuffle(candidates);
+        foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
-            if (LocalArtwork.Decode(path, 1600, landscapeOnly: true) is { } bitmap)
+            if (LocalArtwork.Decode(candidate.Path, 1600, candidate.LandscapeOnly) is { } bitmap)
                 return bitmap;
         }
 
         return null;
-    }, token);
+    }
 
     private void SetBackdrop(Bitmap? image)
     {

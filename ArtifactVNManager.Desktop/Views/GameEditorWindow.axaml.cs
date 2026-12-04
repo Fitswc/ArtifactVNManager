@@ -12,13 +12,14 @@ using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
 
-public partial class GameEditorWindow : Window
+public partial class GameEditorWindow : WorkWindow
 {
-    private readonly Func<GameDraft, GamePresentation, Task>? _save;
+    private readonly Func<GameDraft, GamePresentation, ScraperGameIds, Task>? _save;
     private readonly string? _metadataLanguage;
     private readonly string? _originalDirectory;
     private readonly string? _originalExecutable;
     private double? _displayedRating;
+    private ScraperGameIds _scraperIds;
     private bool _saving;
     internal bool Saved { get; private set; }
 
@@ -32,8 +33,8 @@ public partial class GameEditorWindow : Window
     }
 
     internal GameEditorWindow(string title, GameDraft initial, bool local, MainViewModel library, GameCard card,
-        GamePresentation stored, GamePresentation presentation, string[] coverUrls,
-        Func<GameDraft, GamePresentation, Task> save) : this()
+        GamePresentation stored, GamePresentation presentation, ScraperGameIds scraperIds,
+        Func<GameDraft, GamePresentation, ScraperGameIds, Task> save) : this()
     {
         Title = title;
         _save = save;
@@ -45,15 +46,16 @@ public partial class GameEditorWindow : Window
         BasicPage.TranslatedTitle.Text = initial.TranslatedTitle;
         BasicPage.Developer.Text = initial.Developer;
         BasicPage.ReleaseDate.Text = initial.ReleaseDate;
+        AddScraperIds(scraperIds);
         DisplayRating(initial.Rating);
         BasicPage.Rating.LostFocus += (_, _) =>
         {
             if (TryReadRating(out double? rating) && rating is null or >= 0 and <= 10)
                 DisplayRating(rating);
         };
-        MediaPage.CoverPath.Text = initial.CoverPath;
-        MediaPage.BannerPath.Text = initial.BannerPath;
-        InitializePresentation(library, card, stored, presentation, coverUrls);
+        MediaPage.CoverPath = initial.CoverPath;
+        SetBanner(initial.BannerPath);
+        InitializePresentation(library, card, stored, presentation);
         LocalPage.LinkLocalGame.IsChecked = local;
         LocalPage.ChooseBundleButton.IsVisible = OperatingSystem.IsMacOS();
         LocalPage.InstallDirectory.Text = initial.InstallDirectory;
@@ -87,7 +89,7 @@ public partial class GameEditorWindow : Window
         Form.IsEnabled = CancelButton.IsEnabled = SaveButton.IsEnabled = false;
         try
         {
-            await _save(ReadForm(), ReadPresentation());
+            await _save(ReadForm(), ReadPresentation(), _scraperIds);
         }
         catch (Exception error)
         {
@@ -115,7 +117,7 @@ public partial class GameEditorWindow : Window
             UpdateDefaultDirectory(LocalPage.ExecutablePath.Text);
 
         return new GameDraft(BasicPage.GameTitle.Text ?? "", BasicPage.OriginalTitle.Text, BasicPage.TranslatedTitle.Text, BasicPage.Developer.Text,
-            BasicPage.ReleaseDate.Text, rating, MediaPage.CoverPath.Text, MediaPage.BannerPath.Text,
+            BasicPage.ReleaseDate.Text, rating, MediaPage.CoverPath, _bannerPath,
             local ? LocalPage.InstallDirectory.Text : null, local ? LocalPage.ExecutablePath.Text : null,
             local ? LocalPage.LaunchArguments.Text : null, ((PlayState)BasicPage.PlayStatus.SelectedItem!).Id,
             LocalPage.WalkthroughPath.Text, LocalPage.MonitoredProcess.Text, _metadataLanguage);
@@ -156,12 +158,26 @@ public partial class GameEditorWindow : Window
         {
             RequestedThemeVariant = ActualThemeVariant
         };
-        var selected = await dialog.ShowDialog<ScrapedTextField[]?>(this);
+        var selected = await dialog.ShowDialog<ScrapedTextSelection?>(this);
         if (selected is null)
             return;
 
-        foreach (var field in selected)
+        foreach (var field in selected.Fields)
             field.Apply(field.Value);
+        AddScraperIds(ScraperGameIds.From(selected.Metadata));
+    }
+
+    private void AddScraperIds(ScraperGameIds ids)
+    {
+        _scraperIds = _scraperIds.WithFallback(ids);
+        (string Source, string? Id)[] entries =
+        [
+            ("VNDB", _scraperIds.VndbId),
+            ("月幕Gal", _scraperIds.YmgalId),
+            ("Bangumi", _scraperIds.BangumiId)
+        ];
+        BasicPage.ScraperIds.Text = string.Join(" ; ", entries.Where(entry => entry.Id is not null)
+            .Select(entry => $"<{entry.Source}: {entry.Id}>"));
     }
 
     private IEnumerable<ScrapedTextField> ScrapedFields(ScrapedGame metadata)
@@ -187,20 +203,7 @@ public partial class GameEditorWindow : Window
             yield break;
 
         yield return new ScrapedTextField("详情页描述", metadata.Description, text => BasicPage.DescriptionText.Text = text);
-        yield return new ScrapedTextField("主页展示文字", metadata.Description, text => _scrapedHomeDetails = text);
     }
-
-    internal async void ChooseCover(object? sender, RoutedEventArgs e) =>
-        await ChooseImageAsync(MediaPage.CoverPath, "选择封面");
-
-    internal async void ChooseBanner(object? sender, RoutedEventArgs e) =>
-        await ChooseImageAsync(MediaPage.BannerPath, "选择横幅");
-
-    private Task ChooseImageAsync(TextBox field, string title) => PickAsync(async () =>
-    {
-        if (await StorageProvider.PickLocalFileAsync(title, [FilePickerFileTypes.ImageAll]) is { } path)
-            field.Text = await ValidateLocalImageAsync(path);
-    });
 
     private static async Task<string> ValidateLocalImageAsync(string path)
     {
@@ -284,10 +287,5 @@ public partial class GameEditorWindow : Window
 
     private void Cancel(object? sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
-    {
-        if (_saving)
-            e.Cancel = true;
-        base.OnClosing(e);
-    }
+    internal override bool PreventsClosing => _saving;
 }

@@ -19,7 +19,7 @@ using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
 
-public partial class BatchMetadataWindow : Window
+public partial class BatchMetadataWindow : WorkWindow
 {
     private const int CoverCacheBudget = 32 * 1024 * 1024;
     private const int MaxParallelThumbnailDetails = 3;
@@ -431,7 +431,7 @@ public partial class BatchMetadataWindow : Window
             if (_library.HomeOpeningVideoEnabled)
             {
                 var picker = new AddGameWindow(_library, _rows) { RequestedThemeVariant = ActualThemeVariant };
-                await picker.ShowNextStepAsync(this);
+                await ShowNextStepAsync(picker);
                 token.ThrowIfCancellationRequested();
                 openingVideos = picker.BatchOpeningVideoChoices;
                 if (openingVideos is null)
@@ -556,12 +556,7 @@ public partial class BatchMetadataWindow : Window
 
     private void Back(object? sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
-    {
-        if (_committing)
-            e.Cancel = true;
-        base.OnClosing(e);
-    }
+    internal override bool PreventsClosing => _committing;
 
     protected override void OnClosed(EventArgs e)
     {

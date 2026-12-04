@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -11,6 +13,7 @@ namespace ArtifactVNManager.Views;
 
 public partial class MainWindow : Window
 {
+    private readonly List<WorkWindow> _workWindows = [];
     private HomeView? _homeView;
     private LibraryView? _libraryView;
     private SettingsView? _settingsView;
@@ -52,7 +55,7 @@ public partial class MainWindow : Window
         {
             RequestedThemeVariant = ActualThemeVariant
         };
-        await dialog.ShowOwnedAsync(this);
+        await dialog.ShowAsync(this);
         if (dialog.SavedGameId is { } id)
             await viewModel.RefreshLibraryAsync(target is null ? id : null, revealAddedGame: target is null);
     });
@@ -60,13 +63,13 @@ public partial class MainWindow : Window
     internal Task EditGameAsync(GameCard card) => RunLibraryActionAsync(async viewModel =>
     {
         string id = card.Game.Id;
-        var (original, form, storedPresentation, presentation, coverUrls) = await viewModel.ReadGameForEditAsync(id);
+        var (original, form, storedPresentation, presentation, scraperIds) = await viewModel.ReadGameForEditAsync(card.Game);
         bool local = !string.IsNullOrWhiteSpace(original.InstallDirectory) || !string.IsNullOrWhiteSpace(original.ExecutablePath);
         var dialog = new GameEditorWindow("修改游戏信息", form, local, viewModel, card, storedPresentation,
-            presentation, coverUrls,
-            (game, editedPresentation) => viewModel.UpdateGameAsync(id, original, form, game, storedPresentation, editedPresentation));
+            presentation, scraperIds,
+            (game, editedPresentation, editedIds) => viewModel.UpdateGameAsync(id, original, form, game, storedPresentation, editedPresentation, editedIds));
         dialog.RequestedThemeVariant = ActualThemeVariant;
-        await dialog.ShowOwnedAsync(this);
+        await dialog.ShowAsync(this);
         if (dialog.Saved)
         {
             _libraryView?.ExitLibraryBatch(viewModel);
@@ -89,6 +92,41 @@ public partial class MainWindow : Window
         }
     }
 
+    internal async Task ShowWorkWindowAsync(WorkWindow window)
+    {
+        if (PlatformImpl is null)
+        {
+            window.Close();
+            return;
+        }
+
+        _workWindows.Add(window);
+        try
+        {
+            await window.ShowUntilClosedAsync();
+        }
+        finally
+        {
+            _workWindows.Remove(window);
+        }
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_workWindows.Any(window => window.PreventsClosing))
+            e.Cancel = true;
+        if (e.Cancel)
+            return;
+
+        // Work windows have no native owner, so the app closes them explicitly.
+        foreach (var window in _workWindows.ToArray())
+        {
+            if (window.PlatformImpl is not null)
+                window.Close();
+        }
+    }
+
     internal async Task<bool> ConfirmRemovalAsync(string subject)
     {
         var cancel = new Button { Content = "取消", IsCancel = true, IsDefault = true };
@@ -100,6 +138,7 @@ public partial class MainWindow : Window
             Width = 440,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
+            CanMinimize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
             RequestedThemeVariant = ActualThemeVariant,
@@ -131,7 +170,7 @@ public partial class MainWindow : Window
             confirmed = true;
             dialog.Close();
         };
-        await dialog.ShowOwnedAsync(this);
+        await dialog.ShowUntilClosedAsync(this);
         return confirmed;
     }
 }

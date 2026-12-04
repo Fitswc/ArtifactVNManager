@@ -177,6 +177,15 @@ public sealed partial class MainViewModel
         }
     }
 
+    internal string? FindCachedCharacterPortraitPath(string gameId, Uri? address)
+    {
+        if (address is not { IsAbsoluteUri: true })
+            return null;
+
+        string path = CharacterPortraitPath(gameId, address);
+        return File.Exists(path) ? path : null;
+    }
+
     private string CharacterPortraitPath(string gameId, Uri address)
     {
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));

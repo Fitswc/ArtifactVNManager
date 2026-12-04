@@ -136,8 +136,8 @@ public partial class ScrapedTextWindow : Window
     private void Apply(object? sender, RoutedEventArgs e)
     {
         var selected = _fields.Where(field => field.Selected).ToArray();
-        if (selected.Length > 0)
-            Close(selected);
+        if (selected.Length > 0 && Results.SelectedItem is ScraperSearchRow row)
+            Close(new ScrapedTextSelection(row.Metadata, selected));
         else
             Status.Text = "请至少勾选一个字段。";
     }
@@ -150,6 +150,8 @@ public partial class ScrapedTextWindow : Window
         base.OnClosed(e);
     }
 }
+
+internal sealed record ScrapedTextSelection(ScrapedGame Metadata, ScrapedTextField[] Fields);
 
 public sealed class ScrapedTextField(string label, string value, Action<string> apply)
 {

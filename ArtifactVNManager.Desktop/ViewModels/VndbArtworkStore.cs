@@ -78,6 +78,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             return new LocalVndbArtwork([], null, IsComplete: true);
         var gallery = await scraper.GetSafeGalleryAsync(vndbId, cancellationToken).ConfigureAwait(false);
         bool incomplete = gallery.IsIncomplete;
+        var excluded = repository.ReadExcludedVndbBackdropKeys(gameId, folder);
 
         // Resolve the skip rules once so the notification can show a total before the first download.
         var pending = new List<PendingArtwork>();
@@ -85,6 +86,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         {
             var address = artwork.Original ?? artwork.Thumbnail;
             string key = ImageKey(address.AbsoluteUri);
+            if (excluded.Contains(key))
+                continue;
             string landscape = Path.Combine(folder, $"landscape-{key}.png");
             string other = Path.Combine(folder, $"artwork-{key}.png");
             string cover = Path.Combine(folder, $"cover-{key}.png");
@@ -95,7 +98,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                 {
                     string legacy = File.Exists(landscape) ? landscape : other;
                     if (File.Exists(legacy))
-                        File.Move(legacy, cover);
+                        repository.PublishVndbArtwork(gameId, folder, key, () => File.Move(legacy, cover));
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -106,7 +109,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             if (File.Exists(cover) || File.Exists(landscape) || File.Exists(other))
                 continue;
 
-            pending.Add(new(address, artwork.Original is not null, artwork.IsCover, landscape, other, cover));
+            pending.Add(new(key, address, artwork.Original is not null, artwork.IsCover, landscape, other, cover));
         }
 
         imageTotal?.Invoke(pending.Count);
@@ -124,8 +127,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
                 using var image = new Bitmap(stream);
                 string path = item.IsCover ? item.Cover
                     : image.PixelSize.Width > image.PixelSize.Height ? item.Landscape : item.Other;
-                await ArtworkCacheFile.WriteAsync(path, ArtworkCacheFile.EncodePng(bytes, image),
-                    cancellationToken).ConfigureAwait(false);
+                await ArtworkCacheFile.WriteAsync(path, ArtworkCacheFile.EncodePng(bytes, image), cancellationToken,
+                    publish => repository.PublishVndbArtwork(gameId, folder, item.Key, publish)).ConfigureAwait(false);
             }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException
                                               or ArgumentException or NotSupportedException
@@ -179,6 +182,7 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
         }
 
         var files = new List<string>();
+        var excluded = repository.ReadExcludedVndbBackdropKeys(gameId, folder);
         foreach (string path in Directory.EnumerateFiles(folder, "*.png").Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
@@ -186,7 +190,8 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
             int separator = name.IndexOf('-');
             if (separator < 0)
                 continue;
-            if (!name.StartsWith("cover-", StringComparison.Ordinal) && !coverKeys.Contains(name[(separator + 1)..]))
+            string key = name[(separator + 1)..];
+            if (!name.StartsWith("cover-", StringComparison.Ordinal) && !coverKeys.Contains(key) && !excluded.Contains(key))
                 files.Add(path);
         }
         string marker = Path.Combine(folder, HomeMarker);
@@ -202,4 +207,4 @@ internal sealed class VndbArtworkStore(GameRepository repository, VndbScraper sc
 
 internal sealed record LocalVndbArtwork(string[] Images, string? Home, bool IsComplete = false);
 
-internal sealed record PendingArtwork(Uri Address, bool Original, bool IsCover, string Landscape, string Other, string Cover);
+internal sealed record PendingArtwork(string Key, Uri Address, bool Original, bool IsCover, string Landscape, string Other, string Cover);

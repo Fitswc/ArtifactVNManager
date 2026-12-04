@@ -466,6 +466,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 return (preferences, ReadLibraryCards(shutdown));
             }, shutdown);
 
+            _ = CleanupDeletedBackdropsAsync(gameId: null);
             _settings = settings;
             GpuAccelerationEnabled = settings.GpuAccelerationEnabled;
             HomeOpeningVideoEnabled = settings.HomeOpeningVideoEnabled;
@@ -630,9 +631,11 @@ public sealed partial class MainViewModel : ViewModelBase
             _ = details.RefreshAsync(card);
     }
 
-    internal Task<(GameDraft Original, GameDraft Form, GamePresentation OriginalPresentation, GamePresentation Presentation, string[] CoverUrls)> ReadGameForEditAsync(string id) =>
+    internal Task<(GameDraft Original, GameDraft Form, GamePresentation OriginalPresentation, GamePresentation Presentation, ScraperGameIds ScraperIds)>
+        ReadGameForEditAsync(LibraryGame game) =>
         RunLibraryIoAsync("读取游戏信息", () =>
         {
+            string id = game.Id;
             var original = _gameRepository.ReadForEdit(id);
             var form = original with
             {
@@ -641,19 +644,29 @@ public sealed partial class MainViewModel : ViewModelBase
             };
             var stored = _gameRepository.ReadPresentation(id);
             var (description, details) = _gameRepository.ReadScrapedDetails(id);
-            var presentation = stored with
+            var presentation = ResolveDetailBackdrops(stored) with
             {
                 Description = description,
-                HomeDetails = stored.HomeDetails ?? description,
-                BackdropPath = _gameRepository.ResolvePresentationPath(stored.BackdropPath),
                 OpeningVideoPath = _gameRepository.FindOpeningVideo(id),
                 Characters = details?.Characters ?? []
             };
-            return (original, form, stored, presentation, _gameRepository.ReadScrapedCoverUrls(id));
+            var scraperIds = ScraperGameIds.From(null, null, details)
+                .WithFallback(ScraperGameIds.From(game.ExternalSource, game.ExternalId, null))
+                .WithFallback(new ScraperGameIds(VndbId: game.VndbId));
+            return (original, form, stored, presentation, scraperIds);
         });
 
-    internal Task<string?> ReadEditedBackdropAsync(string id) =>
-        Task.Run(() => _gameRepository.ResolvePresentationPath(_gameRepository.ReadPresentation(id).BackdropPath), _shutdown);
+    internal Task<GamePresentation> ReadEditedBackdropsAsync(string id) =>
+        Task.Run(() => ResolveDetailBackdrops(_gameRepository.ReadPresentation(id)), _shutdown);
+
+    private GamePresentation ResolveDetailBackdrops(GamePresentation presentation) => presentation with
+    {
+        BackdropPath = _gameRepository.ResolvePresentationPath(presentation.BackdropPath),
+        AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
+            .Select(_gameRepository.ResolvePresentationPath).OfType<string>().ToArray(),
+        ExcludedVndbBackdropPaths = presentation.ExcludedVndbBackdropPaths?
+            .Select(_gameRepository.ResolvePresentationPath).OfType<string>().ToArray()
+    };
 
     internal Task<LocalGameScan> ScanGamesAsync(string root, CancellationTokenSource cancellation)
     {
@@ -1055,13 +1068,39 @@ public sealed partial class MainViewModel : ViewModelBase
         };
     }
 
-    internal Task UpdateGameAsync(string id, GameDraft original, GameDraft form, GameDraft game,
-        GamePresentation originalPresentation, GamePresentation presentation) =>
-        RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game with
+    internal async Task UpdateGameAsync(string id, GameDraft original, GameDraft form, GameDraft game,
+        GamePresentation originalPresentation, GamePresentation presentation, ScraperGameIds scraperIds)
+    {
+        await RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game with
         {
             CoverPath = (game.CoverPath ?? "") == (form.CoverPath ?? "") ? original.CoverPath : game.CoverPath,
             BannerPath = (game.BannerPath ?? "") == (form.BannerPath ?? "") ? original.BannerPath : game.BannerPath
-        }, originalPresentation, presentation));
+        }, originalPresentation, presentation, scraperIds));
+        _ = CleanupDeletedBackdropsAsync(id);
+    }
+
+    private async Task CleanupDeletedBackdropsAsync(string? gameId)
+    {
+        int[] retryDelays = [0, 150, 400, 2_000, 10_000, 30_000];
+        foreach (int delay in retryDelays)
+        {
+            try
+            {
+                if (delay != 0)
+                    await Task.Delay(delay, _shutdown);
+                if (await Task.Run(() => _gameRepository.CleanupDeferredBackdrops(gameId), _shutdown))
+                    return;
+            }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                Trace.TraceWarning($"暂时无法清理详情页背景。{error.Message}");
+            }
+        }
+    }
 
     internal Task SetGamePlayStatusAsync(string id, string status) => RunLibraryViewUpdateAsync(async () =>
     {

@@ -113,7 +113,7 @@
                                 <GradientStop Offset="0.96" Color="Transparent" />
                             </LinearGradientBrush>
                         </Panel.OpacityMask>
-                        <views:LocalArtwork FilePath="{Binding Card.HeroPath}" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
+                        <views:LocalArtwork x:Name="DetailBanner" Stretch="UniformToFill" DecodeWidth="1600" LandscapeOnly="True"
                                             RenderOptions.BitmapInterpolationMode="HighQuality" />
                         <Image x:Name="DetailBackdrop" Stretch="UniformToFill"
                                RenderOptions.BitmapInterpolationMode="HighQuality" />

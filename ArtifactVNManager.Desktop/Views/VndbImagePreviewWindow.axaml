@@ -3,7 +3,7 @@
         x:Class="ArtifactVNManager.Views.VndbImagePreviewWindow"
         Title="图片预览" Width="1020" Height="620" MinWidth="320" MinHeight="250"
         Classes="mica"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" CanMinimize="False">
     <Grid Margin="16" RowDefinitions="Auto,*" RowSpacing="12">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">

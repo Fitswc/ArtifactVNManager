@@ -40,6 +40,11 @@
                     <ComboBox x:Name="PlayStatus" HorizontalAlignment="Stretch" AutomationProperties.Name="游玩状态" />
                 </StackPanel>
             </Grid>
+            <StackPanel Spacing="4">
+                <TextBlock x:Name="ScraperIdsLabel" Text="刮削器游戏 ID" />
+                <TextBox x:Name="ScraperIds" IsReadOnly="True" PlaceholderText="暂无刮削器游戏 ID"
+                         TextWrapping="Wrap" AutomationProperties.LabeledBy="{Binding #ScraperIdsLabel}" />
+            </StackPanel>
             <TextBlock Text="展示文本" Classes="sectionTitle" />
             <TextBlock Text="详情页描述" />
             <TextBox x:Name="DescriptionText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="86"

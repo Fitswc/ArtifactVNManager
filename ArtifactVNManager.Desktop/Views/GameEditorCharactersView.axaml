@@ -3,11 +3,22 @@
              xmlns:views="using:ArtifactVNManager.Views"
              x:Class="ArtifactVNManager.Views.GameEditorCharactersView">
     <Grid RowDefinitions="Auto,*" RowSpacing="10" Margin="0,12,0,4">
-        <StackPanel Spacing="8" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,8,0">
-            <Button Content="添加角色" Click="AddCharacter" />
-            <Button Content="移除选中角色" Click="RemoveCharacter"
-                    IsEnabled="{Binding #CharacterList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="添加角色" Click="AddCharacter" />
+                <Button Content="移除选中角色" Click="RemoveCharacter"
+                        IsEnabled="{Binding #CharacterList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+            <StackPanel Grid.Row="0" Grid.Column="1" x:Name="CharacterFetchPanel" Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="CharacterSource" MinWidth="116" MaxWidth="164" PlaceholderText="刮削器"
+                          AutomationProperties.Name="角色刮削器" />
+                <Button Content="从刮削器获取角色信息" Click="FetchCharacters"
+                        IsEnabled="{Binding #CharacterSource.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+            <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" x:Name="CharacterFetchStatus"
+                       IsVisible="False" Margin="0,8,0,0" Classes="secondary" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Grid>
         <ListBox Grid.Row="1" x:Name="CharacterList" Background="Transparent" Padding="0" BorderThickness="0"
                  AutoScrollToSelectedItem="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  AutomationProperties.Name="角色列表">
@@ -40,12 +51,15 @@
                                 <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding VoiceActor, Mode=TwoWay}"
                                          AutomationProperties.LabeledBy="{Binding #VoiceActorLabel}" />
                             </Grid>
-                            <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto"
+                            <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto"
                                   ColumnSpacing="8">
-                                <TextBox Text="{Binding ImagePath, Mode=TwoWay}" PlaceholderText="角色头像路径"
+                                <TextBox Text="{Binding PreviewPath, Mode=TwoWay}" PlaceholderText="角色头像路径"
+                                         ToolTip.Tip="{Binding PreviewPath}"
                                          AutomationProperties.Name="角色头像路径" />
                                 <Button Grid.Column="1" Content="从本地选择…" Click="ChooseCharacterImage"
                                         AutomationProperties.Name="从本地选择角色头像" />
+                                <Button Grid.Column="2" Content="刮削图片…" Click="PickCharacterArtwork"
+                                        AutomationProperties.Name="从刮削源选择角色头像" />
                             </Grid>
                         </Grid>
                     </Border>

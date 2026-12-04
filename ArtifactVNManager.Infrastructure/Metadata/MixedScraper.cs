@@ -142,7 +142,12 @@ public sealed class MixedScraper(
     }
 
     public Task<byte[]> DownloadImageAsync(Uri address, bool original, CancellationToken cancellationToken) =>
-        (address.IdnHost is "lain.bgm.tv" or "api.bgm.tv" ? (IMetadataScraper)bangumi : vndb)
+        (address.IdnHost switch
+        {
+            "cdn.ymgal.games" or "store.ymgal.games" => (IMetadataScraper)ymgal,
+            "lain.bgm.tv" or "api.bgm.tv" => bangumi,
+            _ => vndb
+        })
         .DownloadImageAsync(address, original, cancellationToken);
 
     public async Task<ScrapedGame> FindMissingCoverAsync(ScrapedGame game, CancellationToken cancellationToken)

@@ -1,5 +1,8 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -12,6 +15,8 @@ internal sealed class HomeVideoPlayback : IDisposable
     private readonly LibVLC _library;
     private readonly MediaPlayer _player;
     private readonly object _frames = new();
+    private readonly int _thumbnailWidth;
+    private readonly TaskCompletionSource<CapturedFrame?>? _capture;
     private IntPtr _allocation;
     private IntPtr _pixels;
     private byte[]? _latestFrame;
@@ -20,17 +25,27 @@ internal sealed class HomeVideoPlayback : IDisposable
     private bool _newFrame;
     private volatile bool _hasDisplayedFrame;
 
-    public HomeVideoPlayback(bool muted)
+    public HomeVideoPlayback(bool muted) : this(muted, thumbnailWidth: 0)
     {
+    }
+
+    private HomeVideoPlayback(bool muted, int thumbnailWidth)
+    {
+        _thumbnailWidth = thumbnailWidth;
+        if (thumbnailWidth > 0)
+            _capture = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         LibVLCSharp.Shared.Core.Initialize();
         // Keep decoder buffers independent of the video output when playback is stopped early.
-        _library = new LibVLC("--no-video-title-show", "--no-avcodec-dr");
+        string[] options = ["--no-video-title-show", "--no-avcodec-dr"];
+        _library = new LibVLC(_capture is null ? options : [.. options, "--no-audio"]);
         try
         {
             _player = new MediaPlayer(_library);
             try
             {
-                SetMuted(muted);
+                if (_capture is null)
+                    SetMuted(muted);
                 _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
                 _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
                 _player.EndReached += OnFinished;
@@ -54,6 +69,37 @@ internal sealed class HomeVideoPlayback : IDisposable
 
     public bool HasDisplayedFrame => _hasDisplayedFrame;
 
+    internal static Task<Bitmap?> ReadThumbnailAsync(string path, int width, CancellationToken token) =>
+        Task.Run<Bitmap?>(async () =>
+        {
+            if (!File.Exists(path))
+                return null;
+
+            try
+            {
+                using var decoder = new HomeVideoPlayback(muted: true, thumbnailWidth: Math.Clamp(width, 1, 1280));
+                if (!decoder.Play(path) || await decoder._capture!.Task.WaitAsync(TimeSpan.FromSeconds(5), token) is not { } frame)
+                    return null;
+
+                token.ThrowIfCancellationRequested();
+                var bitmap = CreateBitmap(frame.Size);
+                try
+                {
+                    CopyPixels(bitmap, frame.Pixels, frame.Stride);
+                    return bitmap;
+                }
+                catch
+                {
+                    bitmap.Dispose();
+                    throw;
+                }
+            }
+            catch (Exception error) when (error is TimeoutException or VLCException or DllNotFoundException or BadImageFormatException)
+            {
+                return null;
+            }
+        }, token);
+
     public bool Play(string path)
     {
         using var media = new Media(_library, path, FromType.FromPath);
@@ -76,8 +122,17 @@ internal sealed class HomeVideoPlayback : IDisposable
 
     public void SetMuted(bool muted) => _player.Mute = muted;
 
-    private void OnFinished(object? sender, EventArgs args) => Finished?.Invoke(this, args);
-    private void OnFailed(object? sender, EventArgs args) => Failed?.Invoke(this, args);
+    private void OnFinished(object? sender, EventArgs args)
+    {
+        _capture?.TrySetResult(null);
+        Finished?.Invoke(this, args);
+    }
+
+    private void OnFailed(object? sender, EventArgs args)
+    {
+        _capture?.TrySetResult(null);
+        Failed?.Invoke(this, args);
+    }
 
     public bool TryCopyFrame(ref WriteableBitmap? bitmap)
     {
@@ -89,20 +144,26 @@ internal sealed class HomeVideoPlayback : IDisposable
             if (bitmap?.PixelSize != _size)
             {
                 bitmap?.Dispose();
-                bitmap = new WriteableBitmap(_size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+                bitmap = CreateBitmap(_size);
             }
 
-            using var target = bitmap.Lock();
-            var bytesPerRow = _size.Width * 4;
-            if (target.RowBytes == _stride)
-                Marshal.Copy(_latestFrame, 0, target.Address, _latestFrame.Length);
-            else
-                for (var line = 0; line < _size.Height; line++)
-                    Marshal.Copy(_latestFrame, line * _stride, target.Address + line * target.RowBytes, bytesPerRow);
-
+            CopyPixels(bitmap, _latestFrame, _stride);
             _newFrame = false;
             return true;
         }
+    }
+
+    private static WriteableBitmap CreateBitmap(PixelSize size) =>
+        new(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+
+    private static void CopyPixels(WriteableBitmap bitmap, byte[] pixels, int stride)
+    {
+        using var target = bitmap.Lock();
+        if (target.RowBytes == stride)
+            Marshal.Copy(pixels, 0, target.Address, pixels.Length);
+        else
+            for (int row = 0; row < bitmap.PixelSize.Height; row++)
+                Marshal.Copy(pixels, row * stride, target.Address + row * target.RowBytes, bitmap.PixelSize.Width * 4);
     }
 
     private uint ConfigureFrames(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitch,
@@ -113,9 +174,11 @@ internal sealed class HomeVideoPlayback : IDisposable
 
         // Direct3D surfaces need to keep their size during LibVLC's format negotiation.
         string inputChroma = Marshal.PtrToStringAnsi(chroma, 4);
+        int maxWidth = _capture is null ? 1280 : _thumbnailWidth;
+        int maxHeight = Math.Max(1, maxWidth * 9 / 16);
         double scale = inputChroma is "DX11" or "DX10" or "DXA9" or "DXA0"
             ? 1d
-            : Math.Min(1d, Math.Min(1280d / width, 720d / height));
+            : Math.Min(1d, Math.Min((double)maxWidth / width, (double)maxHeight / height));
         var pixelWidth = Math.Max(1, (int)Math.Round(width * scale));
         var pixelHeight = Math.Max(1, (int)Math.Round(height * scale));
         var stride = (pixelWidth * 4 + 31) & ~31;
@@ -160,8 +223,12 @@ internal sealed class HomeVideoPlayback : IDisposable
         {
             if (picture == _pixels && picture != IntPtr.Zero && _latestFrame is not null)
             {
+                if (_capture?.Task.IsCompleted == true)
+                    return;
+
                 // 原生缓冲区会被下一帧复用。把本帧复制到托管缓冲区供界面刷新读取。
                 Marshal.Copy(picture, _latestFrame, 0, _latestFrame.Length);
+                _capture?.TrySetResult(new CapturedFrame(_latestFrame, _size, _stride));
                 _newFrame = true;
                 _hasDisplayedFrame = true;
             }
@@ -192,4 +259,6 @@ internal sealed class HomeVideoPlayback : IDisposable
         lock (_frames)
             FreeFrames();
     }
+
+    private sealed record CapturedFrame(byte[] Pixels, PixelSize Size, int Stride);
 }
