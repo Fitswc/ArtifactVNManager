@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,21 +74,36 @@ public sealed class SteamStoreClient
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         request.CancelAfter(DownloadTimeout);
-        using var response = await _httpClient.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, request.Token)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is > MaxMovieBytes)
-            throw new InvalidDataException("Steam 宣传片超过大小上限。");
-
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
         string partial = destinationPath + ".part";
-        try
+
+        // Resume from a kept .part; the CDN supports Range, so a dropped connection no longer
+        // restarts the whole trailer. A stale partial that the server rejects is discarded once.
+        for (int attempt = 0; ; attempt++)
         {
+            long existing = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+            using var message = new HttpRequestMessage(HttpMethod.Get, address);
+            if (existing > 0)
+                message.Headers.Range = new RangeHeaderValue(existing, null);
+            using var response = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, request.Token)
+                .ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existing > 0 && attempt == 0)
+            {
+                File.Delete(partial);
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            long received = response.StatusCode == HttpStatusCode.PartialContent ? existing : 0;
+            if (response.Content.Headers.ContentLength is { } remaining && received + remaining > MaxMovieBytes)
+                throw new InvalidDataException("Steam 宣传片超过大小上限。");
+
             await using (var source = await response.Content.ReadAsStreamAsync(request.Token).ConfigureAwait(false))
-            await using (var target = File.Create(partial))
+            await using (var target = new FileStream(partial, received > 0 ? FileMode.Append : FileMode.Create,
+                             FileAccess.Write, FileShare.None))
             {
                 byte[] buffer = new byte[81920];
-                long received = 0;
                 int read;
                 while ((read = await source.ReadAsync(buffer.AsMemory(), request.Token).ConfigureAwait(false)) != 0)
                 {
@@ -96,12 +113,9 @@ public sealed class SteamStoreClient
                     await target.WriteAsync(buffer.AsMemory(0, read), request.Token).ConfigureAwait(false);
                 }
             }
+
             File.Move(partial, destinationPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(partial))
-                File.Delete(partial);
+            return;
         }
     }
 

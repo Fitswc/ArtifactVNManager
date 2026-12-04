@@ -35,17 +35,18 @@ internal static class OpeningVideoRecorder
         }
     }
 
+    private const long MaxTrailerBytes = 512L * 1024 * 1024;
+
     // Most Steam trailers are HLS now; fetching segments in parallel beats recording a real-time
-    // playback. Anything unexpected (encryption, no playlist) falls back to the recorder.
+    // playback. Anything unexpected (encryption, byte ranges, live playlists) falls back to the
+    // recorder instead of producing a broken file.
     private static async Task<bool> TryDownloadSegmentsAsync(Uri playlist, string destinationPath,
         IProgress<double> progress, CancellationToken cancellationToken, int segmentConcurrency)
     {
-        string directory = destinationPath + ".segments";
         try
         {
-            if (await DownloadSegmentsAsync(playlist, destinationPath, directory, progress, cancellationToken,
-                    Math.Clamp(segmentConcurrency, 1, 8)).ConfigureAwait(false))
-                return true;
+            return await DownloadSegmentsAsync(playlist, destinationPath, progress, cancellationToken,
+                Math.Clamp(segmentConcurrency, 1, 8)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -56,13 +57,12 @@ internal static class OpeningVideoRecorder
             // Fall back to recording; the caller reports the eventual failure.
         }
 
-        TryDeleteDirectory(directory);
         if (File.Exists(destinationPath))
             File.Delete(destinationPath);
         return false;
     }
 
-    private static async Task<bool> DownloadSegmentsAsync(Uri playlist, string destinationPath, string directory,
+    private static async Task<bool> DownloadSegmentsAsync(Uri playlist, string destinationPath,
         IProgress<double> progress, CancellationToken token, int segmentConcurrency)
     {
         Uri media = playlist;
@@ -75,42 +75,43 @@ internal static class OpeningVideoRecorder
             text = await Client.GetStringAsync(media, token).ConfigureAwait(false);
         }
 
-        if (text.Contains("#EXT-X-KEY", StringComparison.Ordinal))
+        if (text.Contains("#EXT-X-KEY", StringComparison.Ordinal)
+            || text.Contains("#EXT-X-BYTERANGE", StringComparison.Ordinal)
+            || text.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal)
+            || !text.Contains("#EXTINF", StringComparison.Ordinal)
+            || !text.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
             return false;
 
         var segments = Segments(text, media);
         if (segments.Count == 0)
             return false;
 
-        Directory.CreateDirectory(directory);
-        int completed = 0;
-        try
+        var buffers = new byte[segments.Count][];
+        long downloaded = 0;
+        long known = 0;
+        await Parallel.ForEachAsync(segments, new ParallelOptions
         {
-            await Parallel.ForEachAsync(segments, new ParallelOptions
-            {
-                MaxDegreeOfParallelism = segmentConcurrency,
-                CancellationToken = token
-            }, async (segment, request) =>
-            {
-                byte[] bytes = await Client.GetByteArrayAsync(segment.Address, request).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(Path.Combine(directory, $"{segment.Index:D5}.ts"), bytes, request)
-                    .ConfigureAwait(false);
-                progress.Report((double)Interlocked.Increment(ref completed) / segments.Count);
-            }).ConfigureAwait(false);
-
-            await using var output = File.Create(destinationPath);
-            for (int index = 0; index < segments.Count; index++)
-            {
-                await using var input = File.OpenRead(Path.Combine(directory, $"{index:D5}.ts"));
-                await input.CopyToAsync(output, token).ConfigureAwait(false);
-            }
-
-            return true;
-        }
-        finally
+            MaxDegreeOfParallelism = segmentConcurrency,
+            CancellationToken = token
+        }, async (segment, request) =>
         {
-            TryDeleteDirectory(directory);
-        }
+            using var response = await Client.GetAsync(segment.Address, HttpCompletionOption.ResponseHeadersRead, request)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            long? length = response.Content.Headers.ContentLength;
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(request).ConfigureAwait(false);
+            long total = Interlocked.Add(ref downloaded, bytes.Length);
+            if (total > MaxTrailerBytes)
+                throw new InvalidDataException("片头视频超过大小上限。");
+            Interlocked.Add(ref known, length ?? bytes.Length);
+            buffers[segment.Index] = bytes;
+            progress.Report((double)total / Math.Max(Interlocked.Read(ref known), total));
+        }).ConfigureAwait(false);
+
+        await using var output = File.Create(destinationPath);
+        foreach (byte[] bytes in buffers)
+            await output.WriteAsync(bytes, token).ConfigureAwait(false);
+        return true;
     }
 
     private static Uri? BestVariant(string text, Uri baseUri)
@@ -182,18 +183,6 @@ internal static class OpeningVideoRecorder
         start += "URI=\"".Length;
         int end = line.IndexOf('"', start);
         return end > start ? line[start..end] : null;
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-                Directory.Delete(path, recursive: true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-        }
     }
 
     private static async Task RecordStreamAsync(Uri playlist, string destinationPath, IProgress<double> progress,

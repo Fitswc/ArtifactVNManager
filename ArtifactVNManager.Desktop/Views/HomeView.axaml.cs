@@ -271,6 +271,7 @@ public partial class HomeView : UserControl
     private bool _buttonSlideActive;
     private bool _coverPressBusy;
     private int _featuredIndex = -1;
+    private object? _featuredSource;
     private readonly TranslateTransform _featureSlide = new();
 
     private async void StepFeaturedGame(object? sender, RoutedEventArgs e)
@@ -428,6 +429,14 @@ public partial class HomeView : UserControl
         QueueOpeningVideo();
 
         int index = FeaturedCovers.SelectedIndex;
+        // A rebuilt list resets the selection; the old index would pick a wrong slide direction.
+        if (!ReferenceEquals(FeaturedCovers.ItemsSource, _featuredSource))
+        {
+            _featuredSource = FeaturedCovers.ItemsSource;
+            _featuredIndex = index;
+            return;
+        }
+
         int previous = _featuredIndex;
         _featuredIndex = index;
         // Button slides and auto rotation animate themselves; this covers a direct cover click.
