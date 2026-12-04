@@ -56,7 +56,7 @@ public sealed partial class GameDetailsViewModel(
         return Task.WhenAll(LoadBackdropAsync(current, token), RefreshTextAsync(current, token));
     }
 
-    private async Task RefreshTextAsync(GameCard current, CancellationToken token)
+    internal async Task RefreshTextAsync(GameCard current, CancellationToken token)
     {
         int revision = ++_refreshRevision;
         RatingSources = null;

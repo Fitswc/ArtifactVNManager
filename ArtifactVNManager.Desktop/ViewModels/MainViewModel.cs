@@ -18,6 +18,7 @@ using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Core.Plugins;
 using ArtifactVNManager.Infrastructure.Data;
 using ArtifactVNManager.Infrastructure.Metadata;
+using ArtifactVNManager.Views;
 
 namespace ArtifactVNManager.ViewModels;
 
@@ -138,6 +139,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty] public partial GameCard? SelectedLibraryGame { get; set; }
 
+    partial void OnSelectedLibraryGameChanged(GameCard? value) => QueueDetailArtworkPrefetch(value);
+
     public GameDetailsViewModel? GameDetails => CurrentPage as GameDetailsViewModel;
 
     internal async Task OpenGameDetailsAsync(GameCard card, Func<GameCard, Task> edit, Func<GameCard, Task> search)
@@ -146,16 +149,18 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
 
         var details = new GameDetailsViewModel(this, card, edit, search, returnToHome: IsHome);
-        NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
-
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        // Start the backdrop before the page appears so the details view binds a ready image
+        // instead of starting the decode after the transition.
+        var backdrop = details.LoadBackdropAsync(card, request.Token);
+        NavigateTo(details.ReturnToHome ? _library : SelectedPage, details);
         _detailsNavigation = request;
         try
         {
-            // Give the content presenter and entrance priority over the initial details load.
+            // Give the content presenter and entrance priority over the text details load.
             await Dispatcher.Yield(DispatcherPriority.Background);
             if (!request.IsCancellationRequested)
-                await details.RefreshAsync(card, request.Token);
+                await Task.WhenAll(backdrop, details.RefreshTextAsync(card, request.Token));
         }
         finally
         {
@@ -293,6 +298,10 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private CancellationTokenSource? _featuredLoad;
     private CancellationTokenSource? _homeArtworkLoad;
+    private CancellationTokenSource? _backdropPrefetch;
+    private string? _prefetchedBackdropGameId;
+    private ArtworkCache.Lease? _prefetchedBanner;
+    private Bitmap? _prefetchedBackdrop;
 
     partial void OnSelectedGameChanged(GameCard? value)
     {
@@ -300,6 +309,7 @@ public sealed partial class MainViewModel : ViewModelBase
         _featuredOpeningVideo = value is null ? null : _gameRepository.FindOpeningVideo(value.Game.Id);
         FeaturedDescription = null;
         QueueHomeArtworkLoad();
+        QueueDetailArtworkPrefetch(value);
 
         var previous = _featuredLoad;
         _featuredLoad = null;
@@ -351,6 +361,82 @@ public sealed partial class MainViewModel : ViewModelBase
         var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
         _homeArtworkLoad = request;
         _ = LoadHomeArtworkAsync(card, vndbId, request);
+    }
+
+    // 选中卡片就开始解背景，转场结束前位图已就绪。
+    internal void QueueDetailArtworkPrefetch(GameCard? card)
+    {
+        var previous = _backdropPrefetch;
+        _backdropPrefetch = null;
+        previous?.Cancel();
+        DisposePrefetchedArtwork();
+
+        if (card is null || !IsReady || _shutdown.IsCancellationRequested)
+            return;
+
+        var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _backdropPrefetch = request;
+        _ = PrefetchDetailArtworkAsync(card, request);
+    }
+
+    private async Task PrefetchDetailArtworkAsync(GameCard card, CancellationTokenSource request)
+    {
+        try
+        {
+            var (banner, backdrop) = await GameDetailsViewModel.LoadArtworkAsync(this, card, request.Token);
+            if (request.IsCancellationRequested || !ReferenceEquals(_backdropPrefetch, request))
+            {
+                banner?.Dispose();
+                backdrop?.Dispose();
+                return;
+            }
+
+            _prefetchedBackdropGameId = card.Game.Id;
+            _prefetchedBanner = banner;
+            _prefetchedBackdrop = backdrop;
+        }
+        finally
+        {
+            if (ReferenceEquals(_backdropPrefetch, request))
+                _backdropPrefetch = null;
+            request.Dispose();
+        }
+    }
+
+    internal async Task<(ArtworkCache.Lease? Banner, Bitmap? Backdrop)> TakeDetailArtworkAsync(GameCard card,
+        CancellationToken token)
+    {
+        if (_prefetchedBackdropGameId == card.Game.Id)
+        {
+            var result = (_prefetchedBanner, _prefetchedBackdrop);
+            _prefetchedBanner = null;
+            _prefetchedBackdrop = null;
+            _prefetchedBackdropGameId = null;
+            return result;
+        }
+
+        // 预取还没结束或不是这张卡：停掉预取，按需加载，避免同一张图解码两次。
+        var pending = _backdropPrefetch;
+        _backdropPrefetch = null;
+        pending?.Cancel();
+        return await GameDetailsViewModel.LoadArtworkAsync(this, card, token);
+    }
+
+    internal void ReleaseDetailArtwork()
+    {
+        var pending = _backdropPrefetch;
+        _backdropPrefetch = null;
+        pending?.Cancel();
+        DisposePrefetchedArtwork();
+    }
+
+    private void DisposePrefetchedArtwork()
+    {
+        _prefetchedBanner?.Dispose();
+        _prefetchedBanner = null;
+        _prefetchedBackdrop?.Dispose();
+        _prefetchedBackdrop = null;
+        _prefetchedBackdropGameId = null;
     }
 
     private async Task LoadHomeArtworkAsync(GameCard card, string vndbId, CancellationTokenSource request)

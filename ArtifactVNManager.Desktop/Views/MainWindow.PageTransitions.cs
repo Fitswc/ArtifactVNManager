@@ -33,6 +33,7 @@ public partial class MainWindow
     protected override void OnClosed(EventArgs e)
     {
         _navigationModel?.GameDetails?.ReleaseBackdrop();
+        _navigationModel?.ReleaseDetailArtwork();
         ObserveNavigation(null);
         base.OnClosed(e);
     }
