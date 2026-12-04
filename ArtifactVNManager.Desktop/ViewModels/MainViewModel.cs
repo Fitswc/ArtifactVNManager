@@ -1636,6 +1636,15 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private async Task ResetDownloadSettingsAsync()
+    {
+        ImageDownloadConcurrencyInput = AppSettings.DefaultImageDownloadConcurrency;
+        VideoDownloadConcurrencyInput = AppSettings.DefaultVideoDownloadConcurrency;
+        await SaveDownloadSettingsAsync();
+        DownloadSettingsNotice = "已恢复默认下载设置。";
+    }
+
+    [RelayCommand]
     private void OpenScrapersConfig()
     {
         try
