@@ -18,6 +18,7 @@ public partial class GameEditorWindow : Window
     private readonly string? _metadataLanguage;
     private readonly string? _originalDirectory;
     private readonly string? _originalExecutable;
+    private double? _displayedRating;
     private bool _saving;
     internal bool Saved { get; private set; }
 
@@ -44,7 +45,12 @@ public partial class GameEditorWindow : Window
         BasicPage.TranslatedTitle.Text = initial.TranslatedTitle;
         BasicPage.Developer.Text = initial.Developer;
         BasicPage.ReleaseDate.Text = initial.ReleaseDate;
-        BasicPage.Rating.Text = initial.Rating?.ToString(CultureInfo.CurrentCulture);
+        DisplayRating(initial.Rating);
+        BasicPage.Rating.LostFocus += (_, _) =>
+        {
+            if (TryReadRating(out double? rating) && rating is null or >= 0 and <= 10)
+                DisplayRating(rating);
+        };
         MediaPage.CoverPath.Text = initial.CoverPath;
         MediaPage.BannerPath.Text = initial.BannerPath;
         InitializePresentation(library, card, stored, presentation, coverUrls);
@@ -99,13 +105,8 @@ public partial class GameEditorWindow : Window
 
     private GameDraft ReadForm()
     {
-        double? rating = null;
-        if (!string.IsNullOrWhiteSpace(BasicPage.Rating.Text))
-        {
-            if (!double.TryParse(BasicPage.Rating.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value))
-                throw new ArgumentException("请输入 0 到 10 之间的评分。");
-            rating = value;
-        }
+        if (!TryReadRating(out double? rating))
+            throw new ArgumentException("请输入 0 到 10 之间的评分。");
 
         bool local = LocalPage.LinkLocalGame.IsChecked == true;
         if (local && string.IsNullOrWhiteSpace(LocalPage.ExecutablePath.Text) && string.IsNullOrWhiteSpace(LocalPage.InstallDirectory.Text))
@@ -118,6 +119,32 @@ public partial class GameEditorWindow : Window
             local ? LocalPage.InstallDirectory.Text : null, local ? LocalPage.ExecutablePath.Text : null,
             local ? LocalPage.LaunchArguments.Text : null, ((PlayState)BasicPage.PlayStatus.SelectedItem!).Id,
             LocalPage.WalkthroughPath.Text, LocalPage.MonitoredProcess.Text, _metadataLanguage);
+    }
+
+    private static string FormatRating(double? rating) => rating?.ToString("0.0", CultureInfo.CurrentCulture) ?? "";
+
+    private void DisplayRating(double? rating)
+    {
+        _displayedRating = rating;
+        BasicPage.Rating.Text = FormatRating(rating);
+    }
+
+    private bool TryReadRating(out double? rating)
+    {
+        string? text = BasicPage.Rating.Text;
+        rating = _displayedRating;
+        // 显示值经过舍入，只有文本被改动时才重新解析评分。
+        if (text == FormatRating(rating))
+            return true;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            rating = null;
+            return true;
+        }
+
+        bool parsed = double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value);
+        rating = value;
+        return parsed;
     }
 
     internal async void FetchScrapedText(object? sender, RoutedEventArgs e)
@@ -146,15 +173,21 @@ public partial class GameEditorWindow : Window
             ("原名", game.OriginalTitle, BasicPage.OriginalTitle),
             ("译名", game.TranslatedTitle, BasicPage.TranslatedTitle),
             ("开发商", game.Developer, BasicPage.Developer),
-            ("发行日期", game.ReleaseDate, BasicPage.ReleaseDate),
-            ("评分", game.Rating?.ToString(CultureInfo.CurrentCulture), BasicPage.Rating),
-            ("详情页描述", metadata.Description, BasicPage.DescriptionText),
-            ("主页展示文字", metadata.Description, BasicPage.HomeDetailsText)
+            ("发行日期", game.ReleaseDate, BasicPage.ReleaseDate)
         ];
 
         foreach (var (label, value, target) in fields)
             if (!string.IsNullOrWhiteSpace(value))
                 yield return new ScrapedTextField(label, value, text => target.Text = text);
+
+        if (game.Rating is { } rating)
+            yield return new ScrapedTextField("评分", FormatRating(rating), _ => DisplayRating(rating));
+
+        if (string.IsNullOrWhiteSpace(metadata.Description))
+            yield break;
+
+        yield return new ScrapedTextField("详情页描述", metadata.Description, text => BasicPage.DescriptionText.Text = text);
+        yield return new ScrapedTextField("主页展示文字", metadata.Description, text => _scrapedHomeDetails = text);
     }
 
     internal async void ChooseCover(object? sender, RoutedEventArgs e) =>

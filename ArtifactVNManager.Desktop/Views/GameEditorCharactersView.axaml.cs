@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using ArtifactVNManager.Core.Library;
 
@@ -16,10 +17,10 @@ public partial class GameEditorCharactersView : UserControl
     internal ObservableCollection<EditorCharacter> Characters { get; } = [];
     internal GameEditorWindow? Owner { get; set; }
 
-    private void SelectCharacter(object? sender, SelectionChangedEventArgs e)
+    private void SelectCharacter(object? sender, FocusChangedEventArgs e)
     {
-        CharacterFields.DataContext = CharacterList.SelectedItem;
-        CharacterFields.IsVisible = CharacterList.SelectedItem is EditorCharacter;
+        if (sender is Control { DataContext: EditorCharacter character })
+            CharacterList.SelectedItem = character;
     }
 
     private void AddCharacter(object? sender, RoutedEventArgs e)
@@ -35,5 +36,12 @@ public partial class GameEditorCharactersView : UserControl
             Characters.Remove(character);
     }
 
-    private void ChooseCharacterImage(object? sender, RoutedEventArgs e) => Owner?.ChooseCharacterImage(sender, e);
+    private void ChooseCharacterImage(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: EditorCharacter character } || Owner is not { } owner)
+            return;
+
+        CharacterList.SelectedItem = character;
+        _ = owner.ChooseCharacterImageAsync(character);
+    }
 }

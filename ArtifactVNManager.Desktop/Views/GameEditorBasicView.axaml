@@ -44,9 +44,6 @@
             <TextBlock Text="详情页描述" />
             <TextBox x:Name="DescriptionText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="86"
                      AutomationProperties.Name="详情页描述" />
-            <TextBlock Text="主页展示文字" />
-            <TextBox x:Name="HomeDetailsText" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
-                     AutomationProperties.Name="主页展示文字" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

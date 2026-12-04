@@ -8,16 +8,16 @@
     <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="14" Margin="24">
         <TextBlock Text="{Binding $parent[Window].Title}" Classes="sectionTitle" />
         <TabControl Grid.Row="1" x:Name="Form">
-            <TabItem Header="基本资料">
+            <TabItem Header="信息">
                 <views:GameEditorBasicView x:Name="BasicPage" />
             </TabItem>
-            <TabItem Header="展示与媒体">
+            <TabItem Header="媒体">
                 <views:GameEditorMediaView x:Name="MediaPage" />
             </TabItem>
-            <TabItem Header="角色">
+            <TabItem Header="角色信息">
                 <views:GameEditorCharactersView x:Name="CharactersPage" />
             </TabItem>
-            <TabItem Header="本地关联">
+            <TabItem Header="本地应用关联">
                 <views:GameEditorLocalView x:Name="LocalPage" />
             </TabItem>
         </TabControl>

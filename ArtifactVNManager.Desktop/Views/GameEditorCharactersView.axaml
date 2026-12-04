@@ -2,32 +2,55 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="using:ArtifactVNManager.Views"
              x:Class="ArtifactVNManager.Views.GameEditorCharactersView">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Spacing="10" Margin="0,12,8,4">
-            <TextBlock Text="角色" Classes="sectionTitle" />
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <ComboBox x:Name="CharacterList" SelectionChanged="SelectCharacter" AutomationProperties.Name="选择角色">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="views:EditorCharacter">
-                            <TextBlock Text="{Binding Name}" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-                <Button Grid.Column="1" Content="添加角色" Click="AddCharacter" />
-                <Button Grid.Column="2" Content="移除选中角色" Click="RemoveCharacter" />
-            </Grid>
-            <StackPanel x:Name="CharacterFields" IsVisible="False" Spacing="6" x:DataType="views:EditorCharacter">
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                    <TextBox Text="{Binding Name, Mode=TwoWay}" PlaceholderText="角色名" AutomationProperties.Name="角色名" />
-                    <TextBox Grid.Column="1" Text="{Binding VoiceActor, Mode=TwoWay}" PlaceholderText="声优" AutomationProperties.Name="声优" />
-                </Grid>
-                <views:LocalArtwork FilePath="{Binding PreviewPath}" DecodeWidth="180" Height="100"
-                                    Stretch="Uniform" HorizontalAlignment="Left" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBox Text="{Binding ImagePath, Mode=TwoWay}" AutomationProperties.Name="角色头像路径" />
-                    <Button Grid.Column="1" Content="从本地选择…" Click="ChooseCharacterImage" />
-                </Grid>
-            </StackPanel>
+    <Grid RowDefinitions="Auto,*" RowSpacing="10" Margin="0,12,0,4">
+        <StackPanel Spacing="8" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,8,0">
+            <Button Content="添加角色" Click="AddCharacter" />
+            <Button Content="移除选中角色" Click="RemoveCharacter"
+                    IsEnabled="{Binding #CharacterList.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
-    </ScrollViewer>
+        <ListBox Grid.Row="1" x:Name="CharacterList" Background="Transparent" Padding="0" BorderThickness="0"
+                 AutoScrollToSelectedItem="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="角色列表">
+            <ListBox.Styles>
+                <Style Selector="ListBoxItem" x:DataType="views:EditorCharacter">
+                    <Setter Property="Margin" Value="0,0,8,8" />
+                    <Setter Property="Padding" Value="2" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                </Style>
+            </ListBox.Styles>
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Columns="2" />
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="views:EditorCharacter">
+                    <Border Classes="surfaceCard" Padding="10" GotFocus="SelectCharacter">
+                        <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                            <views:LocalArtwork FilePath="{Binding PreviewPath}" DecodeWidth="112" Height="76"
+                                                Stretch="Uniform" />
+                            <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto"
+                                  ColumnSpacing="8" RowSpacing="6" VerticalAlignment="Center">
+                                <TextBlock x:Name="CharacterNameLabel" Text="角色：" VerticalAlignment="Center" />
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name, Mode=TwoWay}"
+                                         AutomationProperties.LabeledBy="{Binding #CharacterNameLabel}" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" x:Name="VoiceActorLabel" Text="声优："
+                                           VerticalAlignment="Center" />
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding VoiceActor, Mode=TwoWay}"
+                                         AutomationProperties.LabeledBy="{Binding #VoiceActorLabel}" />
+                            </Grid>
+                            <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="8">
+                                <TextBox Text="{Binding ImagePath, Mode=TwoWay}" PlaceholderText="角色头像路径"
+                                         AutomationProperties.Name="角色头像路径" />
+                                <Button Grid.Column="1" Content="从本地选择…" Click="ChooseCharacterImage"
+                                        AutomationProperties.Name="从本地选择角色头像" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
 </UserControl>

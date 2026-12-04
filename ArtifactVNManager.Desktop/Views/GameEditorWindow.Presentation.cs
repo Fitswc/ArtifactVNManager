@@ -23,6 +23,7 @@ public partial class GameEditorWindow
     private string? _preferredScraper;
     private GamePresentation _storedPresentation = new();
     private GamePresentation _initialPresentation = new();
+    private string? _scrapedHomeDetails;
     private Task _imageLoad = Task.CompletedTask;
     private DirectoryInfo? _imageDownloads;
 
@@ -34,7 +35,6 @@ public partial class GameEditorWindow
         _storedPresentation = stored;
         _initialPresentation = initial;
         BasicPage.DescriptionText.Text = initial.Description;
-        BasicPage.HomeDetailsText.Text = initial.HomeDetails;
         MediaPage.BackdropPath.Text = initial.BackdropPath;
         MediaPage.OpeningVideoPath.Text = initial.OpeningVideoPath;
         MediaPage.ImageQuery.Text = card.Title;
@@ -184,22 +184,20 @@ public partial class GameEditorWindow
             MediaPage.OpeningVideoPath.Text = path;
     });
 
-    internal async void ChooseCharacterImage(object? sender, RoutedEventArgs e)
+    internal Task ChooseCharacterImageAsync(EditorCharacter character) => PickAsync(async () =>
     {
-        if (CharactersPage.CharacterList.SelectedItem is EditorCharacter character)
-            await PickAsync(async () =>
-            {
-                if (await StorageProvider.PickLocalFileAsync("选择角色头像", [FilePickerFileTypes.ImageAll]) is { } path)
-                    character.ImagePath = await ValidateLocalImageAsync(path);
-            });
-    }
+        if (await StorageProvider.PickLocalFileAsync("选择角色头像", [FilePickerFileTypes.ImageAll]) is { } path)
+            character.ImagePath = await ValidateLocalImageAsync(path);
+    });
 
     private GamePresentation ReadPresentation()
     {
         var characters = CharactersPage.Characters.Select(character => character.Read()).ToArray();
         return new GamePresentation(
             BasicPage.DescriptionText.Text == _initialPresentation.Description ? _storedPresentation.Description : BasicPage.DescriptionText.Text ?? "",
-            BasicPage.HomeDetailsText.Text == _initialPresentation.HomeDetails ? _storedPresentation.HomeDetails : BasicPage.HomeDetailsText.Text ?? "",
+            _scrapedHomeDetails is { } homeDetails && homeDetails != _initialPresentation.HomeDetails
+                ? homeDetails
+                : _storedPresentation.HomeDetails,
             MediaPage.BackdropPath.Text == _initialPresentation.BackdropPath ? _storedPresentation.BackdropPath : MediaPage.BackdropPath.Text,
             MediaPage.OpeningVideoPath.Text == _initialPresentation.OpeningVideoPath ? _storedPresentation.OpeningVideoPath : MediaPage.OpeningVideoPath.Text,
             characters.SequenceEqual(_initialPresentation.Characters ?? []) ? _storedPresentation.Characters : characters);
