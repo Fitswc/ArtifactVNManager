@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -57,11 +58,24 @@ public partial class HomeView : UserControl
     private void AttachViewModel(MainViewModel? model)
     {
         if (_viewModel is not null)
+        {
             _viewModel.HomePlaybackStopRequested -= OnPlaybackStopRequested;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
 
         _viewModel = model;
         if (_viewModel is not null)
+        {
             _viewModel.HomePlaybackStopRequested += OnPlaybackStopRequested;
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        // 两款都没有 OP 的游戏之间切换时 OpeningVideoPath 不变（都是 null），只能靠选中项判断。
+        if (args.PropertyName is nameof(MainViewModel.SelectedGame) or nameof(MainViewModel.HomeVideoEndBehavior))
+            UpdateIdleRotation();
     }
 
     private Task OnPlaybackStopRequested()
@@ -567,9 +581,84 @@ public partial class HomeView : UserControl
         Classes.Set("videoPlaying", true);
     }
 
+    // 主页切换游戏只替换 Media，播放器、音频输出与 vout 回调继续沿用。
+    private bool TrySwitchPlayback(string path)
+    {
+        // 挂起的启动看到 _playback 非空会自行退出，不必等它。
+        if (_playback is not { } playback
+            || DataContext is not MainViewModel { IsHomeShowcase: true } model
+            || playback.DecodeMode != model.VideoDecodeMode)
+            return false;
+
+        try
+        {
+            _ = File.GetAttributes(path);
+            if (!playback.Play(path))
+                return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Trace.TraceWarning($"无法切换主页视频：{error.Message}");
+            return false;
+        }
+
+        playback.SetMuted(model.IsHomeVideoMuted);
+        UpdateMuteButton(model.IsHomeVideoMuted);
+        _paused = false;
+        _repeatPending = false;
+        SetPlaybackAction("暂停", showPauseIcon: true);
+        // 第一帧到达后 RenderFrame 会收起遮罩，这里先把上一段视频的画面让开。
+        VideoLoadingOverlay.IsVisible = true;
+        VideoBackdrop.IsVisible = false;
+        StartFrameLoop();
+        return true;
+    }
+
+    // 没有 OP 可播时，轮换模式靠定时器推进，否则主页会一直停在封面。
+    private static readonly TimeSpan IdleRotationDelay = TimeSpan.FromSeconds(90);
+    private CancellationTokenSource? _idleRotation;
+
+    private void UpdateIdleRotation()
+    {
+        _idleRotation?.Cancel();
+        _idleRotation?.Dispose();
+        _idleRotation = null;
+
+        if (DataContext is not MainViewModel { IsHomeShowcase: true, HomeVideoEndBehavior: "rotate" } model
+            || !IsVisible || !IsLoaded || OpeningVideoPath is not null || model.LibraryGames.Count <= 1)
+            return;
+
+        var request = new CancellationTokenSource();
+        _idleRotation = request;
+        _ = RotateWhenIdleAsync(request);
+    }
+
+    private async Task RotateWhenIdleAsync(CancellationTokenSource request)
+    {
+        try
+        {
+            await Task.Delay(IdleRotationDelay, request.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_idleRotation, request))
+            await SlideFeaturedAsync(1);
+    }
+
+    private void StopIdleRotation()
+    {
+        _idleRotation?.Cancel();
+        _idleRotation?.Dispose();
+        _idleRotation = null;
+    }
+
     private void StopPlayback()
     {
         // Also cancels a start that is still inside the debounce window.
+        StopIdleRotation();
         CancelOpeningVideoStart();
         if (VideoLoadingOverlay is { } overlay)
             overlay.IsVisible = false;
@@ -616,15 +705,23 @@ public partial class HomeView : UserControl
         base.OnPropertyChanged(change);
         if (change.Property == OpeningVideoPathProperty)
         {
-            StopPlayback();
+            // 只换片源时复用正在运行的播放器，省掉每次切换的播放器与音频输出重建。
+            if (OpeningVideoPath is not { } path || !TrySwitchPlayback(path))
+                StopPlayback();
             QueueOpeningVideo();
+            UpdateIdleRotation();
         }
         else if (change.Property == IsVisibleProperty)
         {
             if (IsVisible)
+            {
                 QueueOpeningVideo();
+                UpdateIdleRotation();
+            }
             else
+            {
                 StopPlayback();
+            }
         }
     }
 
@@ -633,6 +730,7 @@ public partial class HomeView : UserControl
         base.OnLoaded(e);
         AttachViewModel(DataContext as MainViewModel);
         QueueOpeningVideo();
+        UpdateIdleRotation();
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)

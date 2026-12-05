@@ -101,6 +101,7 @@ internal sealed class HomeVideoPlayback : IDisposable
     private HomeVideoPlayback(bool muted, int thumbnailWidth, string decodeMode = "auto")
     {
         _thumbnailWidth = thumbnailWidth;
+        DecodeMode = decodeMode;
         if (thumbnailWidth > 0)
             _capture = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -127,6 +128,8 @@ internal sealed class HomeVideoPlayback : IDisposable
 
     public event EventHandler? Finished;
     public event EventHandler? Failed;
+    
+    internal string DecodeMode { get; }
 
     public bool HasDisplayedFrame => _hasDisplayedFrame;
 
@@ -179,6 +182,8 @@ internal sealed class HomeVideoPlayback : IDisposable
     {
         _capturePosition = capturePosition;
         _captureStarted = Stopwatch.GetTimestamp();
+        _playbackTime = 0;
+        _hasDisplayedFrame = false;
         using var media = new Media(_library, path, FromType.FromPath);
         // Local files need little buffering; the default 300 ms is visible in the first frame.
         media.AddOption(":file-caching=100");

@@ -73,14 +73,10 @@ public sealed class JsonConfigStore(AppDataPaths paths)
     {
         var settings = await ReadAsync(SettingsFile, Json.AppSettings, cancellationToken).ConfigureAwait(false);
         var secrets = new SecretProtector(paths);
-        var withKey = settings with
+        return settings with
         {
             TranslationApiKey = secrets.Unprotect(settings.TranslationApiKey)
         };
-        var cleaned = RemoveRetiredTranslationSettings(withKey);
-        if (!ReferenceEquals(cleaned, withKey))
-            await WriteSettingsAsync(cleaned, cancellationToken).ConfigureAwait(false);
-        return cleaned;
     }
 
     public string ScrapersPath => ConfigPath(ScrapersFile);
@@ -90,32 +86,11 @@ public sealed class JsonConfigStore(AppDataPaths paths)
 
     public Task WriteSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
-        var cleaned = RemoveRetiredTranslationSettings(settings);
         var secrets = new SecretProtector(paths);
-        return WriteAsync(SettingsFile, cleaned with
+        return WriteAsync(SettingsFile, settings with
         {
-            TranslationApiKey = secrets.Protect(cleaned.TranslationApiKey)
+            TranslationApiKey = secrets.Protect(settings.TranslationApiKey)
         }, Json.AppSettings, overwrite: true, cancellationToken);
-    }
-
-    private static AppSettings RemoveRetiredTranslationSettings(AppSettings settings)
-    {
-        if (settings.AdditionalSettings is not { Count: > 0 } additional)
-            return settings;
-
-        Dictionary<string, JsonElement>? remaining = null;
-        foreach (string name in additional.Keys)
-        {
-            if (!name.Equals("deepLApiUrl", StringComparison.OrdinalIgnoreCase)
-                && !name.Equals("deepLApiKey", StringComparison.OrdinalIgnoreCase)
-                && !name.Equals("translationProvider", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            remaining ??= new Dictionary<string, JsonElement>(additional, StringComparer.Ordinal);
-            remaining.Remove(name);
-        }
-
-        return remaining is null ? settings : settings with { AdditionalSettings = remaining };
     }
 
     internal Task<Dictionary<string, bool>> ReadPluginsAsync(CancellationToken cancellationToken) =>
