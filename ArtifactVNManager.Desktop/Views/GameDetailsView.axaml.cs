@@ -1,6 +1,8 @@
+using System;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ArtifactVNManager.ViewModels;
 
@@ -8,14 +10,24 @@ namespace ArtifactVNManager.Views;
 
 public partial class GameDetailsView : UserControl
 {
+    private const double CollapsedDescriptionHeight = 310;
+
     private readonly ArtworkCache _portraitPreviews = new(capacity: 48, maxCachedPixels: 256_000);
     private GameDetailsViewModel? _model;
+    private bool _descriptionExpanded;
 
     public GameDetailsView()
     {
         InitializeComponent();
         CharacterCards.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _portraitPreviews);
-        Loaded += (_, _) => BackToLibrary.Focus();
+        DescriptionClamp.MaxHeight = CollapsedDescriptionHeight;
+        DescriptionClamp.SizeChanged += (_, _) => UpdateDescriptionOverflow();
+        DescriptionContent.SizeChanged += (_, _) => UpdateDescriptionOverflow();
+        Loaded += (_, _) =>
+        {
+            BackToLibrary.Focus();
+            UpdateDescriptionOverflow();
+        };
         DataContextChanged += (_, _) =>
         {
             if (this.IsAttachedToVisualTree())
@@ -45,6 +57,12 @@ public partial class GameDetailsView : UserControl
         _model = model;
         if (_model is not null)
             _model.PropertyChanged += OnDetailsPropertyChanged;
+
+        _descriptionExpanded = false;
+        DescriptionClamp.MaxHeight = CollapsedDescriptionHeight;
+        DescriptionExpandButton.Content = "展开";
+        DescriptionExpandRow.IsVisible = false;
+        Dispatcher.UIThread.Post(UpdateDescriptionOverflow, DispatcherPriority.Loaded);
     }
 
     private void OnDetailsPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -54,5 +72,32 @@ public partial class GameDetailsView : UserControl
 
         if (DetailPoster.FilePath is { } path && path == _model?.Card.CoverPath)
             DetailPoster.Reload();
+    }
+
+    private void ToggleDescriptionExpansion(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _descriptionExpanded = !_descriptionExpanded;
+        DescriptionClamp.MaxHeight = _descriptionExpanded ? double.PositiveInfinity : CollapsedDescriptionHeight;
+        DetailDescription.MaxHeight = double.PositiveInfinity;
+        DescriptionExpandButton.Content = _descriptionExpanded ? "收起" : "展开";
+        if (!_descriptionExpanded)
+            UpdateDescriptionOverflow();
+    }
+
+    // 折叠高度只约束简介本身；标签行在展开按钮下方，不参与预算。
+    private void UpdateDescriptionOverflow()
+    {
+        if (_descriptionExpanded)
+            return;
+
+        double width = DescriptionContent.Bounds.Width;
+        if (width <= 0)
+            return;
+
+        DetailDescription.MaxHeight = double.PositiveInfinity;
+        DetailDescription.Measure(new Size(width, double.PositiveInfinity));
+        bool overflow = DetailDescription.DesiredSize.Height > CollapsedDescriptionHeight + 0.5;
+        DetailDescription.MaxHeight = overflow ? CollapsedDescriptionHeight : double.PositiveInfinity;
+        DescriptionExpandRow.IsVisible = overflow;
     }
 }

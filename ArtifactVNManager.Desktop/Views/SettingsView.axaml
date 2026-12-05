@@ -28,6 +28,16 @@
                     </Border>
                     <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
                         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24" RowSpacing="4" MinWidth="340">
+                            <TextBlock Text="详情页标签按钮" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="1" Classes="secondary" TextWrapping="Wrap"
+                                       Text="在游戏详情页显示「标签」折叠按钮。默认关闭。" />
+                            <ToggleSwitch Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center"
+                                          IsChecked="{Binding ShowDetailTags, Mode=TwoWay}"
+                                          OnContent="开" OffContent="关" AutomationProperties.Name="详情页标签按钮" />
+                        </Grid>
+                    </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="24" RowSpacing="4" MinWidth="340">
                             <TextBlock Text="GPU 加速" FontWeight="SemiBold" VerticalAlignment="Center" />
                             <TextBlock Grid.Row="1" Classes="secondary" TextWrapping="Wrap"
                                        Text="关闭后使用软件渲染。更改将在重启应用后生效。" />

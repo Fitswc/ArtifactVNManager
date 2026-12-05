@@ -215,6 +215,26 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     [ObservableProperty] public partial bool ShowLibraryPlayStatus { get; set; }
+    [ObservableProperty] public partial bool ShowDetailTags { get; set; }
+
+    partial void OnShowDetailTagsChanged(bool value)
+    {
+        if (!IsReady)
+            return;
+        _ = SaveDetailTagsAsync(value);
+    }
+
+    private async Task SaveDetailTagsAsync(bool value)
+    {
+        try
+        {
+            await SaveSettingsAsync(settings => settings with { DetailTagsEnabled = value });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ReportError(NotificationPriority.DetailTagsSaveFailed, "无法保存设置", error);
+        }
+    }
     [ObservableProperty] public partial bool DistinguishNonLocalGames { get; set; }
     [ObservableProperty] public partial bool IsLibraryListView { get; set; }
     [ObservableProperty] public partial bool IsLibraryBatchMode { get; set; }
@@ -549,6 +569,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _settings = settings;
             GpuAccelerationEnabled = settings.GpuAccelerationEnabled;
             HomeOpeningVideoEnabled = settings.HomeOpeningVideoEnabled;
+        ShowDetailTags = settings.DetailTagsEnabled;
             HomeVideoEndBehavior = HomeVideoEndOptions.Any(option => option.Id == settings.HomeVideoEndBehavior)
                 ? settings.HomeVideoEndBehavior
                 : "loop";

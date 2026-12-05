@@ -28,6 +28,7 @@ public sealed record AppSettings
     public int HlsSegmentConcurrency { get; init; } = DefaultHlsSegmentConcurrency;
     public string? TranslationApiUrl { get; init; }
     public string? TranslationModel { get; init; }
+    public bool DetailTagsEnabled { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TranslationApiKey { get; init; }
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;

@@ -466,6 +466,7 @@ internal static class NotificationPriority
     internal static readonly NotificationRule VideoDecodeModeSaveFailed = new(Error); // 无法保存视频解码方式
     internal static readonly NotificationRule OpeningVideoEndBehaviorSaveFailed = new(Error); // 无法保存 OP 结束行为
     internal static readonly NotificationRule OpeningVideoSettingsSaveFailed = new(Error); // 无法保存 OP 主页设置
+    internal static readonly NotificationRule DetailTagsSaveFailed = new(Error); // 无法保存详情页标签按钮开关
     internal static readonly NotificationRule OpeningVideoResumeFailed = new(Error); // 无法恢复 OP 视频下载
     internal static readonly NotificationRule OpeningVideoDownloadTimedOut = new(Error, WillTriggerPopUpNotify: true); // OP 视频下载超时
     internal static readonly NotificationRule OpeningVideoSaveFailed = new(Error); // 无法保存 OP 视频
