@@ -74,19 +74,9 @@ public sealed partial class MainViewModel
     private async Task SaveYtDlpConcurrentFragmentsAsync(int value)
     {
         value = Math.Clamp(value, 1, 4);
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { YtDlpConcurrentFragments = value });
+        if (await TrySaveSettingsAsync(settings => settings with { YtDlpConcurrentFragments = value },
+                "无法保存并发分片设置", () => SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments))
             YtDlpConcurrentFragments = value;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments;
-            ReportError("无法保存并发分片设置", error);
-        }
     }
 
     public int[] HlsSegmentConcurrencyOptions { get; } = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -105,19 +95,9 @@ public sealed partial class MainViewModel
     private async Task SaveHlsSegmentConcurrencyAsync(int value)
     {
         value = Math.Clamp(value, 1, 8);
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { HlsSegmentConcurrency = value });
+        if (await TrySaveSettingsAsync(settings => settings with { HlsSegmentConcurrency = value },
+                "无法保存 HLS 分段并发设置", () => SelectedHlsSegmentConcurrency = HlsSegmentConcurrency))
             HlsSegmentConcurrency = value;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SelectedHlsSegmentConcurrency = HlsSegmentConcurrency;
-            ReportError("无法保存 HLS 分段并发设置", error);
-        }
     }
 
     partial void OnSelectedVideoDecodeModeChanged(VideoDecodeOption? value)
@@ -131,19 +111,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task SaveVideoDecodeModeAsync(VideoDecodeOption choice)
     {
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { VideoDecodeMode = choice.Id });
+        if (await TrySaveSettingsAsync(settings => settings with { VideoDecodeMode = choice.Id },
+                "无法保存视频解码方式",
+                () => SelectedVideoDecodeMode = VideoDecodeModeOptions.FirstOrDefault(option => option.Id == VideoDecodeMode)))
             VideoDecodeMode = choice.Id;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SelectedVideoDecodeMode = VideoDecodeModeOptions.FirstOrDefault(option => option.Id == VideoDecodeMode);
-            ReportError("无法保存视频解码方式", error);
-        }
     }
 
     partial void OnSelectedHomeVideoEndOptionChanged(HomeVideoEndOption? value)
@@ -157,19 +128,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task SaveHomeVideoEndBehaviorAsync(HomeVideoEndOption choice)
     {
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { HomeVideoEndBehavior = choice.Id });
+        if (await TrySaveSettingsAsync(settings => settings with { HomeVideoEndBehavior = choice.Id },
+                "无法保存 OP 结束行为",
+                () => SelectedHomeVideoEndOption = HomeVideoEndOptions.FirstOrDefault(option => option.Id == HomeVideoEndBehavior)))
             HomeVideoEndBehavior = choice.Id;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SelectedHomeVideoEndOption = HomeVideoEndOptions.FirstOrDefault(option => option.Id == HomeVideoEndBehavior);
-            ReportError("无法保存 OP 结束行为", error);
-        }
     }
 
     [RelayCommand]
@@ -381,7 +343,6 @@ public sealed partial class MainViewModel
                     UpdateHomeOpeningVideoPath(stored);
             }
             activity.ReportProgress(100);
-            //Notify($"片头视频已保存 · {title}", NotificationSeverity.Information);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {

@@ -27,7 +27,7 @@ internal sealed class GameImageActivity : IDisposable
         _owner = owner;
         _slots = slots;
         GameId = gameId;
-        _activity = owner.BeginImageActivityRow($"正在排队：{title} 图片");
+        _activity = owner.BeginBackgroundActivity($"正在排队：{title} 图片");
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         _admitted = AdmitAsync(title);
     }

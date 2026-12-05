@@ -12,7 +12,6 @@ using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using ArtifactVNManager.Infrastructure.Data;
 using ArtifactVNManager.Infrastructure.Metadata;
-using ArtifactVNManager.Views;
 
 namespace ArtifactVNManager.ViewModels;
 

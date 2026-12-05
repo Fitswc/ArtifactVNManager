@@ -13,7 +13,6 @@ namespace ArtifactVNManager.Views;
 public partial class MainWindow : Window
 {
     private readonly List<WorkWindow> _workWindows = [];
-    internal IReadOnlyList<WorkWindow> WorkWindows => _workWindows;
     private HomeView? _homeView;
     private LibraryView? _libraryView;
     private SettingsView? _settingsView;
@@ -56,7 +55,8 @@ public partial class MainWindow : Window
             model.BackFromGameDetailsCommand.Execute(null);
     }
 
-    internal Task OpenGameDetailsAsync(MainViewModel model, GameCard card) =>        model.OpenGameDetailsAsync(card, EditGameAsync, OpenGameDialogAsync);
+    internal Task OpenGameDetailsAsync(MainViewModel model, GameCard card) =>
+        model.OpenGameDetailsAsync(card, EditGameAsync, OpenGameDialogAsync);
 
     internal Task OpenFeaturedDetailsAsync(GameCard card) =>
         RunLibraryActionAsync(model => OpenGameDetailsAsync(model, card));

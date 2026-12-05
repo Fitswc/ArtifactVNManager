@@ -16,7 +16,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -267,8 +266,6 @@ public partial class HomeView : UserControl
         AutomationProperties.SetName(VideoPlaybackButton, label);
     }
 
-    private void StopVideo(object? sender, RoutedEventArgs args) => StopPlayback();
-
     private static readonly TimeSpan FeaturedSlideDuration = TimeSpan.FromMilliseconds(220);
 
     private static readonly Transitions FeaturedSlideMotion = new()
@@ -321,67 +318,17 @@ public partial class HomeView : UserControl
         }
     }
 
-    // The outgoing game slides out on press; the selection change then swaps and slides in.
-    private async Task SlideCoverExitAsync(int step)
+    // A slide cancels the previous one and only resets the offset while it is still the current
+    // request, so an interrupted slide cannot pull the incoming one back.
+    private async Task SlideAsync(bool buttonSlide, Func<CancellationToken, Task> animate)
     {
-        double width = FeatureMedia.Bounds.Width;
-        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
-            return;
-
         _slideRequest?.Cancel();
         using var request = new CancellationTokenSource();
         _slideRequest = request;
+        _buttonSlideActive = buttonSlide;
         try
         {
-            _featureSlide.Transitions = FeaturedSlideMotion;
-            _featureSlide.X = -step * width;
-            await Task.Delay(FeaturedSlideDuration, request.Token);
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_slideRequest, request))
-            {
-                _slideRequest = null;
-                _featureSlide.Transitions = null;
-                _featureSlide.X = 0;
-            }
-        }
-    }
-
-    private async Task SlideFeaturedAsync(int step)
-    {
-        if (DataContext is not MainViewModel { LibraryGames.Count: > 1 } model)
-            return;
-
-        StopPlayback();
-        double width = FeatureMedia.Bounds.Width;
-        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
-        {
-            model.StepFeaturedGame(step);
-            return;
-        }
-
-        // A second click interrupts the slide instead of being dropped.
-        _slideRequest?.Cancel();
-        using var request = new CancellationTokenSource();
-        _slideRequest = request;
-        _buttonSlideActive = true;
-        try
-        {
-            // The outgoing game leaves in the direction of travel; the incoming one enters from the
-            // opposite edge of the clipped media frame.
-            _featureSlide.Transitions = FeaturedSlideMotion;
-            _featureSlide.X = -step * width;
-            await Task.Delay(FeaturedSlideDuration, request.Token);
-            model.StepFeaturedGame(step);
-            _featureSlide.Transitions = null;
-            _featureSlide.X = step * width;
-            _featureSlide.Transitions = FeaturedSlideMotion;
-            _featureSlide.X = 0;
-            await Task.Delay(FeaturedSlideDuration, request.Token);
+            await animate(request.Token);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -398,6 +345,51 @@ public partial class HomeView : UserControl
         }
     }
 
+    // The outgoing game slides out on press; the selection change then swaps and slides in.
+    private async Task SlideCoverExitAsync(int step)
+    {
+        double width = FeatureMedia.Bounds.Width;
+        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
+            return;
+
+        await SlideAsync(buttonSlide: false, async token =>
+        {
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = -step * width;
+            await Task.Delay(FeaturedSlideDuration, token);
+        });
+    }
+
+    private async Task SlideFeaturedAsync(int step)
+    {
+        if (DataContext is not MainViewModel { LibraryGames.Count: > 1 } model)
+            return;
+
+        StopPlayback();
+        double width = FeatureMedia.Bounds.Width;
+        if (width <= 0 || !MainWindow.PageAnimationsEnabled())
+        {
+            model.MoveFeaturedGame(step);
+            return;
+        }
+
+        // A second click interrupts the slide instead of being dropped.
+        await SlideAsync(buttonSlide: true, async token =>
+        {
+            // The outgoing game leaves in the direction of travel; the incoming one enters from the
+            // opposite edge of the clipped media frame.
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = -step * width;
+            await Task.Delay(FeaturedSlideDuration, token);
+            model.MoveFeaturedGame(step);
+            _featureSlide.Transitions = null;
+            _featureSlide.X = step * width;
+            _featureSlide.Transitions = FeaturedSlideMotion;
+            _featureSlide.X = 0;
+            await Task.Delay(FeaturedSlideDuration, token);
+        });
+    }
+
     // A cover click changes the selection before this runs, so the new game slides in from the
     // direction it came from.
     private async Task SlideCoverChangeAsync(int step)
@@ -406,30 +398,14 @@ public partial class HomeView : UserControl
         if (width <= 0 || !MainWindow.PageAnimationsEnabled())
             return;
 
-        _slideRequest?.Cancel();
-        using var request = new CancellationTokenSource();
-        _slideRequest = request;
-        _buttonSlideActive = false;
-        try
+        await SlideAsync(buttonSlide: false, async token =>
         {
             _featureSlide.Transitions = null;
             _featureSlide.X = step * width;
             _featureSlide.Transitions = FeaturedSlideMotion;
             _featureSlide.X = 0;
-            await Task.Delay(FeaturedSlideDuration, request.Token);
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_slideRequest, request))
-            {
-                _slideRequest = null;
-                _featureSlide.Transitions = null;
-                _featureSlide.X = 0;
-            }
-        }
+            await Task.Delay(FeaturedSlideDuration, token);
+        });
     }
 
     private void ChangeFeaturedGame(object? sender, SelectionChangedEventArgs e)

@@ -30,7 +30,6 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly GameRepository _gameRepository;
     private readonly VndbScraper _vndbScraper;
     private readonly SteamStoreClient _steamStore;
-    private readonly YmgalScraper _ymgalScraper;
     private readonly OpeningVideos _openingVideos;
     private readonly VndbArtworkStore _vndbArtwork;
     private readonly DownloadSlots _imageDownloads = new(AppSettings.DefaultImageDownloadConcurrency);
@@ -65,13 +64,12 @@ public sealed partial class MainViewModel : ViewModelBase
     private double? _libraryMinimumRating;
 
     public MainViewModel(LocalDatabases databases, GameRepository gameRepository, JsonConfigStore config,
-        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper, YmgalScraper ymgalScraper,
+        IPluginHost pluginHost, ScraperManager scrapers, VndbScraper vndbScraper,
         OpeningVideos openingVideos, SteamStoreClient steamStore)
     {
         _databases = databases;
         _gameRepository = gameRepository;
         _vndbScraper = vndbScraper;
-        _ymgalScraper = ymgalScraper;
         _openingVideos = openingVideos;
         _steamStore = steamStore;
         _vndbArtwork = new VndbArtworkStore(gameRepository, vndbScraper, _imageDownloads);
@@ -708,7 +706,6 @@ public sealed partial class MainViewModel : ViewModelBase
             LibrarySortOrder.Added => results.OrderByDescending(card => card.Game.CreatedAt, StringComparer.Ordinal),
             _ => results
         };
-
     }
 
     private IReadOnlyList<GameCard> ReadLibraryCards(CancellationToken cancellationToken)
@@ -875,8 +872,6 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    internal BackgroundActivity BeginImageActivityRow(string title) => BeginBackgroundActivity(title);
-
     internal void EndImageActivityRow(GameImageActivity activity)
     {
         lock (_imageActivityRows)
@@ -935,7 +930,6 @@ public sealed partial class MainViewModel : ViewModelBase
             Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning);
         return id;
     }
-
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
     {
@@ -1465,7 +1459,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     });
 
-    private void MoveFeaturedGame(int step)
+    internal void MoveFeaturedGame(int step)
     {
         var games = LibraryGames;
         if (games.Count < 2)
@@ -1482,8 +1476,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
         SelectedGame = games[step > 0 ? 0 : games.Count - 1];
     }
-
-    internal void StepFeaturedGame(int step) => MoveFeaturedGame(step);
 
     [RelayCommand]
     private void OpenLibrary() => NavigateTo(_library);
@@ -1568,19 +1560,9 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task ToggleGpuAccelerationAsync()
     {
         bool enabled = !GpuAccelerationEnabled;
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { GpuAccelerationEnabled = enabled });
+        if (await TrySaveSettingsAsync(settings => settings with { GpuAccelerationEnabled = enabled },
+                "无法保存 GPU 加速设置", () => OnPropertyChanged(nameof(GpuAccelerationEnabled))))
             GpuAccelerationEnabled = enabled;
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            OnPropertyChanged(nameof(GpuAccelerationEnabled));
-            ReportError("无法保存 GPU 加速设置", error);
-        }
     }
 
     [RelayCommand]
@@ -1594,18 +1576,9 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
         }
 
-        try
-        {
-            await SaveSettingsAsync(settings => settings with { VndbToken = string.IsNullOrEmpty(token) ? null : token });
+        if (await TrySaveSettingsAsync(settings => settings with { VndbToken = string.IsNullOrEmpty(token) ? null : token },
+                "无法保存 VNDB Token"))
             VndbTokenNotice = string.IsNullOrEmpty(token) ? "VNDB Token 已移除。" : "VNDB Token 已保存。";
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            ReportError("无法保存 VNDB Token", error);
-        }
     }
 
     private void ApplyDownloadSettings()
@@ -1622,26 +1595,18 @@ public sealed partial class MainViewModel : ViewModelBase
         DownloadSettingsNotice = null;
         int images = Math.Clamp(ImageDownloadConcurrencyInput, DownloadSlots.Minimum, DownloadSlots.Maximum);
         int videos = Math.Clamp(VideoDownloadConcurrencyInput, 1, MaximumVideoDownloadConcurrency);
-        try
-        {
-            await SaveSettingsAsync(settings => settings with
+        if (!await TrySaveSettingsAsync(settings => settings with
             {
                 ImageDownloadConcurrency = images,
                 // Character art shares the same queue now; keep the legacy field in sync so an old
                 // config file cannot disagree with the single limit shown in settings.
                 PortraitDownloadConcurrency = images,
                 VideoDownloadConcurrency = videos
-            });
-            ApplyDownloadSettings();
-            DownloadSettingsNotice = "下载设置已保存。";
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            ReportError("无法保存下载设置", error);
-        }
+            }, "无法保存下载设置"))
+            return;
+
+        ApplyDownloadSettings();
+        DownloadSettingsNotice = "下载设置已保存。";
     }
 
     [RelayCommand]
@@ -1684,6 +1649,28 @@ public sealed partial class MainViewModel : ViewModelBase
         finally
         {
             _settingsWrite.Release();
+        }
+    }
+
+    // Settings the user edits from the UI share one failure policy: roll the control back, report the
+    // error, and stay quiet when the write was cancelled by shutdown.
+    private async Task<bool> TrySaveSettingsAsync(Func<AppSettings, AppSettings> update, string errorMessage,
+        Action? rollback = null)
+    {
+        try
+        {
+            await SaveSettingsAsync(update);
+            return true;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            rollback?.Invoke();
+            ReportError(errorMessage, error);
+            return false;
         }
     }
 

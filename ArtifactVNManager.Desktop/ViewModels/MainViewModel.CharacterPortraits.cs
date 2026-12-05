@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia.Media.Imaging;
 using ArtifactVNManager.Core.Library;
 using ArtifactVNManager.Infrastructure.Metadata;
 
@@ -17,7 +16,6 @@ namespace ArtifactVNManager.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    private readonly Dictionary<string, byte[]> _portraitBytes = [];
     private readonly HashSet<string> _queuedPortraits = [];
     private readonly Dictionary<string, Task> _portraitGameDownloads = [];
 
@@ -96,33 +94,6 @@ public sealed partial class MainViewModel
         {
             Trace.TraceWarning($"无法读取角色图像缓存任务 · {title}。{error.Message}");
         }
-    }
-
-    internal async Task<Bitmap?> LoadCharacterPortraitAsync(string gameId, Uri address, int width,
-        CancellationTokenSource cancellation)
-    {
-        using var operation = TryBeginGameDownload(gameId, cancellation.Token);
-        if (operation is null)
-            return null;
-
-        var request = operation.Request;
-        string path = CharacterPortraitPath(gameId, address);
-        byte[]? bytes;
-        lock (_portraitBytes)
-            _portraitBytes.TryGetValue(path, out bytes);
-
-        if (bytes is null)
-        {
-            bytes = await ReadOrDownloadPortraitAsync(gameId, address, path, request.Token);
-            lock (_portraitBytes)
-            {
-                if (_portraitBytes.Count >= 128)
-                    _portraitBytes.Clear();
-                _portraitBytes[path] = bytes;
-            }
-        }
-
-        return await ScraperCover.DecodeAsync(bytes, width, request.Token);
     }
 
     private async Task<byte[]> ReadOrDownloadPortraitAsync(string gameId, Uri address, string path, CancellationToken token)

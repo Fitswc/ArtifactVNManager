@@ -5,6 +5,7 @@ using Xunit;
 
 namespace ArtifactVNManager.Desktop.Tests;
 
+[Collection("Headless")]
 public sealed class HeadlessViewTests
 {
     [Fact]

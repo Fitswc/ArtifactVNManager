@@ -27,25 +27,16 @@ public sealed partial class MainViewModel
         TranslationNotice = null;
         string apiUrl = TranslationApiUrlInput.Trim();
         string model = TranslationModelInput.Trim();
-        try
-        {
-            await SaveSettingsAsync(settings => settings with
+        if (!await TrySaveSettingsAsync(settings => settings with
             {
                 TranslationApiUrl = string.IsNullOrWhiteSpace(apiUrl) ? null : apiUrl,
                 TranslationModel = string.IsNullOrWhiteSpace(model) ? null : model,
                 TranslationApiKey = Key(TranslationApiKeyInput)
-            });
-            ApplyTranslationSettings(_settings);
-            TranslationNotice = "翻译设置已保存。";
-        }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-        {
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            TranslationNotice = "无法保存翻译设置。";
-            ReportError("无法保存翻译设置", error);
-        }
+            }, "无法保存翻译设置", () => TranslationNotice = "无法保存翻译设置。"))
+            return;
+
+        ApplyTranslationSettings(_settings);
+        TranslationNotice = "翻译设置已保存。";
     }
 
     partial void OnTranslationApiUrlInputChanged(string value) => QueueTranslationModelLoad();

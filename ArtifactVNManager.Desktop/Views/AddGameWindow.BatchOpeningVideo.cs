@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using ArtifactVNManager.Core.Library;
-using ArtifactVNManager.Infrastructure.Metadata;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
