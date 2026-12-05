@@ -14,17 +14,14 @@
                     <SolidColorBrush x:Key="DetailPosterPlaceholder" Color="#1B2330" />
                     <SolidColorBrush x:Key="CharacterCaptionSurface" Color="#232C3A" />
                     <SolidColorBrush x:Key="CharacterNameText" Color="#F6F8FC" />
-                    <LinearGradientBrush x:Key="DetailHorizontalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="100%,0%">
+                    <LinearGradientBrush x:Key="DetailHorizontalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="50%,0%">
                         <GradientStop Color="#E6000000" Offset="0" />
-                        <GradientStop Color="#A6000000" Offset="0.28" />
                         <GradientStop Color="#1A000000" Offset="0.62" />
                         <GradientStop Color="#00000000" Offset="1" />
                     </LinearGradientBrush>
                     <LinearGradientBrush x:Key="DetailVerticalScrim" Opacity="0.95" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Color="#33000000" Offset="0" />
-                        <GradientStop Color="#99000000" Offset="0.25" />
-                        <GradientStop Color="#CC000000" Offset="0.55" />
-                        <GradientStop Color="#E6000000" Offset="0.85" />
+                        <GradientStop Color="#E6000000" Offset="0.80" />
                         <GradientStop Color="#E6000000" Offset="1" />
                     </LinearGradientBrush>
                 </ResourceDictionary>
@@ -98,7 +95,7 @@
                     </StackPanel>
                 </Button>
 
-                <Grid Grid.Row="1" Margin="28,16,36,14" ColumnDefinitions="Auto,*" VerticalAlignment="Top">
+                <Grid x:Name="DetailContentRow" Grid.Row="1" Margin="28,16,36,14" ColumnDefinitions="Auto,*" VerticalAlignment="Top">
                     <Border Width="288" Height="432" CornerRadius="10" ClipToBounds="True"
                             Background="{DynamicResource DetailPosterPlaceholder}"
                             VerticalAlignment="Top" BoxShadow="0 16 36 0 #59000000">
@@ -131,9 +128,6 @@
                             <TextBlock x:Name="DetailEstimatedPlaytime" Text="{Binding EstimatedPlaytime, StringFormat='预计时长 {0}'}"
                                        Foreground="{DynamicResource DetailSecondaryText}"
                                        IsVisible="{Binding EstimatedPlaytime, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock x:Name="DetailPlaytime"
-                                       Text="{Binding Card.RecordedPlaytime, StringFormat='|   已游玩 {0}'}"
-                                       Foreground="{DynamicResource DetailSecondaryText}" />
                         </WrapPanel>
 
                         <StackPanel Spacing="4">
@@ -187,26 +181,43 @@
                     </StackPanel>
                 </Grid>
 
-                <WrapPanel Grid.Row="2" Margin="28,0,28,4" ItemSpacing="8" LineSpacing="8">
-                    <Button Classes="detailAction accent" Command="{Binding LaunchCommand}"
-                            IsEnabled="{Binding Card.CanLaunch}" AutomationProperties.Name="启动游戏">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <PathIcon Width="15" Height="15" VerticalAlignment="Center"
-                                      Data="{DynamicResource FluentIconPlayRegular}" />
-                            <TextBlock Text="启动游戏" IsVisible="{Binding !Card.NotInstalled}" />
-                            <TextBlock Text="未安装" IsVisible="{Binding Card.NotInstalled}" />
+                <StackPanel Grid.Row="2" Margin="28,0,28,4" Spacing="8">
+                    <Border Classes="surfaceCard" Padding="14,10" HorizontalAlignment="Left">
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <PathIcon Data="{DynamicResource FluentIconTimerRegular}" Width="13" Height="13"
+                                      VerticalAlignment="Center" Foreground="{DynamicResource DetailSecondaryText}" />
+                            <TextBlock Text="{Binding Card.RecordedPlaytime}" FontSize="18" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource DetailText}" />
+                            <TextBlock Text="已游玩时间" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource DetailSecondaryText}" />
                         </StackPanel>
-                    </Button>
-                    <Button Content="修改信息" Classes="detailAction" Command="{Binding EditCommand}" />
-                    <Button Content="搜索游戏信息" Classes="detailAction" Command="{Binding SearchCommand}" />
-                    <Button Content="打开来源网页" Classes="detailAction" Command="{Binding OpenSourceCommand}"
-                            IsVisible="{Binding HasSourcePage}" />
-                    <Button Content="下载 VNDB 游玩状态" Classes="detailAction"
-                            Command="{Binding SyncPlayStateCommand}"
-                            IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                    <Button Content="{Binding TitleToggleLabel}" Classes="detailAction"
-                            Command="{Binding ToggleTitleCommand}" IsVisible="{Binding HasAlternateTitle}" />
-                </WrapPanel>
+                    </Border>
+                    <LayoutTransformControl HorizontalAlignment="Left">
+                        <LayoutTransformControl.LayoutTransform>
+                            <ScaleTransform ScaleX="1.2" ScaleY="1.2" />
+                        </LayoutTransformControl.LayoutTransform>
+                        <WrapPanel ItemSpacing="8" LineSpacing="8">
+                        <Button Classes="detailAction accent" Command="{Binding LaunchCommand}"
+                                IsEnabled="{Binding Card.CanLaunch}" AutomationProperties.Name="启动游戏">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <PathIcon Width="15" Height="15" VerticalAlignment="Center"
+                                          Data="{DynamicResource FluentIconPlayRegular}" />
+                                <TextBlock Text="启动游戏" IsVisible="{Binding !Card.NotInstalled}" />
+                                <TextBlock Text="未安装" IsVisible="{Binding Card.NotInstalled}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Content="修改信息" Classes="detailAction" Command="{Binding EditCommand}" />
+                        <Button Content="搜索游戏信息" Classes="detailAction" Command="{Binding SearchCommand}" />
+                        <Button Content="打开来源网页" Classes="detailAction" Command="{Binding OpenSourceCommand}"
+                                IsVisible="{Binding HasSourcePage}" />
+                        <Button Content="下载 VNDB 游玩状态" Classes="detailAction"
+                                Command="{Binding SyncPlayStateCommand}"
+                                IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <Button Content="{Binding TitleToggleLabel}" Classes="detailAction"
+                                Command="{Binding ToggleTitleCommand}" IsVisible="{Binding HasAlternateTitle}" />
+                    </WrapPanel>
+                    </LayoutTransformControl>
+                </StackPanel>
 
                 <StackPanel x:Name="CharacterSection" Grid.Row="3" Margin="28,16,28,32" Spacing="12"
                             IsVisible="{Binding HasCharacters}">

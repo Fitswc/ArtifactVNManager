@@ -8,6 +8,8 @@ using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
 
+//TODO: 修改Details页面的Option Buttons 布局
+
 public partial class GameDetailsView : UserControl
 {
     private const double CollapsedDescriptionHeight = 310;
@@ -21,6 +23,7 @@ public partial class GameDetailsView : UserControl
         InitializeComponent();
         CharacterCards.SetValue(RemoteArtworkThumbnail.PreviewCacheProperty, _portraitPreviews);
         DescriptionClamp.MaxHeight = CollapsedDescriptionHeight;
+        SizeChanged += (_, _) => MoveContentToTwentyPercent();
         DescriptionClamp.SizeChanged += (_, _) => UpdateDescriptionOverflow();
         DescriptionContent.SizeChanged += (_, _) => UpdateDescriptionOverflow();
         Loaded += (_, _) =>
@@ -45,6 +48,14 @@ public partial class GameDetailsView : UserControl
     {
         BindDetails(null);
         base.OnDetachedFromVisualTree(e);
+    }
+
+    // 封面与内容位于窗口高度的 10% 处。
+    private void MoveContentToTwentyPercent()
+    {
+        if (Bounds.Height <= 0)
+            return;
+        DetailContentRow.Margin = new Thickness(28, Bounds.Height * 0.1, 36, 14);
     }
 
     private void BindDetails(GameDetailsViewModel? model)
