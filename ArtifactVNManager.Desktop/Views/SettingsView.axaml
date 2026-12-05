@@ -161,6 +161,32 @@
                                       AutomationProperties.Name="HLS 分段并发" />
                         </Grid>
                     </Border>
+                    <Border Classes="surfaceCard" Padding="16" IsEnabled="{Binding IsReady}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="简介翻译" FontWeight="SemiBold" />
+                            <TextBlock Text="大模型 API 地址（OpenAI 兼容）" Classes="secondary" />
+                            <TextBox Text="{Binding TranslationApiUrlInput, Mode=TwoWay}"
+                                     PlaceholderText="https://api.openai.com/v1"
+                                     AutomationProperties.Name="大模型 API 地址" />
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <ComboBox ItemsSource="{Binding TranslationModelOptions}"
+                                          SelectedItem="{Binding TranslationModelInput, Mode=TwoWay}"
+                                          PlaceholderText="模型名，如 gpt-4o-mini"
+                                          AutomationProperties.Name="大模型名称" />
+                                <TextBox Grid.Column="1" Text="{Binding TranslationApiKeyInput, Mode=TwoWay}"
+                                         PasswordChar="●" PlaceholderText="大模型 API Key"
+                                         AutomationProperties.Name="大模型 API 密钥" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Classes="secondary" Text="{Binding TranslationNotice}"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite" />
+                                <Button Grid.Column="1" Content="保存"
+                                        Command="{Binding SaveTranslationSettingsCommand}"
+                                        AutomationProperties.Name="保存翻译设置" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                     <StackPanel IsVisible="{Binding HasPlugins}" IsEnabled="{Binding IsReady}" Spacing="8">
                         <TextBlock Text="插件管理" Classes="sectionTitle" />
                         <ItemsControl ItemsSource="{Binding PluginOptions}">

@@ -15,6 +15,7 @@ internal sealed class ScraperSearchRow : ObservableObject
     private readonly Func<Func<Task<Bitmap?>>, Task<Bitmap?>>? _trackThumbnailLoad;
     private readonly ArtworkPreviewSession? _previews;
     private bool _isBatchMatch;
+    private string? _translatedDescription;
 
     internal ScraperSearchRow(IMetadataScraper scraper, ScrapedGame game,
         Func<ScraperSearchRow, CancellationTokenSource, Task<ScrapedGame>>? readThumbnailDetails = null,
@@ -22,7 +23,7 @@ internal sealed class ScraperSearchRow : ObservableObject
         ArtworkPreviewSession? previews = null)
     {
         Scraper = scraper;
-        Game = game;
+        Game = Clean(game);
         _readThumbnailDetails = scraper is IMetadataScraperWithDetails ? readThumbnailDetails : null;
         _trackThumbnailLoad = trackThumbnailLoad;
         _previews = previews;
@@ -34,7 +35,20 @@ internal sealed class ScraperSearchRow : ObservableObject
     public Func<int, CancellationTokenSource, Task<Bitmap?>>? CoverThumbnailLoader { get; private set; }
     internal ScrapedGame? LoadedDetails { get; private set; }
     internal ScraperCoverSource? PreviewedCover { get; private set; }
-    internal ScrapedGame Metadata => LoadedDetails ?? Game;
+    internal ScrapedGame Metadata => _translatedDescription is null
+        ? LoadedDetails ?? Game
+        : (LoadedDetails ?? Game) with { Description = _translatedDescription };
+
+    // 刮削结果在进入行时清洗一次，后续预览、保存都复用。
+    private static ScrapedGame Clean(ScrapedGame game) =>
+        DescriptionText.Clean(game.Description) is { } description && description != game.Description
+            ? game with { Description = description }
+            : game;
+
+    // 翻译后的简介覆盖刮削值；保存、详情页与后续步骤都读 Metadata。
+    internal void OverrideDescription(string? text) => _translatedDescription = DescriptionText.Clean(text);
+
+    internal bool HasTranslatedDescription => _translatedDescription is not null;
     public string Title => Game.ChineseTitle ?? Game.Title;
     public string Source => $"{Scraper.Name} · {Game.Id}";
     public string? AlternateTitle => Game.OriginalTitle != Title ? Game.OriginalTitle : null;
@@ -51,6 +65,8 @@ internal sealed class ScraperSearchRow : ObservableObject
 
     internal bool ApplyDetails(ScrapedGame details)
     {
+        _translatedDescription = null;
+        details = Clean(details);
         var previous = Metadata;
         LoadedDetails = details;
         if (ScraperCover.HasSameAddresses(previous, details))

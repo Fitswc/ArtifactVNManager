@@ -121,24 +121,68 @@ public sealed class MixedScraper(
 
     public async Task<ScrapedGame> ReadDetailsAsync(ScrapedGame game, CancellationToken cancellationToken)
     {
-        if (game.Details is not { YmgalId: { } id } sources)
+        if (game.Details is not { } sources)
             return game;
 
-        var archive = await ymgal.ReadDetailsAsync(new ScrapedGame(ymgal.Id, id, sources.YmgalTitle ?? game.Title,
-            ChineseTitle: game.ChineseTitle, Rating: sources.YmgalRating), cancellationToken).ConfigureAwait(false);
+        ScrapedGame? archive = null;
+        if (sources.YmgalId is { } id)
+            archive = await ymgal.ReadDetailsAsync(new ScrapedGame(ymgal.Id, id, sources.YmgalTitle ?? game.Title,
+                ChineseTitle: game.ChineseTitle, Rating: sources.YmgalRating), cancellationToken).ConfigureAwait(false);
+
+        // 角色优先级 YMGal > Bangumi > VNDB，同名以前者为准。
+        var characters = archive?.Details?.Characters ?? [];
+        if (sources.BangumiId is { } bangumiId)
+            characters = MergeCharacters(characters, await ReadBangumiCharactersAsync(bangumiId, cancellationToken)
+                .ConfigureAwait(false));
+        if (sources.VndbId is { } vndbId)
+            characters = MergeCharacters(characters, await ReadVndbCharactersAsync(vndbId, cancellationToken)
+                .ConfigureAwait(false));
+
         return game with
         {
-            ChineseTitle = archive.ChineseTitle ?? game.ChineseTitle,
-            Description = archive.Description ?? game.Description,
-            Rating = CombineRating(sources.VndbRating, sources.BangumiRating, archive.Rating),
+            ChineseTitle = archive?.ChineseTitle ?? game.ChineseTitle,
+            Description = archive?.Description ?? game.Description,
+            Rating = CombineRating(sources.VndbRating, sources.BangumiRating, archive?.Rating),
             Details = sources with
             {
-                Characters = archive.Details?.Characters,
-                VoiceStaff = archive.Details?.VoiceStaff,
-                Tags = GameTags.Combine(sources.Tags, archive.Details?.Tags),
-                YmgalRating = archive.Rating
+                Characters = characters,
+                VoiceStaff = archive?.Details?.VoiceStaff ?? sources.VoiceStaff,
+                Tags = GameTags.Combine(sources.Tags, archive?.Details?.Tags),
+                YmgalRating = archive?.Rating ?? sources.YmgalRating
             }
         };
+    }
+
+    private async Task<GameCharacter[]> ReadBangumiCharactersAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await bangumi.ReadCharactersAsync(id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsSourceError(error))
+        {
+            Trace.TraceWarning($"Bangumi · 角色信息: {error.Message}");
+            return [];
+        }
+    }
+
+    private async Task<GameCharacter[]> ReadVndbCharactersAsync(string id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await vndb.ReadCharactersAsync(id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsSourceError(error))
+        {
+            Trace.TraceWarning($"VNDB · 角色信息: {error.Message}");
+            return [];
+        }
+    }
+
+    private static GameCharacter[] MergeCharacters(GameCharacter[] primary, GameCharacter[] secondary)
+    {
+        var names = primary.Select(character => character.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. primary, .. secondary.Where(character => names.Add(character.Name))];
     }
 
     public Task<byte[]> DownloadImageAsync(Uri address, bool original, CancellationToken cancellationToken) =>
@@ -219,7 +263,7 @@ public sealed class MixedScraper(
         return new ScrapedGame(Id, $"{primary.SourceId}:{primary.Id}", vn?.Title ?? primary.Title,
             originalTitle, ym?.ChineseTitle ?? vn?.ChineseTitle ?? bgm?.ChineseTitle,
             vn?.Developer ?? ym?.Developer ?? bgm?.Developer, vn?.ReleaseDate ?? ym?.ReleaseDate ?? bgm?.ReleaseDate,
-            CombineRating(vn?.Rating, bgm?.Rating, ym?.Rating), vn?.Description ?? bgm?.Description,
+            CombineRating(vn?.Rating, bgm?.Rating, ym?.Rating), ym?.Description ?? bgm?.Description ?? vn?.Description,
             cover?.CoverThumbnail, cover?.CoverOriginal,
             new ScrapedGameDetails(Tags: GameTags.Combine(bgm?.Details?.Tags, vn?.Details?.Tags), LengthMinutes: vn?.Details?.LengthMinutes,
                 VndbId: vn?.Id, YmgalId: ym?.Id, BangumiId: bgm?.Id, YmgalTitle: ym?.Title,

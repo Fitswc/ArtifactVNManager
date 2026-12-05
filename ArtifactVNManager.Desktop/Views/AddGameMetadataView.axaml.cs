@@ -15,4 +15,11 @@ public partial class AddGameMetadataView : UserControl
     private void ChangeSearchSource(object? sender, SelectionChangedEventArgs e) => Owner?.ChangeSearchSource(sender, e);
     private void Search(object? sender, RoutedEventArgs e) => Owner?.Search(sender, e);
     private void SelectResult(object? sender, SelectionChangedEventArgs e) => Owner?.SelectResult(sender, e);
+
+    // 勾选后立刻翻译当前显示的简介，而不是等下一次选择。
+    private void TranslateToggleChanged(object? sender, RoutedEventArgs e)
+    {
+        if (TranslateDescriptionSwitch.IsChecked == true)
+            Owner?.RetranslateDescription();
+    }
 }

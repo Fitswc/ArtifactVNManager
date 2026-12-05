@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using ArtifactVNManager.Core.Library;
+using ArtifactVNManager.Infrastructure.Metadata;
 
 namespace ArtifactVNManager.ViewModels;
 
@@ -154,7 +155,9 @@ public sealed partial class MainViewModel
             await _imageDownloads.WaitAsync(token);
         try
         {
-            byte[] bytes = await _ymgalScraper.DownloadImageAsync(address, original: true, token);
+            // 角色图可能来自 YMGal、Bangumi 或 VNDB；混合源按域名分派下载器。
+            byte[] bytes = await _scrapers.BuiltInSources.OfType<MixedScraper>().First()
+                .DownloadImageAsync(address, original: true, token);
             byte[] png = await Task.Run(() => ArtworkCacheFile.EncodePng(bytes), token);
             try
             {

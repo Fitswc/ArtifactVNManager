@@ -12,12 +12,11 @@ using ArtifactVNManager.Core.Library;
 
 namespace ArtifactVNManager.Infrastructure.Metadata;
 
-public sealed class BangumiScraper(HttpClient client) : IMetadataScraper
+public sealed class BangumiScraper(HttpClient client) : IMetadataScraperWithDetails
 {
     private const int PageSize = 30;
     private const string ApiOrigin = "https://api.bgm.tv";
     private static readonly Uri SearchEndpoint = new($"{ApiOrigin}/v0/search/subjects?limit={PageSize}");
-
     public BangumiScraper() : this(ScraperHttp.Client)
     {
     }
@@ -54,6 +53,48 @@ public sealed class BangumiScraper(HttpClient client) : IMetadataScraper
         if (!IsImage(address) && !IsCoverEndpoint(address))
             throw new ArgumentException("Bangumi 图片地址无效。", nameof(address));
         return ScraperHttp.DownloadImageAsync(client, address, original, cancellationToken, IsImage);
+    }
+
+    public async Task<GameCharacter[]> ReadCharactersAsync(string subjectId, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(subjectId, NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0)
+            return [];
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        request.CancelAfter(ScraperHttp.Timeout);
+        using var response = await client.GetAsync(new Uri($"{ApiOrigin}/v0/subjects/{id}/characters"), request.Token)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
+        var characters = await response.Content.ReadFromJsonAsync(BangumiJsonContext.Default.BangumiCharacterArray,
+            request.Token).ConfigureAwait(false);
+        return characters is null
+            ? []
+            : [.. characters.Select((character, index) => ToCharacter(character, index)).OfType<GameCharacter>()];
+    }
+
+    public async Task<ScrapedGame> ReadDetailsAsync(ScrapedGame game, CancellationToken cancellationToken)
+    {
+        var characters = await ReadCharactersAsync(game.Id, cancellationToken).ConfigureAwait(false);
+        return game with
+        {
+            Details = (game.Details ?? new ScrapedGameDetails()) with
+            {
+                Characters = characters,
+                BangumiId = game.Id
+            }
+        };
+    }
+
+    private static GameCharacter? ToCharacter(BangumiCharacter character, int index)
+    {        string? name = Clean(character.Name);
+        if (name is null)
+            return null;
+
+        var actor = character.Actors?.FirstOrDefault(candidate => Clean(candidate.Name) is not null);
+        return new GameCharacter(name, Clean(actor?.Name), character.Id, actor?.Id, index,
+            ParseImage(character.Images?.Medium) ?? ParseImage(character.Images?.Small)
+            ?? ParseImage(character.Images?.Grid));
     }
 
     private ScrapedGame ToGame(BangumiSubject subject)
@@ -131,6 +172,15 @@ internal sealed record BangumiSubject(
 
 internal sealed record BangumiTag(string? Name);
 
+internal sealed record BangumiCharacter(
+    int Id,
+    string? Name,
+    string? Relation,
+    BangumiImages? Images,
+    BangumiActor[]? Actors);
+
+internal sealed record BangumiActor(int Id, string? Name, BangumiImages? Images);
+
 internal sealed record BangumiRating(double Score);
 
 internal sealed record BangumiImages(string? Common, string? Small, string? Large, string? Medium, string? Grid);
@@ -140,4 +190,5 @@ internal sealed record BangumiInfobox(string Key, JsonElement Value);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(BangumiQuery))]
 [JsonSerializable(typeof(BangumiPage))]
+[JsonSerializable(typeof(BangumiCharacter[]))]
 internal partial class BangumiJsonContext : JsonSerializerContext;

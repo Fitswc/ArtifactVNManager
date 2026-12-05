@@ -161,6 +161,32 @@ public sealed class Phase1InfrastructureTests : IDisposable
     }
 
     [Fact]
+    public async Task RetiredTranslationSettingsAreRemovedOnRead()
+    {
+        var config = new JsonConfigStore(Paths);
+        await config.InitializeAsync(TestCancellation);
+        string file = Path.Combine(Paths.ConfigDirectory, "settings.json");
+        await File.WriteAllTextAsync(file, """
+            {
+              "theme": "dark",
+              "translationProvider": "deepl",
+              "deepLApiUrl": "https://api-free.deepl.com/v2/translate",
+              "deepLApiKey": "secret",
+              "unknown": { "keep": true }
+            }
+            """, TestCancellation);
+
+        var settings = await config.ReadSettingsAsync(TestCancellation);
+
+        Assert.Equal("dark", settings.Theme);
+        using var contents = JsonDocument.Parse(await File.ReadAllTextAsync(file, TestCancellation));
+        Assert.False(contents.RootElement.TryGetProperty("translationProvider", out _));
+        Assert.False(contents.RootElement.TryGetProperty("deepLApiUrl", out _));
+        Assert.False(contents.RootElement.TryGetProperty("deepLApiKey", out _));
+        Assert.True(contents.RootElement.GetProperty("unknown").GetProperty("keep").GetBoolean());
+    }
+
+    [Fact]
     public async Task CancelledSettingsWritePreservesThePreviousFileAndLeavesNoTemporaryFile()
     {
         var config = new JsonConfigStore(Paths);

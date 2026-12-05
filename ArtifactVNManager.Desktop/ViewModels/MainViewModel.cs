@@ -110,7 +110,8 @@ public sealed partial class MainViewModel : ViewModelBase
         get => _selectedPage;
         set
         {
-            if (_selectedPage != value)
+            // 详情页打开时点当前页也要退出详情，否则同页赋值会被当成无变化。
+            if (_selectedPage != value || GameDetails is not null)
                 NavigateTo(value);
         }
     }
@@ -590,6 +591,7 @@ public sealed partial class MainViewModel : ViewModelBase
             SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments;
             HlsSegmentConcurrency = Math.Clamp(settings.HlsSegmentConcurrency, 1, 8);
             SelectedHlsSegmentConcurrency = HlsSegmentConcurrency;
+            ApplyTranslationSettings(settings);
             ApplyDownloadSettings();
             VndbTokenInput = settings.VndbToken;
             HomeMediaPath = settings.HomeMediaPath is { } mediaPath && Path.IsPathFullyQualified(mediaPath)
@@ -901,6 +903,13 @@ public sealed partial class MainViewModel : ViewModelBase
 
         var selected = row?.PreviewedCover;
         var metadata = row is null ? null : row.LoadedDetails ?? await ReadScraperDetailsAsync(row, request);
+        // 入库一律写清洗后的简介；有译文时用译文覆盖。
+        if (metadata is not null)
+            metadata = metadata with
+            {
+                Description = DescriptionText.Clean(
+                    row is { HasTranslatedDescription: true } ? row.Metadata.Description : metadata.Description)
+            };
         byte[]? cover = null;
         if (row is not null && metadata is not null)
             cover = await ReadCoverForImportAsync(row.Scraper, metadata, request) ?? previewCover;

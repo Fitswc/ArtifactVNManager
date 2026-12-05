@@ -49,6 +49,8 @@ public partial class App : Application
             var shutdownToken = shutdown.Token;
             var viewModel = provider.GetRequiredService<MainViewModel>();
             var window = new MainWindow { DataContext = viewModel };
+            // 插件扫描约 0.5–0.9 秒，趁窗口还在初始化先建好 LibVLC 实例。
+            HomeVideoPlayback.Prewarm();
             window.Opened += (_, _) => window.RequestAnimationFrame(elapsed => Dispatcher.UIThread.Post(
                 () => _ = viewModel.InitializeAsync(shutdownToken), DispatcherPriority.Background));
             desktop.Exit += (_, args) =>

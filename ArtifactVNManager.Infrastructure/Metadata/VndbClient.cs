@@ -19,6 +19,7 @@ public sealed class VndbClient(HttpClient httpClient)
 {
     private static readonly Uri VisualNovels = new("https://api.vndb.org/kana/vn");
     private static readonly Uri Releases = new("https://api.vndb.org/kana/release");
+    private static readonly Uri Characters = new("https://api.vndb.org/kana/character");
     private static readonly Uri UserList = new("https://api.vndb.org/kana/ulist");
     private const int MaxThumbnailBytes = 1024 * 1024;
     private const int MaxOriginalBytes = 16 * 1024 * 1024;
@@ -422,6 +423,32 @@ public sealed class VndbClient(HttpClient httpClient)
     private static bool IsVisualNovelId(string? id) =>
         id is { Length: > 1 } && id[0] == 'v' && id.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
 
+    public async Task<GameCharacter[]> ReadCharactersAsync(string vnId, CancellationToken cancellationToken)
+    {
+        var query = new VndbQuery(new JsonArray("vn", "=", vnId), "name,original,image{url,thumbnail}", "id", 100);
+        using var response = await httpClient.PostAsJsonAsync(Characters, query, Json.VndbQuery, cancellationToken)
+            .ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+        response.EnsureSuccessStatusCode();
+        var page = await response.Content.ReadFromJsonAsync(Json.VndbCharacterPage, cancellationToken)
+            .ConfigureAwait(false);
+        return page?.Results is null
+            ? []
+            : [.. page.Results.Select(ToCharacter).OfType<GameCharacter>()];
+    }
+
+    private static GameCharacter? ToCharacter(VndbCharacterEntry entry)
+    {
+        string? name = entry.Original ?? entry.Name;
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        long? id = entry.Id is { Length: > 1 } raw && long.TryParse(raw.AsSpan(1), out long parsed) ? parsed : null;
+        return new GameCharacter(name.Trim(), null, id, null, null,
+            ParseImageUri(entry.Image?.Thumbnail) ?? ParseImageUri(entry.Image?.Url));
+    }
+
     private static VndbGame ToGame(VndbEntry entry)
     {
         var titles = entry.Titles ?? [];
@@ -459,6 +486,10 @@ internal sealed record VndbQuery(
     int? Page = null);
 
 internal sealed record VndbPage(VndbEntry[]? Results, bool More);
+
+internal sealed record VndbCharacterPage(VndbCharacterEntry[]? Results);
+
+internal sealed record VndbCharacterEntry(string? Id, string? Name, string? Original, VndbImage? Image);
 
 internal sealed record VndbArtworkPage(VndbArtworkEntry[]? Results, bool More);
 
@@ -509,6 +540,7 @@ internal sealed record VndbUserListLabel(int Id);
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(VndbQuery))]
 [JsonSerializable(typeof(VndbPage))]
+[JsonSerializable(typeof(VndbCharacterPage))]
 [JsonSerializable(typeof(VndbArtworkPage))]
 [JsonSerializable(typeof(VndbUserListPage))]
 [JsonSerializable(typeof(VndbGame))]

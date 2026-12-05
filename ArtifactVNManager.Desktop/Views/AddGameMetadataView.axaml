@@ -6,22 +6,25 @@
              x:Class="ArtifactVNManager.Views.AddGameMetadataView">
     <Grid RowDefinitions="Auto,*" RowSpacing="14">
         <StackPanel Spacing="6">
-            <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                 <TextBlock x:Name="TitleLabel" Text="游戏标题" Classes="fieldLabel" />
-                <TextBlock x:Name="SourceLabel" Grid.Column="1" Text="来源" Classes="fieldLabel" />
                 <TextBox x:Name="SearchTitle" Grid.Row="1" PlaceholderText="输入游戏标题"
                          AutomationProperties.LabeledBy="{Binding #TitleLabel}"
                          TextChanged="ChangeSearchTitle" KeyDown="SearchOnEnter" />
-                <ComboBox x:Name="SearchSource" Grid.Row="1" Grid.Column="1" MinWidth="120" MaxWidth="220"
+                <CheckBox x:Name="TranslateDescriptionSwitch" Grid.Row="1" Grid.Column="1"
+                          Content="翻译简介" VerticalAlignment="Center" IsChecked="False"
+                          IsCheckedChanged="TranslateToggleChanged"
+                          AutomationProperties.Name="翻译简介" />
+                <ComboBox x:Name="SearchSource" Grid.Row="1" Grid.Column="2" MinWidth="120" MaxWidth="220"
                           SelectionChanged="ChangeSearchSource"
-                          AutomationProperties.LabeledBy="{Binding #SourceLabel}">
+                          AutomationProperties.Name="来源">
                     <ComboBox.ItemTemplate>
                         <DataTemplate x:DataType="library:IMetadataScraper">
                             <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Button x:Name="SearchButton" Grid.Row="1" Grid.Column="2" Click="Search" IsEnabled="False"
+                <Button x:Name="SearchButton" Grid.Row="1" Grid.Column="3" Click="Search" IsEnabled="False"
                         AutomationProperties.Name="搜索游戏信息">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <PathIcon Data="{DynamicResource FluentIconSearchRegular}" Width="15" Height="15" />

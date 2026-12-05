@@ -80,19 +80,30 @@ public partial class GameEditorWindow
             || CharactersPage.CharacterSource.SelectedItem is not EditorSource { Source: IMetadataScraperWithDetails source })
             return;
 
-        bool needsYmgalId = source is YmgalScraper or MixedScraper;
-        string? sourceGameId = needsYmgalId ? _scraperIds.YmgalId : game.ExternalSource == source.Id ? game.ExternalId : null;
-        if (string.IsNullOrWhiteSpace(sourceGameId))
+        bool isMixed = source is MixedScraper;
+        var ids = isMixed
+            ? _scraperIds.WithFallback(ScraperGameIds.From(game.ExternalSource, game.ExternalId, null))
+            : _scraperIds;
+        string? sourceGameId = source switch
         {
-            string sourceName = needsYmgalId ? "月幕Gal" : source.Name;
-            SetCharacterFetchStatus($"缺少 {sourceName} 游戏 ID。请先在「信息」页从刮削源导入这款游戏的资料。");
+            MixedScraper => ids.YmgalId ?? ids.BangumiId ?? ids.VndbId,
+            YmgalScraper => ids.YmgalId,
+            VndbScraper => ids.VndbId ?? (game.ExternalSource == source.Id ? game.ExternalId : null),
+            BangumiScraper => ids.BangumiId ?? (game.ExternalSource == source.Id ? game.ExternalId : null),
+            _ => game.ExternalSource == source.Id ? game.ExternalId : null
+        };
+        if (!isMixed && string.IsNullOrWhiteSpace(sourceGameId))
+        {
+            SetCharacterFetchStatus($"缺少 {source.Name} 游戏 ID。请先在「信息」页从刮削源导入这款游戏的资料。");
             return;
         }
 
         var metadata = source is MixedScraper
-            ? new ScrapedGame(source.Id, $"{YmgalScraper.SourceId}:{sourceGameId}", game.Title,
-                Details: new ScrapedGameDetails(YmgalId: sourceGameId))
-            : new ScrapedGame(source.Id, sourceGameId, game.Title);
+            ? new ScrapedGame(source.Id,
+                ids.YmgalId is { } ymgalId ? $"{YmgalScraper.SourceId}:{ymgalId}" : "mixed:local",
+                game.Title,
+                Details: new ScrapedGameDetails(VndbId: ids.VndbId, BangumiId: ids.BangumiId, YmgalId: ids.YmgalId))
+            : new ScrapedGame(source.Id, sourceGameId!, game.Title);
         _characterLoad = FetchCharactersAsync(library, game.Id, new ScraperSearchRow(source, metadata));
     }
 
@@ -106,7 +117,9 @@ public partial class GameEditorWindow
             _imageLifetime.Token.ThrowIfCancellationRequested();
             if (details.Details?.Characters is not { Length: > 0 } characters)
             {
-                SetCharacterFetchStatus($"{row.Scraper.Name} 的这条游戏档案没有角色信息。");
+                SetCharacterFetchStatus(row.Scraper is MixedScraper
+                    ? "月幕Gal、Bangumi、VNDB 都没有可用的角色数据。"
+                    : $"{row.Scraper.Name} 的这条游戏档案没有角色信息。");
                 return;
             }
 

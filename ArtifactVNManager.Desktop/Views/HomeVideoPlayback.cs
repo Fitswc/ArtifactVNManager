@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -22,6 +23,9 @@ internal sealed class HomeVideoPlayback : IDisposable
     // start-time 被容器忽略时，最多再等这么久就用手上这一帧，避免预览迟迟不出现。
     private static readonly TimeSpan CaptureWaitLimit = TimeSpan.FromMilliseconds(800);
     private static readonly SKSamplingOptions FrameSampling = new(SKFilterMode.Linear);
+    // LibVLC 的插件扫描按进程只做一次（实测首次 libvlc_new 约 0.5–0.9 秒），实例必须复用。
+    private static readonly object LibrariesGate = new();
+    private static readonly Dictionary<string, LibVLC> Libraries = [];
 
     private readonly LibVLC _library;
     private readonly MediaPlayer _player;
@@ -54,42 +58,69 @@ internal sealed class HomeVideoPlayback : IDisposable
         _ => ["--avcodec-hw=none"]
     };
 
+    private static string[] Options(string decodeMode, bool capture) =>
+    [
+        "--no-video-title-show", "--no-avcodec-dr",
+        .. capture ? ["--avcodec-hw=none"] : DecodeOptions(decodeMode),
+        .. capture ? ["--no-audio"] : Array.Empty<string>()
+    ];
+
+    private static LibVLC SharedLibrary(string[] options)
+    {
+        string key = string.Join('\u001f', options);
+        lock (LibrariesGate)
+        {
+            if (Libraries.TryGetValue(key, out var library))
+                return library;
+            LibVLCSharp.Shared.Core.Initialize();
+            library = new LibVLC(options);
+            Libraries[key] = library;
+            return library;
+        }
+    }
+
+    /// <summary>在主页视频之前把实例建好，避免第一次播放承担插件扫描。</summary>
+    internal static void Prewarm(string decodeMode = "auto")
+    {
+        string[] playback = Options(decodeMode, capture: false);
+        string[] capture = Options("auto", capture: true);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _ = SharedLibrary(playback);
+                _ = SharedLibrary(capture);
+            }
+            catch (Exception error) when (error is VLCException or DllNotFoundException or BadImageFormatException)
+            {
+                Trace.TraceWarning($"无法预热 LibVLC：{error.Message}");
+            }
+        });
+    }
+
     private HomeVideoPlayback(bool muted, int thumbnailWidth, string decodeMode = "auto")
     {
         _thumbnailWidth = thumbnailWidth;
         if (thumbnailWidth > 0)
             _capture = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        LibVLCSharp.Shared.Core.Initialize();
-        // 取帧实例只要一帧，硬件解码没有收益，还会让 VLC 先探测 D3D 格式再回退，直接关掉。
-        string[] decode = _capture is null ? DecodeOptions(decodeMode) : ["--avcodec-hw=none"];
-        // Keep decoder buffers independent of the video output when playback is stopped early.
-        string[] options = ["--no-video-title-show", "--no-avcodec-dr", .. decode];
-        _library = new LibVLC(_capture is null ? options : [.. options, "--no-audio"]);
+        _library = SharedLibrary(Options(decodeMode, capture: _capture is not null));
+        _player = new MediaPlayer(_library);
         try
         {
-            _player = new MediaPlayer(_library);
-            try
-            {
-                if (_capture is null)
-                    SetMuted(muted);
-                else
-                    // 在 vout 回调里不去问 LibVLC 当前时间（有重入风险），改由事件推动。
-                    _player.TimeChanged += OnTimeChanged;
-                _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
-                _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
-                _player.EndReached += OnFinished;
-                _player.EncounteredError += OnFailed;
-            }
-            catch
-            {
-                _player.Dispose();
-                throw;
-            }
+            if (_capture is null)
+                SetMuted(muted);
+            else
+                // 在 vout 回调里不去问 LibVLC 当前时间（有重入风险），改由事件推动。
+                _player.TimeChanged += OnTimeChanged;
+            _player.SetVideoCallbacks(LockFrame, null, DisplayFrame);
+            _player.SetVideoFormatCallbacks(ConfigureFrames, ReleaseFrames);
+            _player.EndReached += OnFinished;
+            _player.EncounteredError += OnFailed;
         }
         catch
         {
-            _library.Dispose();
+            _player.Dispose();
             throw;
         }
     }
@@ -344,7 +375,6 @@ internal sealed class HomeVideoPlayback : IDisposable
             _player.TimeChanged -= OnTimeChanged;
         _player.Stop();
         _player.Dispose();
-        _library.Dispose();
         lock (_frames)
             FreeFrames();
     }

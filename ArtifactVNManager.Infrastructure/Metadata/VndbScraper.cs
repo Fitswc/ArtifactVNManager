@@ -6,7 +6,7 @@ using ArtifactVNManager.Core.Library;
 
 namespace ArtifactVNManager.Infrastructure.Metadata;
 
-public sealed class VndbScraper(VndbClient client) : IMetadataScraper
+public sealed class VndbScraper(VndbClient client) : IMetadataScraperWithDetails
 {
     public string Id => "vndb";
     public string Name => "VNDB";
@@ -29,6 +29,22 @@ public sealed class VndbScraper(VndbClient client) : IMetadataScraper
 
     public Task<VndbArtworkGallery> GetGalleryAsync(ScrapedGame game, CancellationToken cancellationToken) =>
         client.GetGalleryAsync(game.Id, game.CoverThumbnail, cancellationToken);
+
+    public Task<GameCharacter[]> ReadCharactersAsync(string vnId, CancellationToken cancellationToken) =>
+        client.ReadCharactersAsync(vnId, cancellationToken);
+
+    public async Task<ScrapedGame> ReadDetailsAsync(ScrapedGame game, CancellationToken cancellationToken)
+    {
+        var characters = await client.ReadCharactersAsync(game.Id, cancellationToken).ConfigureAwait(false);
+        return game with
+        {
+            Details = (game.Details ?? new ScrapedGameDetails()) with
+            {
+                Characters = characters,
+                VndbId = game.Id
+            }
+        };
+    }
 
     public Task<VndbArtworkGallery> GetSafeGalleryAsync(string gameId, CancellationToken cancellationToken) =>
         client.GetSafeGalleryAsync(gameId, cancellationToken);

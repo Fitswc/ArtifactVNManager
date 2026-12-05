@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -25,6 +26,10 @@ public sealed record AppSettings
     public string VideoDecodeMode { get; init; } = "auto";
     public int YtDlpConcurrentFragments { get; init; } = DefaultYtDlpConcurrentFragments;
     public int HlsSegmentConcurrency { get; init; } = DefaultHlsSegmentConcurrency;
+    public string? TranslationApiUrl { get; init; }
+    public string? TranslationModel { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TranslationApiKey { get; init; }
     public int ImageDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int PortraitDownloadConcurrency { get; init; } = DefaultImageDownloadConcurrency;
     public int VideoDownloadConcurrency { get; init; } = DefaultVideoDownloadConcurrency;
@@ -62,15 +67,56 @@ public sealed class JsonConfigStore(AppDataPaths paths)
     }
 
     public Task<AppSettings> ReadSettingsAsync(CancellationToken cancellationToken = default) =>
-        ReadAsync(SettingsFile, Json.AppSettings, cancellationToken);
+        ReadSettingsCoreAsync(cancellationToken);
+
+    private async Task<AppSettings> ReadSettingsCoreAsync(CancellationToken cancellationToken)
+    {
+        var settings = await ReadAsync(SettingsFile, Json.AppSettings, cancellationToken).ConfigureAwait(false);
+        var secrets = new SecretProtector(paths);
+        var withKey = settings with
+        {
+            TranslationApiKey = secrets.Unprotect(settings.TranslationApiKey)
+        };
+        var cleaned = RemoveRetiredTranslationSettings(withKey);
+        if (!ReferenceEquals(cleaned, withKey))
+            await WriteSettingsAsync(cleaned, cancellationToken).ConfigureAwait(false);
+        return cleaned;
+    }
 
     public string ScrapersPath => ConfigPath(ScrapersFile);
 
     internal Task<ScraperSettings> ReadScrapersAsync(CancellationToken cancellationToken) =>
         ReadAsync(ScrapersFile, Json.ScraperSettings, cancellationToken);
 
-    public Task WriteSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default) =>
-        WriteAsync(SettingsFile, settings, Json.AppSettings, overwrite: true, cancellationToken);
+    public Task WriteSettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
+    {
+        var cleaned = RemoveRetiredTranslationSettings(settings);
+        var secrets = new SecretProtector(paths);
+        return WriteAsync(SettingsFile, cleaned with
+        {
+            TranslationApiKey = secrets.Protect(cleaned.TranslationApiKey)
+        }, Json.AppSettings, overwrite: true, cancellationToken);
+    }
+
+    private static AppSettings RemoveRetiredTranslationSettings(AppSettings settings)
+    {
+        if (settings.AdditionalSettings is not { Count: > 0 } additional)
+            return settings;
+
+        Dictionary<string, JsonElement>? remaining = null;
+        foreach (string name in additional.Keys)
+        {
+            if (!name.Equals("deepLApiUrl", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("deepLApiKey", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("translationProvider", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            remaining ??= new Dictionary<string, JsonElement>(additional, StringComparer.Ordinal);
+            remaining.Remove(name);
+        }
+
+        return remaining is null ? settings : settings with { AdditionalSettings = remaining };
+    }
 
     internal Task<Dictionary<string, bool>> ReadPluginsAsync(CancellationToken cancellationToken) =>
         ReadAsync(PluginsFile, Json.DictionaryStringBoolean, cancellationToken);

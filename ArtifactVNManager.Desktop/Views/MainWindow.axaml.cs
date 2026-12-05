@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using ArtifactVNManager.ViewModels;
 
 namespace ArtifactVNManager.Views;
@@ -19,6 +21,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // 鼠标侧键后退复用详情页的返回命令。
+        AddHandler(PointerPressedEvent, HandleBackPointer, RoutingStrategies.Tunnel);
         // Create built-in views on first use and keep their local state when they detach.
         PageContentHost.DataTemplates.Add(new FuncDataTemplate<HomePage>(static page => page is not null, page =>
         {
@@ -40,8 +44,19 @@ public partial class MainWindow : Window
         }));
     }
 
-    internal Task OpenGameDetailsAsync(MainViewModel model, GameCard card) =>
-        model.OpenGameDetailsAsync(card, EditGameAsync, OpenGameDialogAsync);
+    private void HandleBackPointer(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.XButton1Pressed)
+            return;
+        if (DataContext is not MainViewModel { GameDetails: not null } model)
+            return;
+
+        e.Handled = true;
+        if (model.BackFromGameDetailsCommand.CanExecute(null))
+            model.BackFromGameDetailsCommand.Execute(null);
+    }
+
+    internal Task OpenGameDetailsAsync(MainViewModel model, GameCard card) =>        model.OpenGameDetailsAsync(card, EditGameAsync, OpenGameDialogAsync);
 
     internal Task OpenFeaturedDetailsAsync(GameCard card) =>
         RunLibraryActionAsync(model => OpenGameDetailsAsync(model, card));

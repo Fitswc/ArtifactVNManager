@@ -31,6 +31,8 @@ public partial class AddGameWindow : WorkWindow
     private byte[]? _coverBytes;
     private CancellationTokenSource? _searchRequest;
     private CancellationTokenSource? _detailsRequest;
+    private CancellationTokenSource? _translationRequest;
+    private Task _translationLoad = Task.CompletedTask;
     private Task _detailsLoad = Task.CompletedTask;
     private CancellationTokenSource? _coverRequest;
     private CancellationTokenSource? _galleryRequest;
@@ -79,6 +81,7 @@ public partial class AddGameWindow : WorkWindow
                 _library.PropertyChanged -= OnLibraryPropertyChanged;
             CancelSearch();
             ClearDetails();
+            CancelTranslation();
             ClearCover();
             ClearGallery();
             CancelOpeningVideoSearch();
@@ -379,8 +382,16 @@ public partial class AddGameWindow : WorkWindow
 
     private async Task ShowDetailsAsync(ScraperSearchRow? row)
     {
-        SearchStep.PreviewPane.GameDescription.Text = row is null ? null : ScrapedDetailsText.Format(row.Metadata.Description, row.Metadata.Details);
-        if (_closed || _library is null || row?.Scraper is not IMetadataScraperWithDetails || row.LoadedDetails is not null)
+        if (row is null)
+        {
+            SearchStep.PreviewPane.GameDescription.Text = null;
+            CancelTranslation();
+            UpdateActions();
+            return;
+        }
+
+        ShowDescription(row, row.Metadata.Description, row.Metadata.Details);
+        if (_closed || _library is null || row.Scraper is not IMetadataScraperWithDetails || row.LoadedDetails is not null)
         {
             UpdateActions();
             return;
@@ -395,9 +406,9 @@ public partial class AddGameWindow : WorkWindow
             var metadata = await _library.ReadScraperDetailsAsync(row, request);
             if (_detailsRequest == request)
             {
-                SearchStep.PreviewPane.GameDescription.Text = ScrapedDetailsText.Format(metadata.Description ?? row.Game.Description, metadata.Details);
                 if (row.ApplyDetails(metadata))
                     _ = ShowCoverAsync(row);
+                ShowDescription(row, metadata.Description ?? row.Game.Description, metadata.Details);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -417,6 +428,68 @@ public partial class AddGameWindow : WorkWindow
                 UpdateActions();
             }
         }
+    }
+
+    internal void RetranslateDescription()
+    {
+        if (SearchStep.SearchResults.SelectedItem is ScraperSearchRow row)
+            ShowDescription(row, row.Metadata.Description, row.Metadata.Details);
+    }
+
+    private void ShowDescription(ScraperSearchRow row, string? description, ScrapedGameDetails? details)
+    {
+        string? text = ScrapedDetailsText.Format(description, details);
+        SearchStep.PreviewPane.GameDescription.Text = text;
+        _translationLoad = TranslateDescriptionAsync(row, description, details, text);
+    }
+
+    // 只在简介取到之后调用；翻译结果覆盖 preview 与 row.Metadata，保存时写入译文。
+    private async Task TranslateDescriptionAsync(ScraperSearchRow row, string? description,
+        ScrapedGameDetails? details, string? originalText)
+    {
+        CancelTranslation();
+        if (SearchStep.TranslateDescriptionSwitch.IsChecked != true || _library is null
+            || !DescriptionTranslator.NeedsTranslation(description))
+            return;
+
+        using var request = new CancellationTokenSource();
+        _translationRequest = request;
+        try
+        {
+            SearchStep.PreviewPane.GameDescription.Text = "正在翻译简介…";
+            string title = row.Game.OriginalTitle ?? row.Game.Title;
+            string? translated = await _library.TranslateDescriptionAsync(title, description!, request.Token);
+            if (translated is null)
+            {
+                if (!request.IsCancellationRequested && ReferenceEquals(SearchStep.SearchResults.SelectedItem, row))
+                    SearchStep.PreviewPane.GameDescription.Text = originalText;
+                return;
+            }
+
+            if (request.IsCancellationRequested || !ReferenceEquals(SearchStep.SearchResults.SelectedItem, row))
+                return;
+
+            translated = DescriptionText.Clean(translated);
+            if (translated is null)
+                return;
+            row.OverrideDescription(translated);
+            SearchStep.PreviewPane.GameDescription.Text = ScrapedDetailsText.Format(translated, details);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_translationRequest, request))
+                _translationRequest = null;
+        }
+    }
+
+    private void CancelTranslation()
+    {
+        var request = _translationRequest;
+        _translationRequest = null;
+        request?.Cancel();
     }
 
     private void ClearDetails()
@@ -454,8 +527,7 @@ public partial class AddGameWindow : WorkWindow
             SearchStep.PreviewPane.Gallery.GalleryImages.ItemsSource = result.Images.Select(image =>
                 new VndbArtworkTile(image, _artworkPreviews.GetLoader(_library, row.Scraper, image.Thumbnail))).ToArray();
             SearchStep.PreviewPane.Gallery.GalleryImages.IsVisible = result.Images.Count > 0;
-            if (result.Images.Count > 0)
-                SearchStep.PreviewPane.Gallery.GalleryImages.ScrollIntoView(0);
+            SearchStep.PreviewPane.Gallery.ResetScroll();
             SearchStep.PreviewPane.Gallery.GalleryStatus.IsVisible = result.IsIncomplete || result.Images.Count == 0;
             SearchStep.PreviewPane.Gallery.GalleryStatus.Text = result.IsIncomplete
                 ? result.Images.Count == 0 ? "图片暂不可用。" : "部分图片暂不可用。"
@@ -678,6 +750,8 @@ public partial class AddGameWindow : WorkWindow
         {
             if (row is not null && _detailsRequest is not null)
                 await _detailsLoad;
+            if (row is not null)
+                await _translationLoad;
             SavedGameId = await _library.SaveSelectedGameAsync(title, row, _targetGameId, _executablePath, _coverBytes, request);
             if (_library.HomeOpeningVideoEnabled && openingVideo?.Video is { } picked)
                 _ = _library.DownloadPickedOpeningVideoAsync(SavedGameId, picked, title);
