@@ -8,8 +8,8 @@
         <!-- Avalonia.Headless.XUnit 12.2.0 depends on the xUnit 3.2 discovery API. -->
         <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0"/>
-        <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3"/>
-        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all"/>
+        <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
+        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" PrivateAssets="all" />
         <ProjectReference Include="../../ArtifactVNManager.Desktop/ArtifactVNManager.Desktop.csproj"/>
     </ItemGroup>
 </Project>

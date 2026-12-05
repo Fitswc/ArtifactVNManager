@@ -6,8 +6,8 @@
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0"/>
-        <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3"/>
-        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all"/>
+        <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
+        <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" PrivateAssets="all" />
         <ProjectReference Include="../../ArtifactVNManager.Core/ArtifactVNManager.Core.csproj"/>
         <ProjectReference Include="../../ArtifactVNManager.Infrastructure/ArtifactVNManager.Infrastructure.csproj"/>
     </ItemGroup>
