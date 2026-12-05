@@ -50,7 +50,8 @@ public static class DescriptionTranslator
         return han * 5 < visible;
     }
 
-    public static async Task<string[]> FetchModelsAsync(string apiUrl, string? apiKey, CancellationToken cancellationToken)
+    public static async Task<string[]> FetchModelsAsync(string apiUrl, string? apiKey, CancellationToken cancellationToken,
+        HttpClient? client = null)
     {
         if (string.IsNullOrWhiteSpace(apiUrl))
             return [];
@@ -60,7 +61,7 @@ public static class DescriptionTranslator
         if (!string.IsNullOrWhiteSpace(apiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
 
-        using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await (client ?? Client).SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var document = await JsonDocument.ParseAsync(stream, default, cancellationToken).ConfigureAwait(false);
@@ -73,17 +74,17 @@ public static class DescriptionTranslator
     }
 
     public static async Task<string?> TranslateAsync(TranslationConfig config, string? title, string text,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, HttpClient? client = null)
     {
         if (!config.IsConfigured)
             return null;
 
-        string? translated = await LlmAsync(config, title, text, cancellationToken).ConfigureAwait(false);
+        string? translated = await LlmAsync(config, title, text, cancellationToken, client ?? Client).ConfigureAwait(false);
         return string.IsNullOrWhiteSpace(translated) ? null : translated.Trim();
     }
 
     private static async Task<string?> LlmAsync(TranslationConfig config, string? title, string text,
-        CancellationToken token)
+        CancellationToken token, HttpClient client)
     {
         Uri endpoint = new(config.ApiUrl.TrimEnd('/') + "/chat/completions");
         byte[] body = ChatBody(config.Model, title, text);
@@ -95,7 +96,7 @@ public static class DescriptionTranslator
         if (!string.IsNullOrWhiteSpace(config.ApiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey.Trim());
 
-        using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
+        using var response = await client.SendAsync(request, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var document = await JsonDocument.ParseAsync(stream, default, token).ConfigureAwait(false);

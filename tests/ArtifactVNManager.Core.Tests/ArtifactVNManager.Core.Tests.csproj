@@ -10,7 +10,5 @@
         <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all"/>
         <ProjectReference Include="../../ArtifactVNManager.Core/ArtifactVNManager.Core.csproj"/>
         <ProjectReference Include="../../ArtifactVNManager.Infrastructure/ArtifactVNManager.Infrastructure.csproj"/>
-        <EmbeddedResource Include="Fixtures/library-games.sql" LogicalName="ArtifactVNManager.Tests.LibraryGames.sql"/>
-        <EmbeddedResource Include="Fixtures/game-repository-*.sql" LogicalName="ArtifactVNManager.Tests.%(Filename)%(Extension)"/>
     </ItemGroup>
 </Project>

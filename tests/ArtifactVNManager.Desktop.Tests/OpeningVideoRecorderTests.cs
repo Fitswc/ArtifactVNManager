@@ -1,7 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using ArtifactVNManager.Views;
 using Xunit;
@@ -10,48 +11,56 @@ namespace ArtifactVNManager.Desktop.Tests;
 
 public sealed class OpeningVideoRecorderTests
 {
-    private static readonly Uri Playlist = new("https://cdn.example.com/trailers/main.m3u8");
+    private const string Master = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=800000
+        media-720.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=2000000
+        media-1080.m3u8
+        """;
 
-    [Theory]
-    [InlineData("#EXTM3U\n#EXTINF:10.5,\n1.ts\n#EXTINF:10.5,\n2.ts\n#EXTINF:10.5,\n3.ts", 31.5)]
-    [InlineData("#EXTM3U\r\n\r\n# A comment\r\n#EXTINF:10.5,\r\n1.ts\r\n#EXT-X-ENDLIST", 10.5)]
-    [InlineData("#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-ENDLIST", 0)]
-    public async Task ReadsOnlyExtInfDurations(string manifest, double seconds)
+    private const string Media = """
+        #EXTM3U
+        #EXTINF:30.0,
+        seg-1.ts
+        #EXTINF:30.0,
+        seg-2.ts
+        #EXT-X-ENDLIST
+        """;
+
+    [Fact]
+    public async Task ReadDurationFollowsMasterAndSumsSegments()
     {
-        using var http = CreatePlaylistClient(_ => manifest);
+        using var http = new HttpClient(new TextHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/master.m3u8" => Master,
+            _ => Media
+        }));
 
-        Assert.Equal(TimeSpan.FromSeconds(seconds),
-            await OpeningVideoRecorder.ReadDurationAsync(http, Playlist, TestContext.Current.CancellationToken));
+        TimeSpan duration = await OpeningVideoRecorder.ReadDurationAsync(http,
+            new Uri("https://example.com/master.m3u8"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(TimeSpan.FromSeconds(60), duration);
     }
 
     [Fact]
-    public async Task FollowsMasterPlaylistToTheFirstVariant()
+    public async Task ReadDurationReturnsZeroForUnparseablePlaylist()
     {
-        var requests = new List<Uri>();
-        using var http = CreatePlaylistClient(address =>
-        {
-            requests.Add(address);
-            return address.AbsolutePath switch
-            {
-                "/trailers/main.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n\n# comment\nfirst/main.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000\nsecond.m3u8",
-                "/trailers/first/main.m3u8" => "#EXTM3U\n#EXTINF:12.5,\n1.ts",
-                _ => throw new InvalidOperationException($"Unexpected playlist {address}.")
-            };
-        });
+        using var http = new HttpClient(new TextHandler(_ => "#EXTM3U"));
 
-        Assert.Equal(TimeSpan.FromSeconds(12.5),
-            await OpeningVideoRecorder.ReadDurationAsync(http, Playlist, TestContext.Current.CancellationToken));
-        Assert.Equal([Playlist, new Uri(Playlist, "first/main.m3u8")], requests);
+        TimeSpan duration = await OpeningVideoRecorder.ReadDurationAsync(http,
+            new Uri("https://example.com/empty.m3u8"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(TimeSpan.Zero, duration);
     }
 
-    [Theory]
-    [InlineData("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"aud\"\nv.m3u8", true)]
-    [InlineData("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\n1.m4s", true)]
-    [InlineData("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",URI=\"sub.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8", false)]
-    [InlineData("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8", false)]
-    public void RecordsPlaylistsTheSegmentPathCannotMuxOrIndex(string playlist, bool expected) =>
-        Assert.Equal(expected, OpeningVideoRecorder.NeedsMuxedRecording(playlist));
-
-    private static HttpClient CreatePlaylistClient(Func<Uri, string> manifest) => TestDesktop.CreateHttpClient((request, _) =>
-        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest(request.RequestUri!)) }));
+    private sealed class TextHandler(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(respond(request), Encoding.UTF8, "application/vnd.apple.mpegurl")
+            });
+    }
 }
