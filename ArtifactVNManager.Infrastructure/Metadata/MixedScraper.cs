@@ -45,24 +45,7 @@ public sealed class MixedScraper(
             }
         }
 
-        var groups = new List<List<ScrapedGame>>();
-        foreach (var page in pages)
-        {
-            var games = page.Result?.Games ?? [];
-            var names = games.Select(GameNames.Keys).ToArray();
-            var previous = groups.Select(group => group.SelectMany(GameNames.Keys)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)).ToArray();
-            for (int i = 0; i < games.Count; i++)
-            {
-                var matches = Enumerable.Range(0, previous.Length).Where(index => previous[index].Overlaps(names[i])).ToArray();
-                if (matches.Length == 1 && names.Count(previous[matches[0]].Overlaps) == 1)
-                    groups[matches[0]].Add(games[i]);
-                else
-                    groups.Add([games[i]]);
-            }
-        }
-
-        var merged = groups.Select(Merge).ToArray();
+        var merged = GroupMatches(pages.Select(page => page.Result)).Select(Merge).ToArray();
         if (merged.Length > 0 && tagSources is { Count: > 0 })
         {
             var tagPages = await Task.WhenAll(tagSources.Select(source => SearchSourceAsync(source, title))).ConfigureAwait(false);
@@ -102,6 +85,28 @@ public sealed class MixedScraper(
         }
     }
 
+    // 跨来源按标题键归组：两边都能唯一对应时才并入已有分组，否则另起一组。
+    private static List<List<ScrapedGame>> GroupMatches(IEnumerable<ScraperSearchResult?> pages)
+    {
+        var groups = new List<List<ScrapedGame>>();
+        foreach (var page in pages)
+        {
+            var games = page?.Games ?? [];
+            var names = games.Select(GameNames.Keys).ToArray();
+            var existing = groups.Select(group => group.SelectMany(GameNames.Keys)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)).ToArray();
+            for (int i = 0; i < games.Count; i++)
+            {
+                var matches = Enumerable.Range(0, existing.Length).Where(index => existing[index].Overlaps(names[i])).ToArray();
+                if (matches.Length == 1 && names.Count(existing[matches[0]].Overlaps) == 1)
+                    groups[matches[0]].Add(games[i]);
+                else
+                    groups.Add([games[i]]);
+            }
+        }
+        return groups;
+    }
+
     // 仅在两边名称都能唯一对应时补充标签，避免同名条目互相混入标签。参见 docs/scrapers.md。
     private static void AddSourceTags(ScrapedGame[] merged, IEnumerable<ScraperSearchResult?> tagPages)
     {
@@ -132,11 +137,11 @@ public sealed class MixedScraper(
         // 角色优先级 YMGal > Bangumi > VNDB，同名以前者为准。
         var characters = archive?.Details?.Characters ?? [];
         if (sources.BangumiId is { } bangumiId)
-            characters = MergeCharacters(characters, await ReadBangumiCharactersAsync(bangumiId, cancellationToken)
-                .ConfigureAwait(false));
+            characters = MergeCharacters(characters, await ReadCharactersAsync(
+                () => bangumi.ReadCharactersAsync(bangumiId, cancellationToken), "Bangumi").ConfigureAwait(false));
         if (sources.VndbId is { } vndbId)
-            characters = MergeCharacters(characters, await ReadVndbCharactersAsync(vndbId, cancellationToken)
-                .ConfigureAwait(false));
+            characters = MergeCharacters(characters, await ReadCharactersAsync(
+                () => vndb.ReadCharactersAsync(vndbId, cancellationToken), "VNDB").ConfigureAwait(false));
 
         return game with
         {
@@ -153,28 +158,16 @@ public sealed class MixedScraper(
         };
     }
 
-    private async Task<GameCharacter[]> ReadBangumiCharactersAsync(string id, CancellationToken cancellationToken)
+    // 角色信息是可选的补充：任一来源失败都记一条警告后继续。
+    private static async Task<GameCharacter[]> ReadCharactersAsync(Func<Task<GameCharacter[]>> read, string label)
     {
         try
         {
-            return await bangumi.ReadCharactersAsync(id, cancellationToken).ConfigureAwait(false);
+            return await read().ConfigureAwait(false);
         }
         catch (Exception error) when (IsSourceError(error))
         {
-            Trace.TraceWarning($"Bangumi · 角色信息: {error.Message}");
-            return [];
-        }
-    }
-
-    private async Task<GameCharacter[]> ReadVndbCharactersAsync(string id, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await vndb.ReadCharactersAsync(id, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) when (IsSourceError(error))
-        {
-            Trace.TraceWarning($"VNDB · 角色信息: {error.Message}");
+            Trace.TraceWarning($"{label} · 角色信息: {error.Message}");
             return [];
         }
     }

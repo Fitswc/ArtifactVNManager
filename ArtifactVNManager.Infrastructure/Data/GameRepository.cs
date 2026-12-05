@@ -45,9 +45,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
     {
         WriteLibraryFiles((connection, transaction, created) =>
         {
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = LocalDatabases.ReadSql("read-legacy-covers.sql");
+            using var command = LocalDatabases.Command(connection, "read-legacy-covers.sql", transaction);
             var ids = new List<string>();
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
@@ -100,9 +98,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
         using var connection = Open(SqliteOpenMode.ReadWrite);
         // Hold the same SQLite write lock used by removal until the directory exists.
         using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        using var command = LocalDatabases.Command(connection, "read-library-game-for-edit.sql", transaction);
         command.Parameters.AddWithValue("$id", id);
         if (command.ExecuteScalar() is null)
             return false;
@@ -148,9 +144,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
 
     public bool TryStoreOpeningVideo(string id, string source) => WriteLibraryFiles((connection, transaction, created) =>
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        using var command = LocalDatabases.Command(connection, "read-library-game-for-edit.sql", transaction);
         command.Parameters.AddWithValue("$id", id);
         if (command.ExecuteScalar() is null || FindOpeningVideo(id) is not null)
             return false;
@@ -243,53 +237,48 @@ public sealed partial class GameRepository(AppDataPaths paths)
     }
 
     /// <summary>把字段替换开关写回 metadata：presentation 只保存这些开关为 true 的字段。</summary>
-    private void PatchMetadataPresentationFlags(string id, PresentationReplacementFields flags, LibraryFileWrite? files)
+    private void PatchMetadataPresentationFlags(string id, PresentationReplacementFields flags, LibraryFileWrite? files) =>
+        PatchMetadataJson(id, metadata =>
+        {
+            metadata["presentationReplacement"] = JsonSerializer.SerializeToNode(flags,
+                ConfigJsonContext.Default.PresentationReplacementFields);
+            return true;
+        }, files);
+
+    private void PatchMetadataCharacters(string id, Func<GameCharacter, GameCharacter?> patch, LibraryFileWrite? files) =>
+        PatchMetadataJson(id, root =>
+        {
+            if (root["details"]?.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails)
+                is not { Characters: { Length: > 0 } characters } details)
+                return false;
+
+            var patched = characters.Select(character => patch(character) ?? character).ToArray();
+            if (patched.SequenceEqual(characters))
+                return false;
+
+            root["details"] = JsonSerializer.SerializeToNode(details with { Characters = patched },
+                ConfigJsonContext.Default.ScrapedGameDetails);
+            return true;
+        }, files);
+
+    // metadata.json 的读-改-写共用一条路径：解析失败、节点缺失或补丁没改动内容时都不落盘。
+    private void PatchMetadataJson(string id, Func<JsonObject, bool> patch, LibraryFileWrite? files)
     {
         string path = Path.Combine(GameDataDirectory(id), "metadata.json");
-        JsonNode? root;
+        JsonObject metadata;
         try
         {
-            root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) : null;
+            if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject root
+                || !patch(root))
+                return;
+            metadata = root;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             return;
         }
 
-        if (root is not JsonObject metadata)
-            return;
-        metadata["presentationReplacement"] = JsonSerializer.SerializeToNode(flags,
-            ConfigJsonContext.Default.PresentationReplacementFields);
         byte[] bytes = Encoding.UTF8.GetBytes(metadata.ToJsonString(ConfigJsonContext.Default.Options) + "\n");
-        if (files is not null)
-            ReplaceFile(path, bytes, files);
-        else
-            WriteFileAtomically(path, bytes);
-    }
-
-    private void PatchMetadataCharacters(string id, Func<GameCharacter, GameCharacter?> patch, LibraryFileWrite? files)    {
-        string path = Path.Combine(GameDataDirectory(id), "metadata.json");
-        JsonNode? root;
-        ScrapedGameDetails? details;
-        try
-        {
-            root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) : null;
-            details = root?["details"]?.Deserialize(ConfigJsonContext.Default.ScrapedGameDetails);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return;
-        }
-
-        if (root is null || details?.Characters is not { Length: > 0 } characters)
-            return;
-        var patched = characters.Select(character => patch(character) ?? character).ToArray();
-        if (patched.SequenceEqual(characters))
-            return;
-
-        root["details"] = JsonSerializer.SerializeToNode(details with { Characters = patched },
-            ConfigJsonContext.Default.ScrapedGameDetails);
-        byte[] bytes = Encoding.UTF8.GetBytes(root.ToJsonString(ConfigJsonContext.Default.Options) + "\n");
         if (files is not null)
             ReplaceFile(path, bytes, files);
         else
@@ -400,24 +389,13 @@ public sealed partial class GameRepository(AppDataPaths paths)
         });
     }
 
-    public IReadOnlyList<string> AddScannedGames(IReadOnlyList<GameScanCandidate> candidates) =>
-        AddScannedGamesWithMetadata([.. candidates.Select(candidate => new ScannedGameImport(candidate))]);
-
-    public IReadOnlyList<string> AddScannedGamesWithMetadata(IReadOnlyList<ScannedGameImport> imports) =>
-        [.. ImportScannedGames(imports).Select(game => game.Id)];
-
-    public IReadOnlyList<(string Id, string Title, string? VndbId)> ImportScannedGames(IReadOnlyList<ScannedGameImport> imports) =>
-        [.. ImportScannedGamesWithExecutables(imports).Select(game => (game.Id, game.Title, game.VndbId))];
-
     public IReadOnlyList<(string Id, string Title, string? VndbId, string ExecutablePath)> ImportScannedGamesWithExecutables(
         IReadOnlyList<ScannedGameImport> imports) =>
         WriteLibraryFiles<IReadOnlyList<(string Id, string Title, string? VndbId, string ExecutablePath)>>((connection, transaction, created) =>
         {
             var known = new HashSet<string>(LocalGameScanner.PathComparer);
-            using (var command = connection.CreateCommand())
+            using (var command = LocalDatabases.Command(connection, "read-library-executables.sql", transaction))
             {
-                command.Transaction = transaction;
-                command.CommandText = LocalDatabases.ReadSql("read-library-executables.sql");
                 using var rows = command.ExecuteReader();
                 while (rows.Read())
                 {
@@ -461,9 +439,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
     private static Dictionary<string, string> ReadGameNames(SqliteConnection connection, SqliteTransaction transaction,
         string? excludeId = null)
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("read-library-game-names.sql");
+        using var command = LocalDatabases.Command(connection, "read-library-game-names.sql", transaction);
         command.Parameters.AddWithValue("$exclude", (object?)excludeId ?? DBNull.Value);
         using var rows = command.ExecuteReader();
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -571,9 +547,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             game = game with { CoverPath = CopyGameArtwork(game.CoverPath, CoverFile(id), created) };
         }
         game = game with { BannerPath = CopyGameArtwork(game.BannerPath, $"games/{id}/banner.img", created) };
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("create-library-game.sql");
+        using var command = LocalDatabases.Command(connection, "create-library-game.sql", transaction);
         Bind(command, id, game, localStatus);
         BindMetadataIdentity(command, metadata);
         command.ExecuteNonQuery();
@@ -632,41 +606,14 @@ public sealed partial class GameRepository(AppDataPaths paths)
                     presentation is not null && presentation.Description != originalPresentation?.Description
             };
 
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = LocalDatabases.ReadSql("update-library-game.sql");
+            using var command = LocalDatabases.Command(connection, "update-library-game.sql", transaction);
             Bind(command, id, game, localStatus);
             command.ExecuteNonQuery();
             if (presentation is not null)
             {
-                var saved = presentation with
-                {
-                    // 只有开关为 true 的字段才存值；否则读回时用 metadata 的值。
-                    Title = flags.Title ? game.Title : null,
-                    OriginalTitle = flags.OriginalTitle ? game.OriginalTitle : null,
-                    TranslatedTitle = flags.TranslatedTitle ? game.TranslatedTitle : null,
-                    Developer = flags.Developer ? game.Developer : null,
-                    ReleaseDate = flags.ReleaseDate ? game.ReleaseDate : null,
-                    Rating = flags.Rating ? game.Rating : null,
-                    CoverPath = flags.Cover ? game.CoverPath : null,
-                    BannerPath = flags.Banner ? game.BannerPath : null,
-                    Description = flags.Description ? presentation.Description : null,
-                    BackdropPath = CopyPresentationMedia(presentation.BackdropPath, "backdrop.img", video: false),
-                    AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
-                        .Select(path => CopyPresentationMedia(path, "backdrop.img", video: false))
-                        .OfType<string>().ToArray(),
-                    OpeningVideoPath = CopyPresentationMedia(presentation.OpeningVideoPath, "opening", video: true),
-                    Characters = presentation.Characters?.Select((character, index) => character with
-                    {
-                        // 只有开关为 true 的角色才把覆盖图写进 presentation，其余回落到 metadata 的路径。
-                        LocalImagePath = character.PresentationReplacement
-                            ? CopyPresentationMedia(character.LocalImagePath, $"character-{index}.img", video: false)
-                            : null
-                    }).ToArray()
-                };
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(saved, ConfigJsonContext.Default.GamePresentation);
-                if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(
-                        JsonSerializer.SerializeToUtf8Bytes(originalPresentation, ConfigJsonContext.Default.GamePresentation)))
+                var saved = BuildSavedPresentation(id, game, presentation, flags, created);
+                var bytes = SerializePresentation(saved);
+                if (originalPresentation is null || !bytes.AsSpan().SequenceEqual(SerializePresentation(originalPresentation)))
                     ReplaceFile(Path.Combine(GameDataDirectory(id), "presentation.json"), bytes, created);
                 // 替换开关存在 metadata，编辑器改了它就得同步回去。
                 if (saved.Characters is { Length: > 0 } editedCharacters)
@@ -684,27 +631,57 @@ public sealed partial class GameRepository(AppDataPaths paths)
             if (!scraperIds.IsEmpty)
                 SaveScraperIds(id, scraperIds, created);
             return true;
-
-            string? CopyPresentationMedia(string? source, string name, bool video)
-            {
-                if (string.IsNullOrWhiteSpace(source))
-                    return null;
-                string fullPath = Path.GetFullPath(source, paths.RootDirectory);
-                string directory = Path.Combine(GameDataDirectory(id), "presentation");
-                string relative = Path.GetRelativePath(paths.RootDirectory, fullPath).Replace(Path.DirectorySeparatorChar, '/');
-                if (Path.GetDirectoryName(fullPath) == directory)
-                    return relative;
-                if (video)
-                {
-                    string extension = Path.GetExtension(fullPath).ToLowerInvariant();
-                    if (extension is not (".mp4" or ".webm" or ".ts") || new FileInfo(fullPath).Length == 0)
-                        throw new InvalidDataException("请选择有效的 MP4、WebM 或 TS 片头视频。");
-                    name += extension;
-                }
-                return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replace: true);
-            }
         }, staleCovers);
     }
+
+    // 只有开关为 true 的字段才存值；否则读回时用 metadata 的值。
+    private GamePresentation BuildSavedPresentation(string id, GameDraft game, GamePresentation presentation,
+        PresentationReplacementFields flags, LibraryFileWrite created) => presentation with
+    {
+        Title = flags.Title ? game.Title : null,
+        OriginalTitle = flags.OriginalTitle ? game.OriginalTitle : null,
+        TranslatedTitle = flags.TranslatedTitle ? game.TranslatedTitle : null,
+        Developer = flags.Developer ? game.Developer : null,
+        ReleaseDate = flags.ReleaseDate ? game.ReleaseDate : null,
+        Rating = flags.Rating ? game.Rating : null,
+        CoverPath = flags.Cover ? game.CoverPath : null,
+        BannerPath = flags.Banner ? game.BannerPath : null,
+        Description = flags.Description ? presentation.Description : null,
+        BackdropPath = CopyPresentationMedia(id, presentation.BackdropPath, "backdrop.img", video: false, created),
+        AdditionalBackdropPaths = presentation.AdditionalBackdropPaths?
+            .Select(path => CopyPresentationMedia(id, path, "backdrop.img", video: false, created))
+            .OfType<string>().ToArray(),
+        OpeningVideoPath = CopyPresentationMedia(id, presentation.OpeningVideoPath, "opening", video: true, created),
+        // 只有开关为 true 的角色才把覆盖图写进 presentation，其余回落到 metadata 的路径。
+        Characters = presentation.Characters?.Select((character, index) => character with
+        {
+            LocalImagePath = character.PresentationReplacement
+                ? CopyPresentationMedia(id, character.LocalImagePath, $"character-{index}.img", video: false, created)
+                : null
+        }).ToArray()
+    };
+
+    private string? CopyPresentationMedia(string id, string? source, string name, bool video, LibraryFileWrite created)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+            return null;
+        string fullPath = Path.GetFullPath(source, paths.RootDirectory);
+        string directory = Path.Combine(GameDataDirectory(id), "presentation");
+        string relative = Path.GetRelativePath(paths.RootDirectory, fullPath).Replace(Path.DirectorySeparatorChar, '/');
+        if (Path.GetDirectoryName(fullPath) == directory)
+            return relative;
+        if (video)
+        {
+            string extension = Path.GetExtension(fullPath).ToLowerInvariant();
+            if (extension is not (".mp4" or ".webm" or ".ts") || new FileInfo(fullPath).Length == 0)
+                throw new InvalidDataException("请选择有效的 MP4、WebM 或 TS 片头视频。");
+            name += extension;
+        }
+        return CopyGameArtwork(fullPath, $"games/{id}/presentation/{Guid.NewGuid():N}-{name}", created, replace: true);
+    }
+
+    private static byte[] SerializePresentation(GamePresentation presentation) =>
+        JsonSerializer.SerializeToUtf8Bytes(presentation, ConfigJsonContext.Default.GamePresentation);
 
     public string ApplyScrapedMetadata(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
@@ -750,9 +727,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
                 game = game with { CoverPath = coverPath };
             }
 
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = LocalDatabases.ReadSql("apply-scraped-metadata.sql");
+            using var command = LocalDatabases.Command(connection, "apply-scraped-metadata.sql", transaction);
             BindScrapedFields(command, id, game);
             BindMetadataIdentity(command, metadata);
             ExecuteForGame(command);
@@ -808,7 +783,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
 
     private static GameCharacter[] CarryCharacterPortraits(GameCharacter[] previous, GameCharacter[] current) =>
         [.. current.Select(character =>
-            previous.FirstOrDefault(stored => SameCharacter(stored, character)) is { } stored
+            previous.FirstOrDefault(previousCharacter => SameCharacter(previousCharacter, character)) is { } stored
                 ? character with
                 {
                     LocalImagePath = stored.LocalImagePath,
@@ -892,9 +867,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
     {
         if (metadata?.Details?.Tags is not { Length: > 0 } tags)
             return;
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("add-scraped-tag.sql");
+        using var command = LocalDatabases.Command(connection, "add-scraped-tag.sql", transaction);
         command.Parameters.AddWithValue("$id", id);
         var name = command.Parameters.Add("$name", SqliteType.Text);
         foreach (string tag in tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).Distinct())
@@ -908,8 +881,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
     {
         ValidatePlayStatus(status);
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var command = connection.CreateCommand();
-        command.CommandText = LocalDatabases.ReadSql("update-library-play-status.sql");
+        using var command = LocalDatabases.Command(connection, "update-library-play-status.sql");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$status", status);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
@@ -926,8 +898,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             return;
 
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var command = connection.CreateCommand();
-        command.CommandText = LocalDatabases.ReadSql("sync-vndb-play-state.sql");
+        using var command = LocalDatabases.Command(connection, "sync-vndb-play-state.sql");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$vndb_id", vndbId);
         command.Parameters.AddWithValue("$status", (object?)state.Status ?? DBNull.Value);
@@ -944,9 +915,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
         using var connection = Open(SqliteOpenMode.ReadWrite);
         using (var transaction = connection.BeginTransaction())
         {
-            using var delete = connection.CreateCommand();
-            delete.Transaction = transaction;
-            delete.CommandText = LocalDatabases.ReadSql("delete-library-game.sql");
+            using var delete = LocalDatabases.Command(connection, "delete-library-game.sql", transaction);
             var gameId = delete.Parameters.Add("$id", SqliteType.Text);
 
             // 删除记录时一并登记待清理目录。即使提交后中断，下次清理时也能找到这些目录。
@@ -1134,9 +1103,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
 
     private static (GameDraft Game, string LocalStatus) Find(SqliteConnection connection, SqliteTransaction? transaction, string id)
     {
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = LocalDatabases.ReadSql("read-library-game-for-edit.sql");
+        using var command = LocalDatabases.Command(connection, "read-library-game-for-edit.sql", transaction);
         command.Parameters.AddWithValue("$id", id);
         using var row = command.ExecuteReader();
         if (!row.Read())
@@ -1152,31 +1119,32 @@ public sealed partial class GameRepository(AppDataPaths paths)
     private static void Bind(SqliteCommand command, string id, GameDraft game, string localStatus)
     {
         BindScrapedFields(command, id, game);
-        Set("$banner", game.BannerPath);
-        Set("$directory", game.InstallDirectory);
-        Set("$executable", game.ExecutablePath);
-        Set("$arguments", game.LaunchArguments);
-        Set("$walkthrough", game.WalkthroughPath);
-        Set("$process_name", game.MonitoredProcessName);
-        Set("$metadata_language", game.MetadataLanguage);
-        Set("$status", game.Status);
-        Set("$local_status", localStatus);
-        void Set(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        SetParameter(command, "$banner", game.BannerPath);
+        SetParameter(command, "$directory", game.InstallDirectory);
+        SetParameter(command, "$executable", game.ExecutablePath);
+        SetParameter(command, "$arguments", game.LaunchArguments);
+        SetParameter(command, "$walkthrough", game.WalkthroughPath);
+        SetParameter(command, "$process_name", game.MonitoredProcessName);
+        SetParameter(command, "$metadata_language", game.MetadataLanguage);
+        SetParameter(command, "$status", game.Status);
+        SetParameter(command, "$local_status", localStatus);
     }
 
     private static void BindScrapedFields(SqliteCommand command, string id, GameDraft game)
     {
-        Set("$id", id);
-        Set("$title", game.Title);
-        Set("$original", game.OriginalTitle);
-        Set("$translation", game.TranslatedTitle);
-        Set("$developer", game.Developer);
-        Set("$release_date", game.ReleaseDate);
-        Set("$rating", game.Rating);
-        Set("$cover", game.CoverPath);
-        Set("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-        void Set(string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        SetParameter(command, "$id", id);
+        SetParameter(command, "$title", game.Title);
+        SetParameter(command, "$original", game.OriginalTitle);
+        SetParameter(command, "$translation", game.TranslatedTitle);
+        SetParameter(command, "$developer", game.Developer);
+        SetParameter(command, "$release_date", game.ReleaseDate);
+        SetParameter(command, "$rating", game.Rating);
+        SetParameter(command, "$cover", game.CoverPath);
+        SetParameter(command, "$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
     }
+
+    private static void SetParameter(SqliteCommand command, string name, object? value) =>
+        command.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
     private static GameDraft Normalize(GameDraft draft, GameDraft? previous = null) => draft with
     {

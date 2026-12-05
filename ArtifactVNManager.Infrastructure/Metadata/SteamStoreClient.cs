@@ -119,7 +119,6 @@ public sealed class SteamStoreClient
         }
     }
 
-
     /// Last resort for entries without any Steam link: look the title up in the public store
     /// search and accept only a normalized exact match, so a wrong trailer is never attached.
     public async Task<string?> FindAppIdAsync(string title, CancellationToken cancellationToken)

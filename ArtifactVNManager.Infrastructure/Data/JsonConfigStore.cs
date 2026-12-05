@@ -66,10 +66,7 @@ public sealed class JsonConfigStore(AppDataPaths paths)
         await CreateIfMissingAsync("layout.json", [], Json.DictionaryStringJsonElement, cancellationToken);
     }
 
-    public Task<AppSettings> ReadSettingsAsync(CancellationToken cancellationToken = default) =>
-        ReadSettingsCoreAsync(cancellationToken);
-
-    private async Task<AppSettings> ReadSettingsCoreAsync(CancellationToken cancellationToken)
+    public async Task<AppSettings> ReadSettingsAsync(CancellationToken cancellationToken = default)
     {
         var settings = await ReadAsync(SettingsFile, Json.AppSettings, cancellationToken).ConfigureAwait(false);
         var secrets = new SecretProtector(paths);
@@ -116,7 +113,7 @@ public sealed class JsonConfigStore(AppDataPaths paths)
         CancellationToken cancellationToken)
     {
         var path = ConfigPath(name);
-        var temporaryPath = path + "." + System.Guid.NewGuid().ToString("N") + ".tmp";
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write,

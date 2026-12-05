@@ -153,4 +153,13 @@ public sealed class LocalDatabases(AppDataPaths paths)
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
+
+    // 内嵌脚本命令的常用形态：创建命令、绑定事务、载入脚本文本。
+    internal static SqliteCommand Command(SqliteConnection connection, string script, SqliteTransaction? transaction = null)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = ReadSql(script);
+        return command;
+    }
 }

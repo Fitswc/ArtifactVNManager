@@ -34,67 +34,66 @@ internal sealed class PluginHostService : IPluginHost, IAsyncDisposable
 
     public IReadOnlyList<PluginState> Plugins => Volatile.Read(ref _plugins);
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => RunExclusiveAsync(async () =>
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            ThrowIfDisposed();
-            if (_preferences is not null)
-                return;
+        if (_preferences is not null)
+            return;
 
-            var preferences = await _config.ReadPluginsAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var registration in _registrations.Values)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (preferences.GetValueOrDefault(registration.Info.Id) && !_active.ContainsKey(registration.Info.Id))
-                    _active.Add(registration.Info.Id, await ActivateAsync(registration).ConfigureAwait(false));
-            }
-            _preferences = preferences;
-        }
-        finally
+        var preferences = await _config.ReadPluginsAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var registration in _registrations.Values)
         {
-            Volatile.Write(ref _plugins, Snapshot());
-            _gate.Release();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (preferences.GetValueOrDefault(registration.Info.Id) && !_active.ContainsKey(registration.Info.Id))
+                _active.Add(registration.Info.Id, await ActivateAsync(registration).ConfigureAwait(false));
         }
+        _preferences = preferences;
+    }, cancellationToken);
+
+    public Task SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken = default) =>
+        RunExclusiveAsync(() => SetEnabledCoreAsync(id, enabled, cancellationToken), cancellationToken);
+
+    private async Task SetEnabledCoreAsync(string id, bool enabled, CancellationToken cancellationToken)
+    {
+        var preferences = _preferences ?? throw new InvalidOperationException("The plugin host has not initialized.");
+        var registration = _registrations[id];
+        var active = _active.GetValueOrDefault(id);
+        if ((active is not null) == enabled)
+            return;
+
+        var updated = new Dictionary<string, bool>(preferences, StringComparer.Ordinal) { [id] = enabled };
+        if (enabled)
+        {
+            // 先保存启用偏好，再在宿主状态中标记为已启用。保存失败时停用刚启动的实例。
+            var activated = await ActivateAsync(registration).ConfigureAwait(false);
+            try
+            {
+                await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception writeError)
+            {
+                await StopAfterFailureAsync(activated, writeError).ConfigureAwait(false);
+                throw;
+            }
+            _active.Add(id, activated);
+            _preferences = updated;
+            return;
+        }
+
+        await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
+        // 偏好已写入，此后即使清理失败也保持停用状态，避免重启后再次启用。
+        _active.Remove(id);
+        _preferences = updated;
+        await active!.StopAsync().ConfigureAwait(false);
     }
 
-    public async Task SetEnabledAsync(string id, bool enabled, CancellationToken cancellationToken = default)
+    // 两个公开操作共用同一把宿主锁：进入时检查释放状态，退出时刷新快照再放锁。
+    private async Task RunExclusiveAsync(Func<Task> work, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
-            var preferences = _preferences ?? throw new InvalidOperationException("The plugin host has not initialized.");
-            var registration = _registrations[id];
-            var active = _active.GetValueOrDefault(id);
-            if ((active is not null) == enabled)
-                return;
-
-            var updated = new Dictionary<string, bool>(preferences, StringComparer.Ordinal) { [id] = enabled };
-            if (enabled)
-            {
-                // 先保存启用偏好，再在宿主状态中标记为已启用。保存失败时停用刚启动的实例。
-                var activated = await ActivateAsync(registration).ConfigureAwait(false);
-                try
-                {
-                    await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception writeError)
-                {
-                    await StopAfterFailureAsync(activated, writeError).ConfigureAwait(false);
-                    throw;
-                }
-                _active.Add(id, activated);
-                _preferences = updated;
-                return;
-            }
-
-            await _config.WritePluginsAsync(updated, cancellationToken).ConfigureAwait(false);
-            // 偏好已写入，此后即使清理失败也保持停用状态，避免重启后再次启用。
-            _active.Remove(id);
-            _preferences = updated;
-            await active!.StopAsync().ConfigureAwait(false);
+            await work().ConfigureAwait(false);
         }
         finally
         {

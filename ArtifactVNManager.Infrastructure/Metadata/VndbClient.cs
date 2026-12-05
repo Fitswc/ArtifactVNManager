@@ -55,8 +55,7 @@ public sealed class VndbClient(HttpClient httpClient)
             "searchrank", 30);
         using var response = await httpClient.PostAsJsonAsync(VisualNovels, query, Json.VndbQuery, cancellationToken)
             .ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+        EnsureNotRateLimited(response);
         response.EnsureSuccessStatusCode();
 
         var page = await response.Content.ReadFromJsonAsync(Json.VndbPage, cancellationToken).ConfigureAwait(false);
@@ -124,8 +123,7 @@ public sealed class VndbClient(HttpClient httpClient)
             .ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             throw new HttpRequestException("VNDB 拒绝读取游玩记录，请检查 Token 和 listread 权限。", null, response.StatusCode);
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+        EnsureNotRateLimited(response);
         response.EnsureSuccessStatusCode();
 
         await response.Content.LoadIntoBufferAsync(ScraperHttp.MaxJsonBytes, request.Token).ConfigureAwait(false);
@@ -381,17 +379,28 @@ public sealed class VndbClient(HttpClient httpClient)
         or HttpStatusCode.RequestTimeout or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
         or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
 
+    private static void EnsureNotRateLimited(HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+    }
+
     private static TimeSpan RetryDelay(HttpResponseMessage response, int attempt, bool isKana)
     {
         bool throttled = response.StatusCode == HttpStatusCode.TooManyRequests;
         var retryAfter = response.Headers.RetryAfter;
         var limit = isKana && throttled ? KanaRateLimitWindow : MaximumArtworkRetryDelay;
-        var delay = retryAfter?.Delta
-            ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow
-                : throttled
-                    ? isKana ? (attempt == 0 ? TimeSpan.FromMinutes(1) : KanaRateLimitWindow)
-                        : TimeSpan.FromSeconds(attempt == 0 ? 15 : 60)
-                    : TimeSpan.FromSeconds(attempt + 1));
+        TimeSpan delay;
+        if (retryAfter?.Delta is { } delta)
+            delay = delta;
+        else if (retryAfter?.Date is { } date)
+            delay = date - DateTimeOffset.UtcNow;
+        else if (!throttled)
+            delay = TimeSpan.FromSeconds(attempt + 1);
+        else if (!isKana)
+            delay = TimeSpan.FromSeconds(attempt == 0 ? 15 : 60);
+        else
+            delay = attempt == 0 ? TimeSpan.FromMinutes(1) : KanaRateLimitWindow;
         // A server-requested delay beyond the cap is reported to the caller instead of waiting.
         return delay > limit ? TimeSpan.MaxValue : delay;
     }
@@ -428,8 +437,7 @@ public sealed class VndbClient(HttpClient httpClient)
         var query = new VndbQuery(new JsonArray("vn", "=", vnId), "name,original,image{url,thumbnail}", "id", 100);
         using var response = await httpClient.PostAsJsonAsync(Characters, query, Json.VndbQuery, cancellationToken)
             .ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            throw new HttpRequestException("VNDB 查询过于频繁，请稍后重试。", null, response.StatusCode);
+        EnsureNotRateLimited(response);
         response.EnsureSuccessStatusCode();
         var page = await response.Content.ReadFromJsonAsync(Json.VndbCharacterPage, cancellationToken)
             .ConfigureAwait(false);

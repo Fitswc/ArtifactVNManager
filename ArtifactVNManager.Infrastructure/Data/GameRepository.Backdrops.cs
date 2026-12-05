@@ -44,11 +44,11 @@ public sealed partial class GameRepository
         command.CommandText = "SELECT path FROM pending_backdrop_deletions WHERE game_id = $id;";
         command.Parameters.AddWithValue("$id", gameId);
         using var rows = command.ExecuteReader();
-        var paths = new HashSet<string>(LocalGameScanner.PathComparer);
+        var deleted = new HashSet<string>(LocalGameScanner.PathComparer);
         while (rows.Read())
             if (ResolvePresentationPath(rows.GetString(0)) is { } path)
-                paths.Add(path);
-        return paths;
+                deleted.Add(path);
+        return deleted;
     }
 
     public bool CleanupDeferredBackdrops(string? gameId = null)
@@ -184,5 +184,5 @@ public sealed partial class GameRepository
 
     private static IEnumerable<string> PresentationMedia(GamePresentation presentation) => BackdropPaths(presentation)
         .Concat(new[] { presentation.OpeningVideoPath }.OfType<string>())
-        .Concat((presentation.Characters ?? []).Select(character => character.LocalImagePath).OfType<string>());
+        .Concat(CharacterPaths(presentation));
 }

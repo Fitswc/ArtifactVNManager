@@ -87,7 +87,8 @@ public sealed class BangumiScraper(HttpClient client) : IMetadataScraperWithDeta
     }
 
     private static GameCharacter? ToCharacter(BangumiCharacter character, int index)
-    {        string? name = Clean(character.Name);
+    {
+        string? name = Clean(character.Name);
         if (name is null)
             return null;
 
