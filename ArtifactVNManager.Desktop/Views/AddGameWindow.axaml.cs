@@ -649,7 +649,7 @@ public partial class AddGameWindow : WorkWindow
             {
                 SearchStep.PreviewPane.CoverStatus.Text = "封面暂不可用";
                 if (decodeError is not null)
-                    _library.Notify($"{row.Source} 封面解码失败。{decodeError}", priority: NotificationPriority.CoverDecodeFailed);
+                    _library.Notify($"{row.Source} 封面解码失败。{decodeError}", rule: NotificationPriority.CoverDecodeFailed);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -763,7 +763,7 @@ public partial class AddGameWindow : WorkWindow
         }
         catch (Exception error)
         {
-            _library.Notify(error.Message, priority: NotificationPriority.AddGameFailed);
+            _library.Notify(error.Message, rule: NotificationPriority.AddGameFailed);
             ShowError(SaveError, error.Message);
         }
         finally

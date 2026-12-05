@@ -164,7 +164,7 @@ public partial class HomeView : UserControl
             if (!token.IsCancellationRequested)
             {
                 Trace.TraceError(error.ToString());
-                viewModel?.Notify($"无法播放主页视频。{error.Message}", priority: NotificationPriority.HomeVideoStartFailed);
+                viewModel?.Notify($"无法播放主页视频。{error.Message}", rule: NotificationPriority.HomeVideoStartFailed);
             }
         }
         finally
@@ -506,7 +506,7 @@ public partial class HomeView : UserControl
 
         StopPlayback();
         if (DataContext is MainViewModel viewModel)
-            viewModel.Notify(error, priority: NotificationPriority.HomeVideoPlaybackFailed);
+            viewModel.Notify(error, rule: NotificationPriority.HomeVideoPlaybackFailed);
     }
 
     // 跟着合成器的刷新节拍取帧，不再用固定 30Hz 定时器（24fps 片源会和时间片打拍子，看起来掉帧）。

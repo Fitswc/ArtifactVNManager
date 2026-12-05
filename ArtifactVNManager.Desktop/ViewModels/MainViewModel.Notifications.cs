@@ -13,6 +13,9 @@ namespace ArtifactVNManager.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    internal static readonly TimeSpan PopUpNotifyOpenDelay = TimeSpan.FromMilliseconds(800);
+    internal static readonly TimeSpan PopUpNotifyDuration = TimeSpan.FromSeconds(4);
+    private const int MaxPopUpNotifications = 3;
     private readonly ObservableCollection<BackgroundActivity> _backgroundActivities = [];
     private readonly ObservableCollection<BackgroundNotification> _notifications = [];
 
@@ -21,6 +24,8 @@ public sealed partial class MainViewModel
 
     public ReadOnlyObservableCollection<BackgroundActivity> BackgroundActivities { get; }
     public ReadOnlyObservableCollection<BackgroundNotification> Notifications { get; }
+    [ObservableProperty] public partial IReadOnlyList<object> PopUpEntries { get; private set; } = [];
+    internal event EventHandler? PopUpNotifyRequested;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty), nameof(ShowsActivityRing))]
@@ -92,7 +97,7 @@ public sealed partial class MainViewModel
                 Trace.TraceWarning($"Failed: {title}{Environment.NewLine}{error}");
 #endif
             if (notifyErrors)
-                AddNotification(error.Message, NotificationSeverity.Error, priority.Failure);
+                AddNotification(error.Message, NotificationSeverity.Error, priority.Failure, priority.WillTriggerPopUpNotify);
             throw;
         }
     }
@@ -104,10 +109,16 @@ public sealed partial class MainViewModel
         Trace.TraceInformation($"Started: {title}");
 #endif
         int displayPriority = priority?.Display ?? ActivityPriority.Standard;
-        var activity = new BackgroundActivity(this, title, total, cancellation, isInformation) { Priority = displayPriority };
+        var activity = new BackgroundActivity(this, title, total, cancellation, isInformation)
+        {
+            Priority = displayPriority,
+            WillTriggerPopUpNotify = priority?.WillTriggerPopUpNotify == true
+        };
         int index = _backgroundActivities.TakeWhile(entry => entry.Priority >= displayPriority).Count();
         _backgroundActivities.Insert(index, activity);
         IsBackgroundActivityRunning = true;
+        if (activity.WillTriggerPopUpNotify)
+            RequestPopUp();
         return activity;
     }
 
@@ -147,14 +158,14 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void ReportError(int priority, string message, Exception error)
+    private void ReportError(NotificationRule rule, string message, Exception error)
     {
         Trace.TraceError($"{message}{Environment.NewLine}{error}");
-        AddNotification($"{message}。{error.Message}", NotificationSeverity.Error, priority);
+        AddNotification($"{message}。{error.Message}", NotificationSeverity.Error, rule.Priority, rule.WillTriggerPopUpNotify);
     }
 
     internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error,
-        NotificationRetry? retry = null, int? priority = null)
+        NotificationRetry? retry = null, NotificationRule? rule = null, bool? willTriggerPopUpNotify = null)
     {
 #if DEBUG
         if (severity == NotificationSeverity.Information)
@@ -164,10 +175,11 @@ public sealed partial class MainViewModel
         else
             Trace.TraceError(message);
 #endif
-        AddNotification(message, severity, priority ?? NotificationPriority.ForSeverity(severity), retry);
+        AddNotification(message, severity, rule?.Priority ?? NotificationPriority.ForSeverity(severity),
+            willTriggerPopUpNotify ?? rule?.WillTriggerPopUpNotify ?? false, retry);
     }
 
-    private void NotifyDownloadFailure(int priority, string id, string retryLabel, string message, NotificationSeverity severity,
+    private void NotifyDownloadFailure(NotificationRule rule, string id, string retryLabel, string message, NotificationSeverity severity,
         Func<Task> retry)
     {
         ClearDownloadRetries(id, retryLabel);
@@ -181,31 +193,75 @@ public sealed partial class MainViewModel
                 ? retry()
                 : Task.CompletedTask;
         });
-        Notify(message, severity, new NotificationRetry(id, retryLabel, command), priority);
+        Notify(message, severity, new NotificationRetry(id, retryLabel, command), rule);
     }
 
     private void ClearDownloadRetries(string id, string? retryLabel = null)
     {
+        bool popUpChanged = false;
         for (int i = 0; i < _notifications.Count; i++)
         {
             var entry = _notifications[i];
             if (entry.Retry is { } retry && retry.GameId == id && (retryLabel is null || retry.Label == retryLabel))
+            {
                 _notifications[i] = entry with { Retry = null };
+                popUpChanged |= entry.WillTriggerPopUpNotify;
+            }
         }
+        if (popUpChanged)
+            RefreshPopUpEntries();
     }
 
-    private void AddNotification(string message, NotificationSeverity severity, int priority, NotificationRetry? retry = null)
+    private void AddNotification(string message, NotificationSeverity severity, int priority, bool willTriggerPopUpNotify,
+        NotificationRetry? retry = null)
     {
         if (retry is null && _notifications.Any(entry => !entry.IsRead && entry.Message == message &&
-                entry.Severity == severity && entry.Priority == priority))
+                entry.Severity == severity && entry.Priority == priority && entry.WillTriggerPopUpNotify == willTriggerPopUpNotify))
             return;
 
-        var notification = new BackgroundNotification(message, severity, DateTime.Now) { Retry = retry, Priority = priority };
+        var notification = new BackgroundNotification(message, severity, DateTime.Now)
+        {
+            Retry = retry,
+            Priority = priority,
+            WillTriggerPopUpNotify = willTriggerPopUpNotify
+        };
         int index = _notifications.TakeWhile(entry => entry.Priority > priority).Count();
         _notifications.Insert(index, notification);
         HasNotifications = true;
         if (HighestUnreadNotificationSeverity is not { } highest || severity > highest)
             HighestUnreadNotificationSeverity = severity;
+
+        if (willTriggerPopUpNotify)
+            RequestPopUp();
+    }
+
+    private void RequestPopUp()
+    {
+        RefreshPopUpEntries(opening: true);
+        PopUpNotifyRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void ClearPopUpEntries() => PopUpEntries = [];
+
+    private void RefreshPopUpEntries(bool opening = false)
+    {
+        if (!opening && PopUpEntries.Count == 0)
+            return;
+
+        // 短任务结束后保留在本次弹窗里，直到弹窗收回。
+        var activities = _backgroundActivities.Where(entry => entry is { WillTriggerPopUpNotify: true, IsFinished: false })
+            .Concat(PopUpEntries.OfType<BackgroundActivity>().Where(entry => entry.IsFinished));
+
+        PopUpEntries =
+        [
+            .. _notifications.Where(entry => entry is { IsRead: false, WillTriggerPopUpNotify: true })
+                .Select(entry => (Item: (object)entry, entry.Timestamp, entry.Priority))
+                .Concat(activities.Select(entry => (Item: (object)entry, entry.Timestamp, entry.Priority)))
+                .OrderByDescending(entry => entry.Timestamp)
+                .Take(MaxPopUpNotifications)
+                .OrderByDescending(entry => entry.Priority)
+                .Select(entry => entry.Item)
+        ];
     }
 
     internal void MarkNotificationsRead()
@@ -219,6 +275,7 @@ public sealed partial class MainViewModel
                 _notifications[index] = _notifications[index] with { IsRead = true };
 
         HighestUnreadNotificationSeverity = null;
+        RefreshPopUpEntries();
     }
 
     [RelayCommand]
@@ -229,13 +286,16 @@ public sealed partial class MainViewModel
     {
         for (int index = 0; index < _notifications.Count; index++)
         {
-            if (!matches(_notifications[index]))
+            var entry = _notifications[index];
+            if (!matches(entry))
                 continue;
 
             _notifications.RemoveAt(index);
             HasNotifications = _notifications.Count != 0;
             HighestUnreadNotificationSeverity = _notifications.Where(entry => !entry.IsRead)
                 .Select(entry => (NotificationSeverity?)entry.Severity).Max();
+            if (entry.WillTriggerPopUpNotify)
+                RefreshPopUpEntries();
             return true;
         }
 
@@ -248,6 +308,7 @@ public sealed partial class MainViewModel
         _notifications.Clear();
         HasNotifications = false;
         HighestUnreadNotificationSeverity = null;
+        RefreshPopUpEntries();
     }
 }
 
@@ -262,7 +323,10 @@ public sealed partial class BackgroundActivity(
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     internal int Priority { get; init; }
+    internal DateTime Timestamp { get; } = DateTime.Now;
+    internal bool WillTriggerPopUpNotify { get; init; }
     public bool IsInformation { get; } = isInformation;
+    [ObservableProperty] public partial bool IsFinished { get; private set; }
     [ObservableProperty] public partial string Title { get; private set; } = title;
     // Grows as pipelines report how many images they will fetch, so a bar that starts indeterminate
     // turns into a real 0..N progress once the work is measured.
@@ -346,65 +410,68 @@ public sealed partial class BackgroundActivity(
         void Finish()
         {
             CanCancel = false;
+            IsFinished = true;
             owner.EndBackgroundActivity(this);
         }
     }
 }
 
 // 数值越大，条目在对应列表中越靠前。通知圆环仍根据最高未读严重程度显示。
+internal readonly record struct NotificationRule(int Priority, bool WillTriggerPopUpNotify = false);
+
 internal static class NotificationPriority
 {
     private const int Information = 100;
     private const int Warning = 200;
     internal const int Error = 300;
 
-    internal const int LibraryScanCompleted = Information; // 本地游戏扫描完成
-    internal const int GameMetadataUpdated = Information; // 游戏信息已更新
-    internal const int VndbPlayStateSyncResult = Information; // VNDB 游玩状态同步结果
-    internal const int OpeningVideoDownloadCancelled = Information; // OP 视频下载已取消
-    internal const int VideoToolInstalled = Information; // 视频下载工具已安装
+    internal static readonly NotificationRule LibraryScanCompleted = new(Information); // 本地游戏扫描完成
+    internal static readonly NotificationRule GameMetadataUpdated = new(Information); // 游戏信息已更新
+    internal static readonly NotificationRule VndbPlayStateSyncResult = new(Information); // VNDB 游玩状态同步结果
+    internal static readonly NotificationRule OpeningVideoDownloadCancelled = new(Information); // OP 视频下载已取消
+    internal static readonly NotificationRule VideoToolInstalled = new(Information); // 视频下载工具已安装
 
-    internal const int AddedGameCoverUnavailable = Warning; // 游戏已添加，封面暂不可用
-    internal const int UpdatedGameCoverUnavailable = Warning; // 游戏信息已更新，封面暂不可用
-    internal const int ScraperConfigurationReadFailed = Warning; // 无法读取刮削源配置
-    internal const int VndbArtworkRetriesExhausted = Warning; // VNDB 图片下载失败，已达重试上限
-    internal const int VndbArtworkDownloadFailed = Warning; // VNDB 图片下载失败
-    internal const int VndbArtworkRetryScheduled = Warning; // VNDB 图片下载失败，等待自动重试
-    internal const int CharacterArtworkDownloadFailed = Warning; // 角色图像下载失败
-    internal const int VndbTokenRequired = Warning; // 需在设置中保存 VNDB API Token
-    internal const int VndbPlayStateReadFailed = Warning; // 无法读取 VNDB 游玩状态
-    internal const int GameRemovalCleanupDeferred = Warning; // 游戏已移除，数据文件夹待清理
-    internal const int MissingLaunchPath = Warning; // 游戏启动路径已失效
-    internal const int InvalidVndbToken = Warning; // VNDB API Token 格式无效
-    internal const int OpeningVideoFileMissing = Warning; // OP 视频文件已移动或删除
+    internal static readonly NotificationRule AddedGameCoverUnavailable = new(Warning); // 游戏已添加，封面暂不可用
+    internal static readonly NotificationRule UpdatedGameCoverUnavailable = new(Warning); // 游戏信息已更新，封面暂不可用
+    internal static readonly NotificationRule ScraperConfigurationReadFailed = new(Warning); // 无法读取刮削源配置
+    internal static readonly NotificationRule VndbArtworkRetriesExhausted = new(Warning); // VNDB 图片下载失败，已达重试上限
+    internal static readonly NotificationRule VndbArtworkDownloadFailed = new(Warning); // VNDB 图片下载失败
+    internal static readonly NotificationRule VndbArtworkRetryScheduled = new(Warning); // VNDB 图片下载失败，等待自动重试
+    internal static readonly NotificationRule CharacterArtworkDownloadFailed = new(Warning); // 角色图像下载失败
+    internal static readonly NotificationRule VndbTokenRequired = new(Warning); // 需在设置中保存 VNDB API Token
+    internal static readonly NotificationRule VndbPlayStateReadFailed = new(Warning); // 无法读取 VNDB 游玩状态
+    internal static readonly NotificationRule GameRemovalCleanupDeferred = new(Warning); // 游戏已移除，数据文件夹待清理
+    internal static readonly NotificationRule MissingLaunchPath = new(Warning, WillTriggerPopUpNotify: true); // 游戏启动路径已失效
+    internal static readonly NotificationRule InvalidVndbToken = new(Warning); // VNDB API Token 格式无效
+    internal static readonly NotificationRule OpeningVideoFileMissing = new(Warning); // OP 视频文件已移动或删除
 
-    internal const int InitializationFailed = Error; // 无法初始化本地数据
-    internal const int AddGameFailed = Error; // 无法添加游戏或应用刮削结果
-    internal const int CoverDecodeFailed = Error; // 刮削封面解码失败
-    internal const int LibraryActionFailed = Error; // 游戏库操作失败
-    internal const int LibraryRefreshFailed = Error; // 无法刷新游戏库
-    internal const int GameLaunchFailed = Error; // 无法启动游戏
-    internal const int PlaytimeRecordFailed = Error; // 无法记录游玩时长
-    internal const int GameDetailsVndbSyncFailed = Error; // 详情页同步 VNDB 游玩状态失败
-    internal const int GameSourcePageOpenFailed = Error; // 无法打开游戏来源网页
-    internal const int ScraperConfigurationOpenFailed = Error; // 无法打开刮削源配置
-    internal const int PluginToggleFailed = Error; // 无法切换插件
-    internal const int ThemeSaveFailed = Error; // 无法保存主题设置
-    internal const int GpuAccelerationSaveFailed = Error; // 无法保存 GPU 加速设置
-    internal const int VndbTokenSaveFailed = Error; // 无法保存 VNDB Token
-    internal const int DownloadSettingsSaveFailed = Error; // 无法保存下载设置
-    internal const int TranslationSettingsSaveFailed = Error; // 无法保存翻译设置
-    internal const int YtDlpConcurrentFragmentsSaveFailed = Error; // 无法保存并发分片设置
-    internal const int HlsSegmentConcurrencySaveFailed = Error; // 无法保存 HLS 分段并发设置
-    internal const int VideoDecodeModeSaveFailed = Error; // 无法保存视频解码方式
-    internal const int OpeningVideoEndBehaviorSaveFailed = Error; // 无法保存 OP 结束行为
-    internal const int OpeningVideoSettingsSaveFailed = Error; // 无法保存 OP 主页设置
-    internal const int OpeningVideoResumeFailed = Error; // 无法恢复 OP 视频下载
-    internal const int OpeningVideoDownloadTimedOut = Error; // OP 视频下载超时
-    internal const int OpeningVideoSaveFailed = Error; // 无法保存 OP 视频
-    internal const int OpeningVideoDownloadFailed = Error; // OP 视频下载失败，可重试
-    internal const int HomeVideoStartFailed = Error; // 无法启动主页视频播放
-    internal const int HomeVideoPlaybackFailed = Error; // 主页视频播放失败
+    internal static readonly NotificationRule InitializationFailed = new(Error); // 无法初始化本地数据
+    internal static readonly NotificationRule AddGameFailed = new(Error); // 无法添加游戏或应用刮削结果
+    internal static readonly NotificationRule CoverDecodeFailed = new(Error); // 刮削封面解码失败
+    internal static readonly NotificationRule LibraryActionFailed = new(Error); // 游戏库操作失败
+    internal static readonly NotificationRule LibraryRefreshFailed = new(Error); // 无法刷新游戏库
+    internal static readonly NotificationRule GameLaunchFailed = new(Error, WillTriggerPopUpNotify: true); // 无法启动游戏
+    internal static readonly NotificationRule PlaytimeRecordFailed = new(Error); // 无法记录游玩时长
+    internal static readonly NotificationRule GameDetailsVndbSyncFailed = new(Error); // 详情页同步 VNDB 游玩状态失败
+    internal static readonly NotificationRule GameSourcePageOpenFailed = new(Error); // 无法打开游戏来源网页
+    internal static readonly NotificationRule ScraperConfigurationOpenFailed = new(Error); // 无法打开刮削源配置
+    internal static readonly NotificationRule PluginToggleFailed = new(Error); // 无法切换插件
+    internal static readonly NotificationRule ThemeSaveFailed = new(Error); // 无法保存主题设置
+    internal static readonly NotificationRule GpuAccelerationSaveFailed = new(Error); // 无法保存 GPU 加速设置
+    internal static readonly NotificationRule VndbTokenSaveFailed = new(Error); // 无法保存 VNDB Token
+    internal static readonly NotificationRule DownloadSettingsSaveFailed = new(Error); // 无法保存下载设置
+    internal static readonly NotificationRule TranslationSettingsSaveFailed = new(Error); // 无法保存翻译设置
+    internal static readonly NotificationRule YtDlpConcurrentFragmentsSaveFailed = new(Error); // 无法保存并发分片设置
+    internal static readonly NotificationRule HlsSegmentConcurrencySaveFailed = new(Error); // 无法保存 HLS 分段并发设置
+    internal static readonly NotificationRule VideoDecodeModeSaveFailed = new(Error); // 无法保存视频解码方式
+    internal static readonly NotificationRule OpeningVideoEndBehaviorSaveFailed = new(Error); // 无法保存 OP 结束行为
+    internal static readonly NotificationRule OpeningVideoSettingsSaveFailed = new(Error); // 无法保存 OP 主页设置
+    internal static readonly NotificationRule OpeningVideoResumeFailed = new(Error); // 无法恢复 OP 视频下载
+    internal static readonly NotificationRule OpeningVideoDownloadTimedOut = new(Error, WillTriggerPopUpNotify: true); // OP 视频下载超时
+    internal static readonly NotificationRule OpeningVideoSaveFailed = new(Error); // 无法保存 OP 视频
+    internal static readonly NotificationRule OpeningVideoDownloadFailed = new(Error, WillTriggerPopUpNotify: true); // OP 视频下载失败，可重试
+    internal static readonly NotificationRule HomeVideoStartFailed = new(Error); // 无法启动主页视频播放
+    internal static readonly NotificationRule HomeVideoPlaybackFailed = new(Error); // 主页视频播放失败
 
     internal static int ForSeverity(NotificationSeverity severity) => severity switch
     {
@@ -414,8 +481,11 @@ internal static class NotificationPriority
     };
 }
 
-// Display 控制活动列表顺序，Failure 控制该活动出错后生成的通知顺序。
-internal readonly record struct ActivityPriority(int Display, int Failure = NotificationPriority.Error)
+// Display 控制活动列表顺序，Failure 控制通用失败通知的顺序。开启主动弹窗后，活动登记和通用失败通知都可弹出。
+internal readonly record struct ActivityPriority(
+    int Display,
+    int Failure = NotificationPriority.Error,
+    bool WillTriggerPopUpNotify = false)
 {
     private const int Preview = 50;
     internal const int Standard = 100;
@@ -435,17 +505,17 @@ internal readonly record struct ActivityPriority(int Display, int Failure = Noti
     internal static readonly ActivityPriority DownloadCover = new(Standard); // 下载游戏封面
     internal static readonly ActivityPriority PreviewCover = new(Preview); // 加载游戏封面预览
     internal static readonly ActivityPriority ReadVndbGallery = new(Preview); // 读取 VNDB 图片库
-    internal static readonly ActivityPriority DownloadGameImages = new(Standard); // 排队或下载游戏图片
+    internal static readonly ActivityPriority DownloadGameImages = new(Standard, 300, true); // 排队或下载游戏图片
     internal static readonly ActivityPriority DownloadVndbPlayState = new(Standard); // 下载 VNDB 游玩状态
     internal static readonly ActivityPriority SaveVndbPlayState = new(Foreground); // 写入 VNDB 游玩状态
     internal static readonly ActivityPriority SaveGame = new(Foreground); // 保存游戏信息
     internal static readonly ActivityPriority SavePlayStatus = new(Foreground); // 更新游玩状态
-    internal static readonly ActivityPriority RemoveGames = new(Foreground); // 从库中移除游戏
+    internal static readonly ActivityPriority RemoveGames = new(Foreground, 300, true); // 从库中移除游戏
     internal static readonly ActivityPriority RefreshLibrary = new(Standard); // 刷新游戏库
     internal static readonly ActivityPriority SaveTheme = new(Standard); // 保存主题设置
     internal static readonly ActivityPriority TogglePlugin = new(Standard); // 更新插件状态
     internal static readonly ActivityPriority SearchOpeningVideo = new(Standard); // 搜索 OP 视频
-    internal static readonly ActivityPriority DownloadOpeningVideo = new(Standard); // 排队或下载 OP 视频
+    internal static readonly ActivityPriority DownloadOpeningVideo = new(Standard, 300, true); // 排队或下载 OP 视频
     internal static readonly ActivityPriority InstallVideoTool = new(Standard); // 安装视频下载工具
     internal static readonly ActivityPriority BatchMetadataSearch = new(Standard); // 批量搜索游戏信息
     internal static readonly ActivityPriority BatchThumbnails = new(Preview); // 加载批量导入缩略图

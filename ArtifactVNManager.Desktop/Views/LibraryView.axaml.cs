@@ -128,7 +128,7 @@ public partial class LibraryView : UserControl
         if (result is { HasUncachedCovers: true, Ids.Count: > 0 })
             message += "部分封面暂未缓存。";
         // Reported through the notification ring so the library pane keeps no stale status line.
-        viewModel.Notify(message, NotificationSeverity.Information, priority: NotificationPriority.LibraryScanCompleted);
+        viewModel.Notify(message, NotificationSeverity.Information, rule: NotificationPriority.LibraryScanCompleted);
     });
 
     private async void RefreshLibrary(object? sender, RoutedEventArgs e) =>
@@ -293,7 +293,7 @@ public partial class LibraryView : UserControl
             () => Owner.RunLibraryActionAsync(async viewModel =>
             {
                 if (await viewModel.SyncVndbPlayStateAsync(card.Game) is { } notice)
-                    viewModel.Notify(notice, NotificationSeverity.Information, priority: NotificationPriority.VndbPlayStateSyncResult);
+                    viewModel.Notify(notice, NotificationSeverity.Information, rule: NotificationPriority.VndbPlayStateSyncResult);
             }));
         syncVndb.IsVisible = card.Game.VndbId is not null;
 

@@ -102,7 +102,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            viewModel.Notify(error.Message, priority: NotificationPriority.LibraryActionFailed);
+            viewModel.Notify(error.Message, rule: NotificationPriority.LibraryActionFailed);
         }
     }
 

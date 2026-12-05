@@ -194,7 +194,7 @@ public sealed partial class MainViewModel
         }
 
         UpdateHomeOpeningVideoPath(null);
-        Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning, priority: NotificationPriority.OpeningVideoFileMissing);
+        Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning, rule: NotificationPriority.OpeningVideoFileMissing);
     }
 
     private void UpdateHomeOpeningVideoPath(string? path)
@@ -277,54 +277,62 @@ public sealed partial class MainViewModel
         bool admitted = false;
         string? staging = null;
         FileStream? lease = null;
+        Task? cancelRequestCleanup = null;
         try
         {
             ClearDownloadRetries(gameId, RetryOpeningVideoLabel);
             if (!Guid.TryParseExact(gameId, "N", out _))
                 throw new ArgumentException("游戏编号无效。", nameof(gameId));
 
-            string leases = Path.Combine(OpeningVideoStagingRoot, ".leases");
-            Directory.CreateDirectory(leases);
-            lease = new FileStream(Path.Combine(leases, gameId), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            string directory = Path.Combine(OpeningVideoStagingRoot, gameId);
-            if (Directory.Exists(directory) && File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("OP视频暂存目录不能是链接。");
-            staging = directory;
-            string requestPath = Path.Combine(staging, OpeningVideoRequestFile);
-            var jsonType = OpeningVideoDownloadJsonContext.Default.PendingOpeningVideo;
-            var saved = File.Exists(requestPath)
-                ? JsonSerializer.Deserialize(File.ReadAllBytes(requestPath), jsonType)
-                : null;
-            if (pending is null)
-            {
-                pending = saved ?? throw new InvalidDataException("找不到有效的OP视频下载记录。");
-            }
-            else if (pending != saved)
-            {
-                if (Directory.Exists(staging))
-                    Directory.Delete(staging, recursive: true);
-                Directory.CreateDirectory(staging);
-                string temporary = requestPath + ".tmp";
-                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(output, pending, jsonType);
-                    output.Flush(flushToDisk: true);
-                }
-                File.Move(temporary, requestPath);
-            }
-
-            using var cancelRequest = userCancellation.Token.Register(() =>
-            {
-                try
-                {
-                    File.Delete(requestPath);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    Trace.TraceWarning($"Cannot cancel the saved OP request: {error.Message}");
-                }
-            });
             var token = cancellation.Token;
+            // 已接收的下载先在后台持久化，退出时可以恢复，主动取消时由清理流程移除。
+            var prepared = await Task.Run(() =>
+            {
+                string root = OpeningVideoStagingRoot;
+                string leases = Path.Combine(root, ".leases");
+                Directory.CreateDirectory(leases);
+                lease = new FileStream(Path.Combine(leases, gameId), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                string directory = Path.Combine(root, gameId);
+                if (Directory.Exists(directory) && File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("OP视频暂存目录不能是链接。");
+                staging = directory;
+                string requestPath = Path.Combine(directory, OpeningVideoRequestFile);
+                var jsonType = OpeningVideoDownloadJsonContext.Default.PendingOpeningVideo;
+                var saved = File.Exists(requestPath)
+                    ? JsonSerializer.Deserialize(File.ReadAllBytes(requestPath), jsonType)
+                    : null;
+                var request = pending ?? saved ?? throw new InvalidDataException("找不到有效的OP视频下载记录。");
+                if (request != saved)
+                {
+                    if (Directory.Exists(directory))
+                        Directory.Delete(directory, recursive: true);
+                    Directory.CreateDirectory(directory);
+                    string temporary = requestPath + ".tmp";
+                    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        JsonSerializer.Serialize(output, request, jsonType);
+                        output.Flush(flushToDisk: true);
+                    }
+                    File.Move(temporary, requestPath);
+                }
+                return (Directory: directory, RequestPath: requestPath, Request: request);
+            });
+            pending = prepared.Request;
+
+            await using var cancelRequest = userCancellation.Token.Register(() =>
+            {
+                cancelRequestCleanup = Task.Run(() =>
+                {
+                    try
+                    {
+                        File.Delete(prepared.RequestPath);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        Trace.TraceWarning($"Cannot cancel the saved OP request: {error.Message}");
+                    }
+                });
+            });
             if (await Task.Run(() => HasOpeningVideo(gameId), token))
                 return;
             await _videoDownloads.WaitAsync(token);
@@ -332,8 +340,8 @@ public sealed partial class MainViewModel
             token.ThrowIfCancellationRequested();
             activity.Rename(pending.Steam is null ? $"下载片OP视频 · {title}" : $"下载 Steam OP视频 · {title}");
             string source = pending.Video is { } video
-                ? await DownloadOpeningVideoAsync(video, staging, activity, cancellation)
-                : await DownloadSteamTrailerAsync(pending.Steam, staging, activity, token);
+                ? await DownloadOpeningVideoAsync(video, prepared.Directory, activity, cancellation)
+                : await DownloadSteamTrailerAsync(pending.Steam, prepared.Directory, activity, token);
             if (!await Task.Run(() => _gameRepository.TryStoreOpeningVideo(gameId, source), token))
                 return;
 
@@ -349,7 +357,7 @@ public sealed partial class MainViewModel
         {
             if (!_shutdown.IsCancellationRequested && !_removingGameIds.Contains(gameId))
                 Notify($"OP视频下载已取消 · {title}", NotificationSeverity.Information,
-                    priority: NotificationPriority.OpeningVideoDownloadCancelled);
+                    rule: NotificationPriority.OpeningVideoDownloadCancelled);
         }
         catch (OperationCanceledException)
         {
@@ -361,7 +369,7 @@ public sealed partial class MainViewModel
             string failureTitle = pending?.Steam is null ? "未能保存OP视频" : "无法下载 Steam OP视频";
             string message = $"{failureTitle} · {title}。{error.Message}";
             if (pending is null)
-                Notify(message, NotificationSeverity.Error, priority: NotificationPriority.OpeningVideoSaveFailed);
+                Notify(message, NotificationSeverity.Error, rule: NotificationPriority.OpeningVideoSaveFailed);
             else
                 NotifyDownloadFailure(NotificationPriority.OpeningVideoDownloadFailed, gameId, RetryOpeningVideoLabel, message, NotificationSeverity.Error, RetryAsync);
         }
@@ -369,11 +377,16 @@ public sealed partial class MainViewModel
         {
             try
             {
-                if (staging is not null
+                if (cancelRequestCleanup is not null)
+                    await cancelRequestCleanup;
+                if (staging is { } directory
                     && (!_shutdown.IsCancellationRequested || userCancellation.IsCancellationRequested || _removingGameIds.Contains(gameId)))
                 {
-                    File.Delete(Path.Combine(staging, OpeningVideoRequestFile));
-                    Directory.Delete(staging, recursive: true);
+                    await Task.Run(() =>
+                    {
+                        File.Delete(Path.Combine(directory, OpeningVideoRequestFile));
+                        Directory.Delete(directory, recursive: true);
+                    });
                 }
             }
             catch (DirectoryNotFoundException)
@@ -397,28 +410,33 @@ public sealed partial class MainViewModel
         Task RetryAsync() => RunOpeningVideoDownloadAsync(gameId, title, pending);
     }
 
-    private async Task<string> DownloadSteamTrailerAsync(SteamStoreClient.SteamTrailer? trailer, string directory,
+    private Task<string> DownloadSteamTrailerAsync(SteamStoreClient.SteamTrailer? trailer, string directory,
         BackgroundActivity activity, CancellationToken token)
     {
         if (trailer?.Address is not { IsAbsoluteUri: true, Scheme: "https" or "http", UserInfo.Length: 0 }
             || trailer.Extension is not (".mp4" or ".webm" or ".ts"))
             throw new InvalidDataException("Steam OP视频下载记录无效。");
 
-        string path = Path.Combine(directory, "opening" + trailer.Extension);
-        if (File.Exists(path))
-            return path;
-        if (trailer.IsStream)
+        int segmentConcurrency = HlsSegmentConcurrency;
+        var progress = new Progress<double>(value => activity.ReportProgress((int)Math.Round(value * 100)));
+        return Task.Run(async () =>
         {
-            string recording = Path.Combine(directory, "recording.ts");
-            File.Delete(recording);
-            var progress = new Progress<double>(value => activity.ReportProgress((int)Math.Round(value * 100)));
-            await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, recording, progress, token,
-                HlsSegmentConcurrency);
-            File.Move(recording, path);
-        }
-        else
-            await _steamStore.DownloadAsync(trailer.Address, path, token);
-        return path;
+            string path = Path.Combine(directory, "opening" + trailer.Extension);
+            if (File.Exists(path))
+                return path;
+
+            if (trailer.IsStream)
+            {
+                string recording = Path.Combine(directory, "recording.ts");
+                File.Delete(recording);
+                await Views.OpeningVideoRecorder.RecordAsync(trailer.Address, recording, progress, token,
+                    segmentConcurrency);
+                File.Move(recording, path);
+            }
+            else
+                await _steamStore.DownloadAsync(trailer.Address, path, token);
+            return path;
+        }, token);
     }
 
     private async Task<string> DownloadOpeningVideoAsync(OpeningVideo video, string stagingDirectory,
@@ -430,8 +448,10 @@ public sealed partial class MainViewModel
             ffmpeg = await EnsureVideoToolAsync("FFmpeg", _openingVideos.FindFfmpeg, _openingVideos.InstallFfmpegAsync, cancellation);
 
         var progress = ObserveVideoProgress(activity);
-        return await OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress, cancellation.Token,
-            YtDlpConcurrentFragments);
+        var token = cancellation.Token;
+        int concurrentFragments = YtDlpConcurrentFragments;
+        return await Task.Run(() => OpeningVideos.DownloadAsync(ytDlp, ffmpeg, video, stagingDirectory, progress,
+            token, concurrentFragments), token);
     }
 
     private static Progress<DownloadProgress> ObserveVideoProgress(BackgroundActivity activity) => new(update => activity.ReportProgress(
@@ -487,7 +507,7 @@ public sealed partial class MainViewModel
             var progress = new Progress<int?>(activity.ReportProgress);
             string path = await RunBackgroundAsync(ActivityPriority.InstallVideoTool, title, token => install(progress, token),
                 cancellation, showActivity: false);
-            Notify($"{name} 已安装。", NotificationSeverity.Information, priority: NotificationPriority.VideoToolInstalled);
+            Notify($"{name} 已安装。", NotificationSeverity.Information, rule: NotificationPriority.VideoToolInstalled);
             return path;
         }
         finally
@@ -503,6 +523,7 @@ internal sealed record OpeningVideoChoice(
     OpeningVideo? Video = null);
 
 public sealed record HomeVideoEndOption(string Id, string Label);
+
 public sealed record VideoDecodeOption(string Id, string Label);
 
 internal sealed record PendingOpeningVideo(OpeningVideo? Video = null, SteamStoreClient.SteamTrailer? Steam = null);

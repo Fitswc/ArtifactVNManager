@@ -14,6 +14,7 @@ public enum NotificationSeverity
 public sealed record BackgroundNotification(string Message, NotificationSeverity Severity, DateTime Timestamp, bool IsRead = false)
 {
     internal int Priority { get; init; }
+    internal bool WillTriggerPopUpNotify { get; init; }
     public NotificationRetry? Retry { get; init; }
     public bool HasRetry => Retry is not null;
     public string RetryLabel => Retry?.Label ?? string.Empty;

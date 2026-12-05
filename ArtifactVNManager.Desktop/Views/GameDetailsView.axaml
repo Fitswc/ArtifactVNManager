@@ -130,7 +130,7 @@
                                        Foreground="{DynamicResource DetailSecondaryText}"
                                        IsVisible="{Binding EstimatedPlaytime, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             <TextBlock x:Name="DetailPlaytime"
-                                       Text="{Binding Card.RecordedPlaytime, StringFormat='已游玩 {0}'}"
+                                       Text="{Binding Card.RecordedPlaytime, StringFormat='|  已游玩 {0}'}"
                                        Foreground="{DynamicResource DetailSecondaryText}" />
                         </WrapPanel>
 

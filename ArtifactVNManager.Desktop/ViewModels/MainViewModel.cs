@@ -861,9 +861,9 @@ public sealed partial class MainViewModel : ViewModelBase
             await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
             request.Token.ThrowIfCancellationRequested();
             if (coverUnavailable)
-                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning, priority: NotificationPriority.UpdatedGameCoverUnavailable);
+                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning, rule: NotificationPriority.UpdatedGameCoverUnavailable);
             else if (openingVideo is null)
-                Notify("游戏信息已更新。", NotificationSeverity.Information, priority: NotificationPriority.GameMetadataUpdated);
+                Notify("游戏信息已更新。", NotificationSeverity.Information, rule: NotificationPriority.GameMetadataUpdated);
             return target;
         }
 
@@ -871,7 +871,7 @@ public sealed partial class MainViewModel : ViewModelBase
             executablePath is null ? null : Path.GetDirectoryName(executablePath), executablePath);
         string id = await AddGameAsync(draft, metadata, cover, openingVideo);
         if (coverUnavailable)
-            Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning, priority: NotificationPriority.AddedGameCoverUnavailable);
+            Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning, rule: NotificationPriority.AddedGameCoverUnavailable);
         return id;
     }
 
@@ -890,7 +890,7 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
             string warning = $"无法读取刮削源配置，已加载内置来源。{error.Message}";
-            Notify(warning, NotificationSeverity.Warning, priority: NotificationPriority.ScraperConfigurationReadFailed);
+            Notify(warning, NotificationSeverity.Warning, rule: NotificationPriority.ScraperConfigurationReadFailed);
             return (_scrapers.BuiltInSources, warning);
         }
     }
@@ -1091,7 +1091,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (string.IsNullOrWhiteSpace(_settings.VndbToken))
         {
             Notify("请先在设置中保存带有 listread 权限的 VNDB API Token。", NotificationSeverity.Warning,
-                priority: NotificationPriority.VndbTokenRequired);
+                rule: NotificationPriority.VndbTokenRequired);
             return null;
         }
 
@@ -1118,7 +1118,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }
             catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                Notify(error.Message, NotificationSeverity.Warning, priority: NotificationPriority.VndbPlayStateReadFailed);
+                Notify(error.Message, NotificationSeverity.Warning, rule: NotificationPriority.VndbPlayStateReadFailed);
                 return null;
             }
             catch (HttpRequestException error) when (error.StatusCode is null)
@@ -1253,7 +1253,7 @@ public sealed partial class MainViewModel : ViewModelBase
             if (deferred.Count > 0)
             {
                 Notify($"{DescribeRemovedGames(targets)}已从库中移除，有 {deferred.Count} 个数据文件夹将于下次启动时重试清理。",
-                    NotificationSeverity.Warning, priority: NotificationPriority.GameRemovalCleanupDeferred);
+                    NotificationSeverity.Warning, rule: NotificationPriority.GameRemovalCleanupDeferred);
             }
         }
         finally
@@ -1383,7 +1383,7 @@ public sealed partial class MainViewModel : ViewModelBase
             if (LocalGameExecutable.CurrentStatus(game.InstallDirectory, executable) == "missing_path")
             {
                 await RefreshLibraryAsync();
-                Notify("游戏路径已失效，请在游戏库中重新绑定启动文件。", NotificationSeverity.Warning, priority: NotificationPriority.MissingLaunchPath);
+                Notify("游戏路径已失效，请在游戏库中重新绑定启动文件。", NotificationSeverity.Warning, rule: NotificationPriority.MissingLaunchPath);
                 return;
             }
 
@@ -1494,7 +1494,7 @@ public sealed partial class MainViewModel : ViewModelBase
         string? token = VndbTokenInput?.Trim();
         if (!string.IsNullOrEmpty(token) && token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
         {
-            Notify("VNDB API Token 格式无效。", NotificationSeverity.Warning, priority: NotificationPriority.InvalidVndbToken);
+            Notify("VNDB API Token 格式无效。", NotificationSeverity.Warning, rule: NotificationPriority.InvalidVndbToken);
             return;
         }
 
@@ -1576,7 +1576,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     // Settings the user edits from the UI share one failure policy: roll the control back, report the
     // error, and stay quiet when the write was cancelled by shutdown.
-    private async Task<bool> TrySaveSettingsAsync(int failurePriority, Func<AppSettings, AppSettings> update, string errorMessage,
+    private async Task<bool> TrySaveSettingsAsync(NotificationRule failureRule, Func<AppSettings, AppSettings> update, string errorMessage,
         Action? rollback = null)
     {
         try
@@ -1591,7 +1591,7 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             rollback?.Invoke();
-            ReportError(failurePriority, errorMessage, error);
+            ReportError(failureRule, errorMessage, error);
             return false;
         }
     }

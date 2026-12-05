@@ -70,6 +70,81 @@
             </ControlTheme>
         </ResourceDictionary>
     </UserControl.Resources>
+    <UserControl.DataTemplates>
+        <DataTemplate DataType="vm:BackgroundNotification" x:DataType="vm:BackgroundNotification">
+            <Border Classes="notificationCard"
+                    Classes.warning="{Binding IsWarning}"
+                    Classes.information="{Binding IsInformation}">
+                <StackPanel Spacing="4">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding Level}"
+                                   Classes="notificationLevel"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Time}"
+                                   Classes="secondary"
+                                   FontSize="12" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Classes="quiet"
+                                Width="24" Height="24" Padding="4"
+                                Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ClearNotificationCommand}"
+                                CommandParameter="{Binding}"
+                                AutomationProperties.Name="清除此条通知"
+                                ToolTip.Tip="清除此条通知">
+                            <PathIcon
+                                Data="{DynamicResource FluentIconDismissRegular}"
+                                Width="12" Height="12" />
+                        </Button>
+                    </Grid>
+                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <Button Classes="quiet" Content="重试"
+                            HorizontalAlignment="Right" MinHeight="28"
+                            Padding="8,4" FontSize="12" FontWeight="SemiBold"
+                            IsVisible="{Binding HasRetry}"
+                            AutomationProperties.Name="{Binding RetryLabel}"
+                            Command="{Binding RetryCommand}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+        <DataTemplate DataType="vm:BackgroundActivity" x:DataType="vm:BackgroundActivity">
+            <Border Classes="notificationCard"
+                    Classes.information="{Binding IsInformation}">
+                <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
+                      RowSpacing="4" ColumnSpacing="8">
+                    <StackPanel Grid.ColumnSpan="2" Spacing="4">
+                        <TextBlock Text="Info." Classes="notificationLevel"
+                                   FontWeight="SemiBold"
+                                   IsVisible="{Binding IsInformation}" />
+                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="secondary" Text="已结束"
+                               IsVisible="{Binding IsFinished}" />
+                    <ProgressBar Grid.Row="1" Height="4" IsVisible="{Binding !IsFinished}"
+                                 VerticalAlignment="Center"
+                                 AutomationProperties.Name="{Binding Title}"
+                                 Maximum="{Binding Maximum}"
+                                 Value="{Binding Completed}"
+                                 IsIndeterminate="{Binding IsIndeterminate}" />
+                    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" IsVisible="{Binding !IsFinished}"
+                                Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ProgressText}" Classes="secondary"
+                                   FontSize="12" VerticalAlignment="Center" />
+                        <Button Classes="quiet"
+                                Width="26" Height="26"
+                                Padding="4" CornerRadius="13"
+                                Command="{Binding CancelCommand}"
+                                IsVisible="{Binding CanCancel}"
+                                AutomationProperties.Name="取消任务"
+                                ToolTip.Tip="取消任务">
+                            <PathIcon
+                                Data="{DynamicResource FluentIconDismissRegular}"
+                                Width="14" Height="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.DataTemplates>
     <UserControl.Styles>
         <!-- 投影在弹层边界被截断，四角会露出直角。 -->
         <Style Selector="Popup.acrylicPopup.solidPopup OverlayPopupHost /template/ Border#PART_AcrylicShadow">
@@ -139,6 +214,23 @@
                 </Panel>
             </Border>
         </Panel>
+        <FlyoutBase.AttachedFlyout>
+            <Flyout views:AcrylicPopup.Enabled="True" views:AcrylicPopup.Solid="True"
+                    Placement="RightEdgeAlignedBottom" ShowMode="Transient" OverlayDismissEventPassThrough="True">
+                <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">
+                    <TextBlock Text="Notify" FontWeight="SemiBold" />
+                    <ScrollViewer Grid.Row="1" MaxHeight="400" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding PopUpEntries}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Flyout>
+        </FlyoutBase.AttachedFlyout>
         <Button.Flyout>
             <Flyout views:AcrylicPopup.Enabled="True" views:AcrylicPopup.Solid="True"
                     Placement="RightEdgeAlignedBottom" OverlayDismissEventPassThrough="True"
@@ -161,43 +253,6 @@
                                         <StackPanel Spacing="8" />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:BackgroundNotification">
-                                        <Border Classes="notificationCard"
-                                                Classes.warning="{Binding IsWarning}"
-                                                Classes.information="{Binding IsInformation}">
-                                            <StackPanel Spacing="4">
-                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                                    <TextBlock Text="{Binding Level}"
-                                                               Classes="notificationLevel"
-                                                               FontWeight="SemiBold"
-                                                               VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Time}"
-                                                               Classes="secondary"
-                                                               FontSize="12" VerticalAlignment="Center" />
-                                                    <Button Grid.Column="2" Classes="quiet"
-                                                            Width="24" Height="24" Padding="4"
-                                                            Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).ClearNotificationCommand}"
-                                                            CommandParameter="{Binding}"
-                                                            AutomationProperties.Name="清除此条通知"
-                                                            ToolTip.Tip="清除此条通知">
-                                                        <PathIcon
-                                                            Data="{DynamicResource FluentIconDismissRegular}"
-                                                            Width="12" Height="12" />
-                                                    </Button>
-                                                </Grid>
-                                                <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
-                                                           AutomationProperties.LiveSetting="Polite" />
-                                                <Button Classes="quiet" Content="重试"
-                                                        HorizontalAlignment="Right" MinHeight="28"
-                                                        Padding="8,4" FontSize="12" FontWeight="SemiBold"
-                                                        IsVisible="{Binding HasRetry}"
-                                                        AutomationProperties.Name="{Binding RetryLabel}"
-                                                        Command="{Binding RetryCommand}" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <ItemsControl x:Name="BackgroundTaskList"
                                           ItemsSource="{Binding BackgroundActivities}"
@@ -207,44 +262,6 @@
                                         <StackPanel Spacing="8" />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:BackgroundActivity">
-                                        <Border Classes="notificationCard"
-                                                Classes.information="{Binding IsInformation}">
-                                            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
-                                                  RowSpacing="4" ColumnSpacing="8">
-                                                <StackPanel Grid.ColumnSpan="2" Spacing="4">
-                                                    <TextBlock Text="Info." Classes="notificationLevel"
-                                                               FontWeight="SemiBold"
-                                                               IsVisible="{Binding IsInformation}" />
-                                                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <ProgressBar Grid.Row="1" Height="4"
-                                                             VerticalAlignment="Center"
-                                                             AutomationProperties.Name="{Binding Title}"
-                                                             Maximum="{Binding Maximum}"
-                                                             Value="{Binding Completed}"
-                                                             IsIndeterminate="{Binding IsIndeterminate}" />
-                                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal"
-                                                            Spacing="6" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding ProgressText}" Classes="secondary"
-                                                               FontSize="12" VerticalAlignment="Center" />
-                                                    <Button Classes="quiet"
-                                                            Width="26" Height="26"
-                                                            Padding="4" CornerRadius="13"
-                                                            Command="{Binding CancelCommand}"
-                                                            IsVisible="{Binding CanCancel}"
-                                                            AutomationProperties.Name="取消任务"
-                                                            ToolTip.Tip="取消任务">
-                                                        <PathIcon
-                                                            Data="{DynamicResource FluentIconDismissRegular}"
-                                                            Width="14" Height="14" />
-                                                    </Button>
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
                     </ScrollViewer>

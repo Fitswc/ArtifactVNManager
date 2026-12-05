@@ -37,7 +37,7 @@ internal sealed class PopupMotion : IDisposable
 
     private async void Opened(object? sender, EventArgs e)
     {
-        if (GetSurface(_popup) is not { } surface)
+        if (!MainWindow.PageAnimationsEnabled() || GetSurface(_popup) is not { } surface)
             return;
 
         using var animation = StartAnimation();
@@ -63,7 +63,8 @@ internal sealed class PopupMotion : IDisposable
 
     internal async void Closing(object? sender, CancelEventArgs e)
     {
-        if (e.Cancel || _closingImmediately || TopLevel.GetTopLevel(_popup.PlacementTarget) is null or Window { IsActive: false }
+        if (e.Cancel || _closingImmediately || !MainWindow.PageAnimationsEnabled()
+            || TopLevel.GetTopLevel(_popup.PlacementTarget) is null or Window { IsActive: false }
             || GetSurface(_popup) is not { } surface)
             return;
 
@@ -89,7 +90,7 @@ internal sealed class PopupMotion : IDisposable
         }
         catch (Exception error)
         {
-            Trace.TraceWarning($"弹出层退场动画未完成。{error.Message}");
+            Trace.TraceWarning($"Popup层退场动画未完成。{error.Message}");
         }
         finally
         {
