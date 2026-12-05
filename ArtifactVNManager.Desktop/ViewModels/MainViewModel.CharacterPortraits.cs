@@ -79,7 +79,8 @@ public sealed partial class MainViewModel
                 if (downloaded.Count != 0)
                     _gameRepository.SaveCharacterPortraitPaths(gameId, downloaded);
                 if (failures > 0)
-                    Notify($"{title} · {failures} 张角色图像下载失败。", NotificationSeverity.Warning);
+                    Notify($"{title} · {failures} 张角色图像下载失败。", NotificationSeverity.Warning,
+                        priority: NotificationPriority.CharacterArtworkDownloadFailed);
             }
             finally
             {

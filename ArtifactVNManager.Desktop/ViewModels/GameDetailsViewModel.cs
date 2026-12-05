@@ -112,7 +112,7 @@ public sealed partial class GameDetailsViewModel(
         }
         catch (Exception error)
         {
-            library.Notify(error.Message);
+            library.Notify(error.Message, priority: NotificationPriority.GameDetailsVndbSyncFailed);
         }
     }
 
@@ -127,7 +127,7 @@ public sealed partial class GameDetailsViewModel(
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            library.Notify(error.Message);
+            library.Notify(error.Message, priority: NotificationPriority.GameSourcePageOpenFailed);
         }
     }
 

@@ -74,7 +74,7 @@ public sealed partial class MainViewModel
     private async Task SaveYtDlpConcurrentFragmentsAsync(int value)
     {
         value = Math.Clamp(value, 1, 4);
-        if (await TrySaveSettingsAsync(settings => settings with { YtDlpConcurrentFragments = value },
+        if (await TrySaveSettingsAsync(NotificationPriority.YtDlpConcurrentFragmentsSaveFailed, settings => settings with { YtDlpConcurrentFragments = value },
                 "无法保存并发分片设置", () => SelectedYtDlpConcurrentFragments = YtDlpConcurrentFragments))
             YtDlpConcurrentFragments = value;
     }
@@ -95,7 +95,7 @@ public sealed partial class MainViewModel
     private async Task SaveHlsSegmentConcurrencyAsync(int value)
     {
         value = Math.Clamp(value, 1, 8);
-        if (await TrySaveSettingsAsync(settings => settings with { HlsSegmentConcurrency = value },
+        if (await TrySaveSettingsAsync(NotificationPriority.HlsSegmentConcurrencySaveFailed, settings => settings with { HlsSegmentConcurrency = value },
                 "无法保存 HLS 分段并发设置", () => SelectedHlsSegmentConcurrency = HlsSegmentConcurrency))
             HlsSegmentConcurrency = value;
     }
@@ -111,7 +111,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task SaveVideoDecodeModeAsync(VideoDecodeOption choice)
     {
-        if (await TrySaveSettingsAsync(settings => settings with { VideoDecodeMode = choice.Id },
+        if (await TrySaveSettingsAsync(NotificationPriority.VideoDecodeModeSaveFailed, settings => settings with { VideoDecodeMode = choice.Id },
                 "无法保存视频解码方式",
                 () => SelectedVideoDecodeMode = VideoDecodeModeOptions.FirstOrDefault(option => option.Id == VideoDecodeMode)))
             VideoDecodeMode = choice.Id;
@@ -128,7 +128,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task SaveHomeVideoEndBehaviorAsync(HomeVideoEndOption choice)
     {
-        if (await TrySaveSettingsAsync(settings => settings with { HomeVideoEndBehavior = choice.Id },
+        if (await TrySaveSettingsAsync(NotificationPriority.OpeningVideoEndBehaviorSaveFailed, settings => settings with { HomeVideoEndBehavior = choice.Id },
                 "无法保存 OP 结束行为",
                 () => SelectedHomeVideoEndOption = HomeVideoEndOptions.FirstOrDefault(option => option.Id == HomeVideoEndBehavior)))
             HomeVideoEndBehavior = choice.Id;
@@ -151,7 +151,7 @@ public sealed partial class MainViewModel
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             OnPropertyChanged(nameof(HomeOpeningVideoEnabled));
-            ReportError("无法保存 OP 主页设置", error);
+            ReportError(NotificationPriority.OpeningVideoSettingsSaveFailed, "无法保存 OP 主页设置", error);
         }
     }
 
@@ -194,7 +194,7 @@ public sealed partial class MainViewModel
         }
 
         UpdateHomeOpeningVideoPath(null);
-        Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning);
+        Notify($"《{game.Title}》的 OP 视频文件已移动或删除。", NotificationSeverity.Warning, priority: NotificationPriority.OpeningVideoFileMissing);
     }
 
     private void UpdateHomeOpeningVideoPath(string? path)
@@ -211,7 +211,7 @@ public sealed partial class MainViewModel
         CancellationTokenSource cancellation)
     {
         string ytDlp = await EnsureYtDlpAsync(cancellation);
-        return await RunBackgroundAsync($"搜索 {source} OP · {query ?? title}",
+        return await RunBackgroundAsync(ActivityPriority.SearchOpeningVideo, $"搜索 {source} OP · {query ?? title}",
             token => OpeningVideos.SearchAsync(ytDlp, source, title, query, token), cancellation);
     }
 
@@ -260,7 +260,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            ReportError("无法恢复OP视频下载", error);
+            ReportError(NotificationPriority.OpeningVideoResumeFailed, "无法恢复OP视频下载", error);
         }
     }
 
@@ -272,7 +272,8 @@ public sealed partial class MainViewModel
             return;
 
         var cancellation = operation.Request;
-        using var activity = BeginBackgroundActivity($"排队中 · 片头视频 · {title}", cancellation: userCancellation);
+        using var activity = BeginBackgroundActivity($"排队中 · 片头视频 · {title}", cancellation: userCancellation,
+            priority: ActivityPriority.DownloadOpeningVideo);
         bool admitted = false;
         string? staging = null;
         FileStream? lease = null;
@@ -329,7 +330,7 @@ public sealed partial class MainViewModel
             await _videoDownloads.WaitAsync(token);
             admitted = true;
             token.ThrowIfCancellationRequested();
-            activity.Title = pending.Steam is null ? $"下载片OP视频 · {title}" : $"下载 Steam OP视频 · {title}";
+            activity.Rename(pending.Steam is null ? $"下载片OP视频 · {title}" : $"下载 Steam OP视频 · {title}");
             string source = pending.Video is { } video
                 ? await DownloadOpeningVideoAsync(video, staging, activity, cancellation)
                 : await DownloadSteamTrailerAsync(pending.Steam, staging, activity, token);
@@ -347,11 +348,12 @@ public sealed partial class MainViewModel
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (!_shutdown.IsCancellationRequested && !_removingGameIds.Contains(gameId))
-                Notify($"OP视频下载已取消 · {title}", NotificationSeverity.Information);
+                Notify($"OP视频下载已取消 · {title}", NotificationSeverity.Information,
+                    priority: NotificationPriority.OpeningVideoDownloadCancelled);
         }
         catch (OperationCanceledException)
         {
-            NotifyDownloadFailure(gameId, RetryOpeningVideoLabel, $"OP视频下载超时 · {title}",
+            NotifyDownloadFailure(NotificationPriority.OpeningVideoDownloadTimedOut, gameId, RetryOpeningVideoLabel, $"OP视频下载超时 · {title}",
                 NotificationSeverity.Error, RetryAsync);
         }
         catch (Exception error)
@@ -359,9 +361,9 @@ public sealed partial class MainViewModel
             string failureTitle = pending?.Steam is null ? "未能保存OP视频" : "无法下载 Steam OP视频";
             string message = $"{failureTitle} · {title}。{error.Message}";
             if (pending is null)
-                Notify(message, NotificationSeverity.Error);
+                Notify(message, NotificationSeverity.Error, priority: NotificationPriority.OpeningVideoSaveFailed);
             else
-                NotifyDownloadFailure(gameId, RetryOpeningVideoLabel, message, NotificationSeverity.Error, RetryAsync);
+                NotifyDownloadFailure(NotificationPriority.OpeningVideoDownloadFailed, gameId, RetryOpeningVideoLabel, message, NotificationSeverity.Error, RetryAsync);
         }
         finally
         {
@@ -480,11 +482,12 @@ public sealed partial class MainViewModel
                 return installed;
 
             string title = $"安装 {name}";
-            using var activity = BeginBackgroundActivity(title, cancellation: cancellation);
+            using var activity = BeginBackgroundActivity(title, cancellation: cancellation,
+                priority: ActivityPriority.InstallVideoTool);
             var progress = new Progress<int?>(activity.ReportProgress);
-            string path = await RunBackgroundAsync(title, token => install(progress, token),
+            string path = await RunBackgroundAsync(ActivityPriority.InstallVideoTool, title, token => install(progress, token),
                 cancellation, showActivity: false);
-            Notify($"{name} 已安装。", NotificationSeverity.Information);
+            Notify($"{name} 已安装。", NotificationSeverity.Information, priority: NotificationPriority.VideoToolInstalled);
             return path;
         }
         finally

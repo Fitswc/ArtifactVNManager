@@ -71,6 +71,10 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <UserControl.Styles>
+        <!-- 投影在弹层边界被截断，四角会露出直角。 -->
+        <Style Selector="Popup.acrylicPopup.solidPopup OverlayPopupHost /template/ Border#PART_AcrylicShadow">
+            <Setter Property="BoxShadow" Value="none" />
+        </Style>
         <Style Selector="Border.notificationBadge">
             <Setter Property="BorderThickness" Value="2" />
             <Setter Property="Background" Value="{DynamicResource ActivityErrorBackground}" />
@@ -141,8 +145,8 @@
                     Opened="OnNotificationFlyoutOpened">
                 <Grid Width="360" RowDefinitions="Auto,*" RowSpacing="8">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="通知" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Classes="quiet" Content="清除通知" Padding="6,2"
+                        <TextBlock Text="Notify" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="quiet" Content="清除Notify" Padding="6,2"
                                 Command="{Binding ClearNotificationsCommand}"
                                 IsVisible="{Binding HasNotifications}" />
                     </Grid>

@@ -628,7 +628,7 @@ public partial class AddGameWindow : WorkWindow
         try
         {
             using var activity = _library.BeginBackgroundActivity($"Downloading cover · {row.Scraper.Name} · {metadata.Title}",
-                cancellation: request);
+                cancellation: request, priority: ActivityPriority.PreviewCover);
             var cover = await ScraperCover.LoadAsync(row.Scraper, metadata, 360, request.Token,
                 failed: (address, stage, error) =>
                 {
@@ -649,7 +649,7 @@ public partial class AddGameWindow : WorkWindow
             {
                 SearchStep.PreviewPane.CoverStatus.Text = "封面暂不可用";
                 if (decodeError is not null)
-                    _library.Notify($"{row.Source} 封面解码失败。{decodeError}");
+                    _library.Notify($"{row.Source} 封面解码失败。{decodeError}", priority: NotificationPriority.CoverDecodeFailed);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -763,7 +763,7 @@ public partial class AddGameWindow : WorkWindow
         }
         catch (Exception error)
         {
-            _library.Notify(error.Message);
+            _library.Notify(error.Message, priority: NotificationPriority.AddGameFailed);
             ShowError(SaveError, error.Message);
         }
         finally

@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia.Threading;
 
 namespace ArtifactVNManager.ViewModels;
 
@@ -21,13 +20,13 @@ internal sealed class GameImageActivity : IDisposable
     private int _disposed;
     private int _holdsSlot;
 
-    internal GameImageActivity(MainViewModel owner, DownloadSlots slots, string gameId, string title,
+    internal GameImageActivity(MainViewModel owner, DownloadSlots slots, BackgroundActivity activity, string gameId, string title,
         CancellationToken shutdown)
     {
         _owner = owner;
         _slots = slots;
         GameId = gameId;
-        _activity = owner.BeginBackgroundActivity($"正在排队：{title} 图片");
+        _activity = activity;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         _admitted = AdmitAsync(title);
     }
@@ -37,18 +36,16 @@ internal sealed class GameImageActivity : IDisposable
     /// <summary>Completes when a download slot was granted; queued rows never start work before this.</summary>
     internal Task Admitted => _admitted;
 
-    internal void AddReference() => Interlocked.Increment(ref _references);
+    internal void AddReference() => _references++;
+
+    internal bool ReleaseReference() => --_references == 0;
 
     internal void AddTotal(int count)
     {
         if (Volatile.Read(ref _disposed) != 0 || count <= 0)
             return;
 
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (Volatile.Read(ref _disposed) == 0)
-                _activity.AddTotal(count);
-        }, DispatcherPriority.Background);
+        _activity.PostUpdate(row => row.AddTotal(count));
     }
 
     internal void ReportImage()
@@ -56,24 +53,17 @@ internal sealed class GameImageActivity : IDisposable
         if (Volatile.Read(ref _disposed) != 0)
             return;
 
-        // Downloads report from the thread pool; the activity feeds bindings and must stay on the UI
-        // thread, and at background priority so it never delays animations.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (Volatile.Read(ref _disposed) == 0)
-                _activity.Completed++;
-        }, DispatcherPriority.Background);
+        _activity.PostUpdate(static row => row.Advance());
     }
 
     public void Dispose()
     {
-        if (Interlocked.Decrement(ref _references) != 0)
+        if (!_owner.ReleaseImageActivityRow(this))
             return;
 
         Interlocked.Exchange(ref _disposed, 1);
         _cancellation.Cancel();
         ReleaseSlot();
-        _owner.EndImageActivityRow(this);
         _cancellation.Dispose();
         _activity.Dispose();
     }
@@ -97,11 +87,7 @@ internal sealed class GameImageActivity : IDisposable
             return;
         }
 
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (Volatile.Read(ref _disposed) == 0)
-                _activity.Title = $"正在下载 {title} 图片";
-        }, DispatcherPriority.Background);
+        _activity.PostUpdate(row => row.Rename($"正在下载 {title} 图片"));
     }
 
     private void ReleaseSlot()

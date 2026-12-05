@@ -27,7 +27,7 @@ public sealed partial class MainViewModel
         TranslationNotice = null;
         string apiUrl = TranslationApiUrlInput.Trim();
         string model = TranslationModelInput.Trim();
-        if (!await TrySaveSettingsAsync(settings => settings with
+        if (!await TrySaveSettingsAsync(NotificationPriority.TranslationSettingsSaveFailed, settings => settings with
             {
                 TranslationApiUrl = string.IsNullOrWhiteSpace(apiUrl) ? null : apiUrl,
                 TranslationModel = string.IsNullOrWhiteSpace(model) ? null : model,

@@ -48,7 +48,6 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly int _builtInPageCount;
     private readonly SemaphoreSlim _settingsWrite = new(1);
     private readonly SemaphoreSlim _libraryViewUpdate = new(1);
-    private readonly ObservableCollection<BackgroundNotification> _notifications = [];
     private AppSettings _settings = new();
     private CancellationToken _shutdown;
     private string? _featuredVndbArtwork;
@@ -76,6 +75,7 @@ public sealed partial class MainViewModel : ViewModelBase
         _scrapers = scrapers;
         _config = config;
         _pluginHost = pluginHost;
+        BackgroundActivities = new ReadOnlyObservableCollection<BackgroundActivity>(_backgroundActivities);
         Notifications = new ReadOnlyObservableCollection<BackgroundNotification>(_notifications);
 
         Pages =
@@ -92,8 +92,6 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     public ObservableCollection<NavigationPage> Pages { get; }
-    public ObservableCollection<BackgroundActivity> BackgroundActivities { get; } = [];
-    public ReadOnlyObservableCollection<BackgroundNotification> Notifications { get; }
     public PluginOption[] PluginOptions { get; }
     public bool HasPlugins => PluginOptions.Length != 0;
     public ThemeOption[] ThemeOptions { get; } =
@@ -258,32 +256,6 @@ public sealed partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanChooseTheme))]
     public partial bool IsSavingTheme { get; set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty), nameof(ShowsActivityRing))]
-    public partial bool IsBackgroundActivityRunning { get; private set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsNotificationCenterEmpty))]
-    public partial bool HasNotifications { get; private set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasUnreadNotifications), nameof(ShowsWarningBadge), nameof(ShowsInformationBadge),
-        nameof(ShowsActivityRing), nameof(BackgroundStatusLabel))]
-    public partial NotificationSeverity? HighestUnreadNotificationSeverity { get; private set; }
-
-    public bool HasUnreadNotifications => HighestUnreadNotificationSeverity is not null;
-    public bool ShowsInformationBadge => HighestUnreadNotificationSeverity == NotificationSeverity.Information;
-    public bool ShowsWarningBadge => HighestUnreadNotificationSeverity == NotificationSeverity.Warning;
-    public bool ShowsActivityRing => !HasUnreadNotifications || IsBackgroundActivityRunning;
-    public bool IsNotificationCenterEmpty => !HasNotifications && !IsBackgroundActivityRunning;
-    public string BackgroundStatusLabel => HighestUnreadNotificationSeverity switch
-    {
-        NotificationSeverity.Error => "Notify · 有错误",
-        NotificationSeverity.Warning => "Notify · 有警告",
-        NotificationSeverity.Information => "Notify · 有消息",
-        _ => "Notify"
-    };
 
     [ObservableProperty] public partial ThemeVariant Theme { get; set; } = ThemeVariant.Default;
     [ObservableProperty] public partial bool GpuAccelerationEnabled { get; private set; } = true;
@@ -546,7 +518,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (shutdown.IsCancellationRequested)
             return;
         _shutdown = shutdown;
-        using var activity = BeginBackgroundActivity("Initializing local storage");
+        using var activity = BeginBackgroundActivity("Initializing local storage", priority: ActivityPriority.InitializeStorage);
         try
         {
             var (settings, games) = await Task.Run(async () =>
@@ -617,7 +589,7 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error)
         {
             Status = "Initialize Failed";
-            ReportError("Cannot Initial Local Data", error);
+            ReportError(NotificationPriority.InitializationFailed, "Cannot Initial Local Data", error);
         }
     }
 
@@ -741,7 +713,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task<(GameDraft Original, GameDraft Form, GamePresentation OriginalPresentation, GamePresentation Presentation, ScraperGameIds ScraperIds)>
         ReadGameForEditAsync(LibraryGame game) =>
-        RunLibraryIoAsync("读取游戏信息", () =>
+        RunLibraryIoAsync(ActivityPriority.ReadGameForEdit, "读取游戏信息", () =>
         {
             string id = game.Id;
             var original = _gameRepository.ReadForEdit(id);
@@ -777,7 +749,7 @@ public sealed partial class MainViewModel : ViewModelBase
     internal Task<LocalGameScan> ScanGamesAsync(string root, CancellationTokenSource cancellation)
     {
         var paths = LibraryGames.Select(card => card.Game.ExecutablePath).OfType<string>().ToArray();
-        return RunBackgroundAsync("Scanning local game folders", async token =>
+        return RunBackgroundAsync(ActivityPriority.ScanLocalGames, "Scanning local game folders", async token =>
         {
             var scan = await Task.Run(() => LocalGameScanner.Scan(root, paths, token), token);
 #if DEBUG
@@ -792,7 +764,7 @@ public sealed partial class MainViewModel : ViewModelBase
     internal async Task<IReadOnlyList<string>> ImportScannedGamesAsync(IReadOnlyList<ScannedGameImport> games,
         IReadOnlyDictionary<string, OpeningVideoChoice>? openingVideos = null)
     {
-        var imported = await RunLibraryIoAsync("写入批量扫描结果", () => _gameRepository.ImportScannedGamesWithExecutables(games));
+        var imported = await RunLibraryIoAsync(ActivityPriority.ImportScannedGames, "写入批量扫描结果", () => _gameRepository.ImportScannedGamesWithExecutables(games));
         foreach (var game in imported)
             StartSavedArtworkDownloads(game.Id, game.VndbId, game.Title);
 
@@ -803,13 +775,13 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task<(string? Description, ScrapedGameDetails? Details)> ReadScrapedDetailsAsync(
         string id, CancellationTokenSource? request = null) =>
-        RunBackgroundAsync("读取游戏资料", token => Task.Run(() => _gameRepository.ReadScrapedDetails(id), token), request);
+        RunBackgroundAsync(ActivityPriority.ReadGameDetails, "读取游戏资料", token => Task.Run(() => _gameRepository.ReadScrapedDetails(id), token), request);
 
     internal async Task<string> AddGameAsync(GameDraft game, ScrapedGame? metadata, byte[]? cover, string? openingVideo = null)
     {
         if (metadata is not null)
             metadata = await AttachSteamAppIdAsync(metadata);
-        string id = await RunLibraryIoAsync("添加游戏",
+        string id = await RunLibraryIoAsync(ActivityPriority.AddGame, "添加游戏",
             () => metadata is null ? _gameRepository.Add(game)
                 : _gameRepository.AddScrapedGame(game, metadata, cover, openingVideo));
         if (metadata is not null)
@@ -820,7 +792,7 @@ public sealed partial class MainViewModel : ViewModelBase
     internal async Task ApplyScrapedMetadataAsync(string id, ScrapedGame metadata, byte[]? cover, string? openingVideo = null)
     {
         metadata = await AttachSteamAppIdAsync(metadata);
-        string title = await RunLibraryIoAsync("更新刮削资料",
+        string title = await RunLibraryIoAsync(ActivityPriority.ApplyScrapedMetadata, "更新刮削资料",
             () => _gameRepository.ApplyScrapedMetadata(id, metadata, cover, openingVideo));
         StartSavedArtworkDownloads(id, metadata.VndbId, title);
     }
@@ -851,34 +823,6 @@ public sealed partial class MainViewModel : ViewModelBase
             _ = EnsureVndbArtworkAsync(id, vndbId, title, notifyFailure: true);
         else
             _ = PrefetchCharacterPortraitsAsync(id, title);
-    }
-
-    // One notification row per game: VNDB artwork and character portraits share it.
-    private readonly Dictionary<string, GameImageActivity> _imageActivityRows = [];
-
-    internal GameImageActivity BeginGameImageActivity(string gameId, string title)
-    {
-        lock (_imageActivityRows)
-        {
-            if (_imageActivityRows.TryGetValue(gameId, out var running))
-            {
-                running.AddReference();
-                return running;
-            }
-
-            var activity = new GameImageActivity(this, _imageDownloads, gameId, title, _shutdown);
-            _imageActivityRows[gameId] = activity;
-            return activity;
-        }
-    }
-
-    internal void EndImageActivityRow(GameImageActivity activity)
-    {
-        lock (_imageActivityRows)
-        {
-            if (_imageActivityRows.TryGetValue(activity.GameId, out var current) && ReferenceEquals(current, activity))
-                _imageActivityRows.Remove(activity.GameId);
-        }
     }
 
     internal bool HasOpeningVideo(string id) => _gameRepository.FindOpeningVideo(id) is not null;
@@ -917,9 +861,9 @@ public sealed partial class MainViewModel : ViewModelBase
             await ApplyScrapedMetadataAsync(target, metadata, cover, openingVideo);
             request.Token.ThrowIfCancellationRequested();
             if (coverUnavailable)
-                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning);
+                Notify("游戏信息已更新，封面暂不可用。", NotificationSeverity.Warning, priority: NotificationPriority.UpdatedGameCoverUnavailable);
             else if (openingVideo is null)
-                Notify("游戏信息已更新。", NotificationSeverity.Information);
+                Notify("游戏信息已更新。", NotificationSeverity.Information, priority: NotificationPriority.GameMetadataUpdated);
             return target;
         }
 
@@ -927,13 +871,14 @@ public sealed partial class MainViewModel : ViewModelBase
             executablePath is null ? null : Path.GetDirectoryName(executablePath), executablePath);
         string id = await AddGameAsync(draft, metadata, cover, openingVideo);
         if (coverUnavailable)
-            Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning);
+            Notify("游戏已添加，封面暂不可用。", NotificationSeverity.Warning, priority: NotificationPriority.AddedGameCoverUnavailable);
         return id;
     }
 
     internal async Task<(IReadOnlyList<IMetadataScraper> Sources, string? Warning)> ReadScraperSourcesAsync()
     {
-        using var activity = BeginBackgroundActivity("Reading scraper configuration");
+        using var activity = BeginBackgroundActivity("Reading scraper configuration",
+            priority: ActivityPriority.ReadScraperConfiguration);
         try
         {
             var sources = await _scrapers.GetSourcesAsync(_shutdown);
@@ -945,14 +890,14 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error) when (error is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
             string warning = $"无法读取刮削源配置，已加载内置来源。{error.Message}";
-            Notify(warning, NotificationSeverity.Warning);
+            Notify(warning, NotificationSeverity.Warning, priority: NotificationPriority.ScraperConfigurationReadFailed);
             return (_scrapers.BuiltInSources, warning);
         }
     }
 
     internal Task<ScraperSearchResult> SearchMetadataAsync(IMetadataScraper scraper, string title,
         CancellationTokenSource cancellation, bool showActivity = true) =>
-        RunBackgroundAsync($"Searching game info · {scraper.Name} · {title}", async token =>
+        RunBackgroundAsync(ActivityPriority.SearchMetadata, $"Searching game info · {scraper.Name} · {title}", async token =>
         {
             var result = await scraper.SearchAsync(title, token);
 #if DEBUG
@@ -964,13 +909,13 @@ public sealed partial class MainViewModel : ViewModelBase
     internal Task<ScrapedGame> ReadScraperDetailsAsync(ScraperSearchRow row, CancellationTokenSource cancellation,
         bool showActivity = true) =>
         row.Scraper is IMetadataScraperWithDetails scraper
-            ? RunBackgroundAsync($"Reading game info · {scraper.Name} · {row.Title}",
+            ? RunBackgroundAsync(ActivityPriority.ReadScraperMetadata, $"Reading game info · {scraper.Name} · {row.Title}",
                 token => scraper.ReadDetailsAsync(row.Game, token), cancellation, showActivity)
             : Task.FromResult(row.Game);
 
     internal Task<byte[]> DownloadScraperImageAsync(IMetadataScraper scraper, Uri address, bool original,
         CancellationTokenSource cancellation, bool showActivity = true) =>
-        RunBackgroundAsync($"Downloading image · {scraper.Name}",
+        RunBackgroundAsync(ActivityPriority.DownloadScraperImage, $"Downloading image · {scraper.Name}",
             token => _imageDownloads.RunAsync(() => scraper.DownloadImageAsync(address, original, token), token),
             cancellation, showActivity, notifyErrors: false);
 
@@ -980,7 +925,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
         using var activity = showActivity ? BeginBackgroundActivity($"Downloading cover · {scraper.Name} · {game.Title}",
-            cancellation: cancellation) : null;
+            cancellation: cancellation, priority: ActivityPriority.DownloadCover) : null;
         return await _imageDownloads.RunAsync(
             () => ScraperCover.LoadAsync(scraper, game, width, request.Token, failed, selected, preferOriginal), request.Token);
     }
@@ -1002,7 +947,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     internal Task<VndbArtworkGallery> GetVndbGalleryAsync(ScrapedGame game, CancellationTokenSource cancellation) =>
-        RunBackgroundAsync($"Reading VNDB gallery · {game.Title}",
+        RunBackgroundAsync(ActivityPriority.ReadVndbGallery, $"Reading VNDB gallery · {game.Title}",
             token => _vndbScraper.GetGalleryAsync(game with { Id = game.VndbId! }, token), cancellation, notifyErrors: false);
 
     internal Task<LocalVndbArtwork> ReadLocalVndbArtworkAsync(string id, string vndbId, CancellationToken token) =>
@@ -1084,7 +1029,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
                 if (attempt == attempts)
                 {
-                    NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，已尝试 {attempts} 次。",
+                    NotifyDownloadFailure(NotificationPriority.VndbArtworkRetriesExhausted, id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，已尝试 {attempts} 次。",
                         NotificationSeverity.Warning, RetryAsync);
                     return;
                 }
@@ -1099,7 +1044,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             Trace.TraceWarning($"Could not download VNDB artwork {vndbId}: {error.Message}");
             if (notifyFailure && !token.IsCancellationRequested)
-                NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败：{error.Message}",
+                NotifyDownloadFailure(NotificationPriority.VndbArtworkDownloadFailed, id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败：{error.Message}",
                     NotificationSeverity.Warning, RetryAsync);
         }
         finally
@@ -1118,7 +1063,7 @@ public sealed partial class MainViewModel : ViewModelBase
         var remaining = _vndbArtwork.GetCooldownRemaining(id, vndbId);
         var delay = remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(5);
         var retryRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        NotifyDownloadFailure(id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，{Math.Ceiling(delay.TotalSeconds)} 秒后自动重试。",
+        NotifyDownloadFailure(NotificationPriority.VndbArtworkRetryScheduled, id, RetryArtworkLabel, $"{title} · VNDB 图片下载失败，{Math.Ceiling(delay.TotalSeconds)} 秒后自动重试。",
             NotificationSeverity.Warning, () =>
             {
                 retryRequested.TrySetResult();
@@ -1145,13 +1090,15 @@ public sealed partial class MainViewModel : ViewModelBase
             throw new InvalidOperationException("这款游戏尚未关联 VNDB 条目。");
         if (string.IsNullOrWhiteSpace(_settings.VndbToken))
         {
-            Notify("请先在设置中保存带有 listread 权限的 VNDB API Token。", NotificationSeverity.Warning);
+            Notify("请先在设置中保存带有 listread 权限的 VNDB API Token。", NotificationSeverity.Warning,
+                priority: NotificationPriority.VndbTokenRequired);
             return null;
         }
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
         VndbPlayState? state;
-        using (BeginBackgroundActivity("Downloading VNDB play state", cancellation: request))
+        using (BeginBackgroundActivity("Downloading VNDB play state", cancellation: request,
+            priority: ActivityPriority.DownloadVndbPlayState))
         {
             try
             {
@@ -1171,7 +1118,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }
             catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                Notify(error.Message, NotificationSeverity.Warning);
+                Notify(error.Message, NotificationSeverity.Warning, priority: NotificationPriority.VndbPlayStateReadFailed);
                 return null;
             }
             catch (HttpRequestException error) when (error.StatusCode is null)
@@ -1190,7 +1137,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
         await RunLibraryViewUpdateAsync(async () =>
         {
-            await RunLibraryIoAsync("写入 VNDB 游玩状态", () => _gameRepository.ApplyVndbPlayState(game.Id, vndbId, state));
+            await RunLibraryIoAsync(ActivityPriority.SaveVndbPlayState, "写入 VNDB 游玩状态", () => _gameRepository.ApplyVndbPlayState(game.Id, vndbId, state));
             UpdatePlayState(game.Id, state.Status, state.Rating);
         });
         return state switch
@@ -1205,7 +1152,7 @@ public sealed partial class MainViewModel : ViewModelBase
         GamePresentation originalPresentation, GamePresentation presentation, ScraperGameIds scraperIds,
         IReadOnlyCollection<string> removedVndbBackdrops)
     {
-        await RunLibraryIoAsync("保存游戏信息", () => _gameRepository.Update(id, original, game with
+        await RunLibraryIoAsync(ActivityPriority.SaveGame, "保存游戏信息", () => _gameRepository.Update(id, original, game with
         {
             CoverPath = (game.CoverPath ?? "") == (form.CoverPath ?? "") ? original.CoverPath : game.CoverPath,
             BannerPath = (game.BannerPath ?? "") == (form.BannerPath ?? "") ? original.BannerPath : game.BannerPath
@@ -1238,7 +1185,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal Task SetGamePlayStatusAsync(string id, string status) => RunLibraryViewUpdateAsync(async () =>
     {
-        await RunLibraryIoAsync("更新游玩状态", () => _gameRepository.SetPlayStatus(id, status));
+        await RunLibraryIoAsync(ActivityPriority.SavePlayStatus, "更新游玩状态", () => _gameRepository.SetPlayStatus(id, status));
         UpdatePlayState(id, status, rating: null);
     });
 
@@ -1292,21 +1239,21 @@ public sealed partial class MainViewModel : ViewModelBase
         try
         {
             string title = $"正在删除 {targets.Length} 款游戏";
-            using var activity = BeginBackgroundActivity(title, isInformation: true);
+            using var activity = BeginBackgroundActivity(title, isInformation: true, priority: ActivityPriority.RemoveGames);
             await StopGameDownloadsAsync(targets);
 
             // A playing OP can keep its file open on Windows while the repository tries to delete it.
             if (HomePlaybackStopRequested is { } stopPlayback)
                 await stopPlayback();
 
-            var deferred = await RunBackgroundAsync(title,
+            var deferred = await RunBackgroundAsync(ActivityPriority.RemoveGames, title,
                 token => Task.Run(() => _gameRepository.RemoveMany(targets), token), showActivity: false);
             foreach (string id in targets)
                 ClearDownloadRetries(id);
             if (deferred.Count > 0)
             {
                 Notify($"{DescribeRemovedGames(targets)}已从库中移除，有 {deferred.Count} 个数据文件夹将于下次启动时重试清理。",
-                    NotificationSeverity.Warning);
+                    NotificationSeverity.Warning, priority: NotificationPriority.GameRemovalCleanupDeferred);
             }
         }
         finally
@@ -1341,15 +1288,6 @@ public sealed partial class MainViewModel : ViewModelBase
         };
     }
 
-    private Task<T> RunLibraryIoAsync<T>(string title, Func<T> operation) =>
-        RunBackgroundAsync(title, token => Task.Run(operation, token));
-
-    private Task RunLibraryIoAsync(string title, Action operation) => RunLibraryIoAsync(title, () =>
-    {
-        operation();
-        return true;
-    });
-
     internal async Task<SteamStoreClient.SteamTrailer?> FindSteamOpeningVideoAsync(ScrapedGame metadata, CancellationToken token)
     {
         string? appId = metadata.Details?.SteamAppId;
@@ -1362,64 +1300,6 @@ public sealed partial class MainViewModel : ViewModelBase
 
         appId ??= await _steamStore.FindAppIdAsync(metadata.Title, token);
         return string.IsNullOrEmpty(appId) ? null : await _steamStore.ReadOpeningMovieAsync(appId, token);
-    }
-
-    private async Task<T> RunBackgroundAsync<T>(string title, Func<CancellationToken, Task<T>> operation,
-        CancellationTokenSource? cancellation = null, bool showActivity = true, bool notifyErrors = true)
-    {
-        using var request = cancellation is null ? null : CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cancellation.Token);
-        var token = request?.Token ?? _shutdown;
-        using var activity = showActivity ? BeginBackgroundActivity(title, cancellation: cancellation) : null;
-#if DEBUG
-        if (!showActivity)
-            Trace.TraceInformation($"Started: {title}");
-#endif
-        try
-        {
-            var result = await operation(token);
-            request?.Token.ThrowIfCancellationRequested();
-#if DEBUG
-            Trace.TraceInformation($"Finished: {title}");
-#endif
-            return result;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-#if DEBUG
-            Trace.TraceInformation($"Cancelled: {title}");
-#endif
-            throw;
-        }
-        catch (Exception error)
-        {
-#if DEBUG
-            if (notifyErrors)
-                Trace.TraceError($"Failed: {title}{Environment.NewLine}{error}");
-            else
-                Trace.TraceWarning($"Failed: {title}{Environment.NewLine}{error}");
-#endif
-            if (notifyErrors)
-                AddNotification(error.Message, NotificationSeverity.Error);
-            throw;
-        }
-    }
-
-    internal BackgroundActivity BeginBackgroundActivity(string title, int? total = null,
-        CancellationTokenSource? cancellation = null, bool isInformation = false)
-    {
-#if DEBUG
-        Trace.TraceInformation($"Started: {title}");
-#endif
-        var activity = new BackgroundActivity(this, title, total, cancellation, isInformation);
-        BackgroundActivities.Add(activity);
-        IsBackgroundActivityRunning = true;
-        return activity;
-    }
-
-    internal void EndBackgroundActivity(BackgroundActivity activity)
-    {
-        BackgroundActivities.Remove(activity);
-        IsBackgroundActivityRunning = BackgroundActivities.Count != 0;
     }
 
     private async Task RunLibraryViewUpdateAsync(Func<Task> update)
@@ -1439,7 +1319,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         try
         {
-            var games = await RunLibraryIoAsync("刷新游戏库", () => ReadLibraryCards(_shutdown));
+            var games = await RunLibraryIoAsync(ActivityPriority.RefreshLibrary, "刷新游戏库", () => ReadLibraryCards(_shutdown));
             if (revealAddedGame)
             {
                 SearchText = null;
@@ -1455,7 +1335,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            ReportError("无法刷新游戏库", error);
+            ReportError(NotificationPriority.LibraryRefreshFailed, "无法刷新游戏库", error);
         }
     });
 
@@ -1503,7 +1383,7 @@ public sealed partial class MainViewModel : ViewModelBase
             if (LocalGameExecutable.CurrentStatus(game.InstallDirectory, executable) == "missing_path")
             {
                 await RefreshLibraryAsync();
-                Notify("游戏路径已失效，请在游戏库中重新绑定启动文件。", NotificationSeverity.Warning);
+                Notify("游戏路径已失效，请在游戏库中重新绑定启动文件。", NotificationSeverity.Warning, priority: NotificationPriority.MissingLaunchPath);
                 return;
             }
 
@@ -1528,7 +1408,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             if (LocalGameExecutable.CurrentStatus(game.InstallDirectory, executable) == "missing_path")
                 await RefreshLibraryAsync();
-            ReportError("无法启动游戏", error);
+            ReportError(NotificationPriority.GameLaunchFailed, "无法启动游戏", error);
         }
     }
 
@@ -1564,7 +1444,7 @@ public sealed partial class MainViewModel : ViewModelBase
             }
             catch (Exception error)
             {
-                ReportError("无法记录游玩时长", error);
+                ReportError(NotificationPriority.PlaytimeRecordFailed, "无法记录游玩时长", error);
             }
         }
     }
@@ -1578,7 +1458,7 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private async Task SaveThemeAsync(ThemeOption choice)
     {
-        using var activity = BeginBackgroundActivity("Saving theme settings");
+        using var activity = BeginBackgroundActivity("Saving theme settings", priority: ActivityPriority.SaveTheme);
         IsSavingTheme = true;
         var previousTheme = Theme;
         Theme = choice.Variant;
@@ -1590,7 +1470,7 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             Theme = previousTheme;
             SelectedTheme = ThemeOptions.FirstOrDefault(option => option.Id == _settings.Theme) ?? ThemeOptions[0];
-            ReportError("无法保存主题设置", error);
+            ReportError(NotificationPriority.ThemeSaveFailed, "无法保存主题设置", error);
         }
         finally
         {
@@ -1602,7 +1482,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private async Task ToggleGpuAccelerationAsync()
     {
         bool enabled = !GpuAccelerationEnabled;
-        if (await TrySaveSettingsAsync(settings => settings with { GpuAccelerationEnabled = enabled },
+        if (await TrySaveSettingsAsync(NotificationPriority.GpuAccelerationSaveFailed, settings => settings with { GpuAccelerationEnabled = enabled },
                 "无法保存 GPU 加速设置", () => OnPropertyChanged(nameof(GpuAccelerationEnabled))))
             GpuAccelerationEnabled = enabled;
     }
@@ -1614,11 +1494,11 @@ public sealed partial class MainViewModel : ViewModelBase
         string? token = VndbTokenInput?.Trim();
         if (!string.IsNullOrEmpty(token) && token.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
         {
-            Notify("VNDB API Token 格式无效。", NotificationSeverity.Warning);
+            Notify("VNDB API Token 格式无效。", NotificationSeverity.Warning, priority: NotificationPriority.InvalidVndbToken);
             return;
         }
 
-        if (await TrySaveSettingsAsync(settings => settings with { VndbToken = string.IsNullOrEmpty(token) ? null : token },
+        if (await TrySaveSettingsAsync(NotificationPriority.VndbTokenSaveFailed, settings => settings with { VndbToken = string.IsNullOrEmpty(token) ? null : token },
                 "无法保存 VNDB Token"))
             VndbTokenNotice = string.IsNullOrEmpty(token) ? "VNDB Token 已移除。" : "VNDB Token 已保存。";
     }
@@ -1637,7 +1517,7 @@ public sealed partial class MainViewModel : ViewModelBase
         DownloadSettingsNotice = null;
         int images = Math.Clamp(ImageDownloadConcurrencyInput, DownloadSlots.Minimum, DownloadSlots.Maximum);
         int videos = Math.Clamp(VideoDownloadConcurrencyInput, 1, MaximumVideoDownloadConcurrency);
-        if (!await TrySaveSettingsAsync(settings => settings with
+        if (!await TrySaveSettingsAsync(NotificationPriority.DownloadSettingsSaveFailed, settings => settings with
             {
                 ImageDownloadConcurrency = images,
                 // Character art shares the same queue now; keep the legacy field in sync so an old
@@ -1672,7 +1552,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            ReportError("无法打开刮削源配置", error);
+            ReportError(NotificationPriority.ScraperConfigurationOpenFailed, "无法打开刮削源配置", error);
         }
     }
 
@@ -1696,7 +1576,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     // Settings the user edits from the UI share one failure policy: roll the control back, report the
     // error, and stay quiet when the write was cancelled by shutdown.
-    private async Task<bool> TrySaveSettingsAsync(Func<AppSettings, AppSettings> update, string errorMessage,
+    private async Task<bool> TrySaveSettingsAsync(int failurePriority, Func<AppSettings, AppSettings> update, string errorMessage,
         Action? rollback = null)
     {
         try
@@ -1711,7 +1591,7 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             rollback?.Invoke();
-            ReportError(errorMessage, error);
+            ReportError(failurePriority, errorMessage, error);
             return false;
         }
     }
@@ -1721,7 +1601,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     internal async Task SetPluginEnabledAsync(PluginOption option, bool enabled)
     {
-        using var activity = BeginBackgroundActivity("Updating plugin state");
+        using var activity = BeginBackgroundActivity("Updating plugin state", priority: ActivityPriority.TogglePlugin);
         try
         {
             await Task.Run(() => _pluginHost.SetEnabledAsync(option.Info.Id, enabled, _shutdown), _shutdown);
@@ -1731,7 +1611,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
         catch (Exception error)
         {
-            ReportError("无法切换插件", error);
+            ReportError(NotificationPriority.PluginToggleFailed, "无法切换插件", error);
         }
         finally
         {
@@ -1760,107 +1640,6 @@ public sealed partial class MainViewModel : ViewModelBase
             if (!Pages.Any(page => page.Id == plugin.Id))
                 Pages.Add(new(plugin.Id, plugin.NavigationTitle, plugin.Description, "FluentIconPuzzlePieceRegular"));
         }
-    }
-
-    private void ReportError(string message, Exception error)
-    {
-        Trace.TraceError($"{message}{Environment.NewLine}{error}");
-        AddNotification($"{message}。{error.Message}", NotificationSeverity.Error);
-    }
-
-    internal void Notify(string message, NotificationSeverity severity = NotificationSeverity.Error,
-        NotificationRetry? retry = null)
-    {
-#if DEBUG
-        if (severity == NotificationSeverity.Information)
-            Trace.TraceInformation(message);
-        else if (severity == NotificationSeverity.Warning)
-            Trace.TraceWarning(message);
-        else
-            Trace.TraceError(message);
-#endif
-        AddNotification(message, severity, retry);
-    }
-
-    private void NotifyDownloadFailure(string id, string retryLabel, string message, NotificationSeverity severity,
-        Func<Task> retry)
-    {
-        ClearDownloadRetries(id, retryLabel);
-        AsyncRelayCommand? command = null;
-        command = new AsyncRelayCommand(() =>
-        {
-            if (_shutdown.IsCancellationRequested || _removingGameIds.Contains(id))
-                return Task.CompletedTask;
-
-            return RemoveNotification(entry => entry.Retry is { } action && ReferenceEquals(action.Command, command))
-                ? retry()
-                : Task.CompletedTask;
-        });
-        Notify(message, severity, new NotificationRetry(id, retryLabel, command));
-    }
-
-    private void ClearDownloadRetries(string id, string? retryLabel = null)
-    {
-        for (int i = 0; i < _notifications.Count; i++)
-        {
-            var entry = _notifications[i];
-            if (entry.Retry is { } retry && retry.GameId == id && (retryLabel is null || retry.Label == retryLabel))
-                _notifications[i] = entry with { Retry = null };
-        }
-    }
-
-    private void AddNotification(string message, NotificationSeverity severity, NotificationRetry? retry = null)
-    {
-        if (retry is null && _notifications.Any(entry => !entry.IsRead && entry.Message == message && entry.Severity == severity))
-            return;
-
-        var notification = new BackgroundNotification(message, severity, DateTime.Now) { Retry = retry };
-        int index = _notifications.TakeWhile(entry => entry.Severity > severity).Count();
-        _notifications.Insert(index, notification);
-        HasNotifications = true;
-        if (HighestUnreadNotificationSeverity is not { } highest || severity > highest)
-            HighestUnreadNotificationSeverity = severity;
-    }
-
-    internal void MarkNotificationsRead()
-    {
-        if (!HasUnreadNotifications)
-            return;
-
-        // 打开通知列表只更新未读状态，历史留在列表中供用户回看。
-        for (int index = 0; index < _notifications.Count; index++)
-            if (!_notifications[index].IsRead)
-                _notifications[index] = _notifications[index] with { IsRead = true };
-
-        HighestUnreadNotificationSeverity = null;
-    }
-
-    [RelayCommand]
-    private void ClearNotification(BackgroundNotification? notification) =>
-        RemoveNotification(entry => ReferenceEquals(entry, notification));
-
-    private bool RemoveNotification(Predicate<BackgroundNotification> matches)
-    {
-        for (int index = 0; index < _notifications.Count; index++)
-        {
-            if (!matches(_notifications[index]))
-                continue;
-
-            _notifications.RemoveAt(index);
-            HasNotifications = _notifications.Count != 0;
-            HighestUnreadNotificationSeverity = _notifications.FirstOrDefault(entry => !entry.IsRead)?.Severity;
-            return true;
-        }
-
-        return false;
-    }
-
-    [RelayCommand]
-    private void ClearNotifications()
-    {
-        _notifications.Clear();
-        HasNotifications = false;
-        HighestUnreadNotificationSeverity = null;
     }
 }
 

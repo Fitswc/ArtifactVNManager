@@ -198,7 +198,8 @@ public partial class BatchMetadataWindow : WorkWindow
         UpdateActions();
         try
         {
-            using var activity = _library.BeginBackgroundActivity("Batch searching game info", pending.Length, request);
+            using var activity = _library.BeginBackgroundActivity("Batch searching game info", pending.Length, request,
+                priority: ActivityPriority.BatchMetadataSearch);
             for (int index = 0; index < pending.Length; index++)
             {
                 request.Token.ThrowIfCancellationRequested();
@@ -223,7 +224,7 @@ public partial class BatchMetadataWindow : WorkWindow
 
                 if (_closed)
                     break;
-                activity.Completed = index + 1;
+                activity.ReportProgress(index + 1);
                 if (game == CurrentGame)
                     ShowResults();
                 if (!keepSearching)
@@ -342,7 +343,7 @@ public partial class BatchMetadataWindow : WorkWindow
         if (_closed)
             return null;
 
-        _thumbnailActivity ??= _library!.BeginBackgroundActivity("正在加载缩略图");
+        _thumbnailActivity ??= _library!.BeginBackgroundActivity("正在加载缩略图", priority: ActivityPriority.BatchThumbnails);
         _activeThumbnailLoads++;
         try
         {
@@ -443,7 +444,8 @@ public partial class BatchMetadataWindow : WorkWindow
             int remainingCoverBytes = CoverCacheBudget;
             bool hasUncachedCovers = false;
             var imports = new List<ScannedGameImport>(_rows.Length);
-            using (var activity = _library.BeginBackgroundActivity("Preparing batch import", _rows.Length, request))
+            using (var activity = _library.BeginBackgroundActivity("Preparing batch import", _rows.Length, request,
+                priority: ActivityPriority.BatchImport))
             {
                 foreach (var group in _rows.Chunk(_library.ImageDownloadConcurrency))
                 {
@@ -514,7 +516,7 @@ public partial class BatchMetadataWindow : WorkWindow
                 cover = await _library!.ReadCoverForImportAsync(match.Scraper, metadata, request, showActivity: false);
         }
 
-        activity.Completed++;
+        activity.Advance();
         if (!_closed)
             BatchStatus.Text = $"正在准备入库 {activity.Completed} / {_rows.Length}";
         return (new ScannedGameImport(row.Candidate, metadata, cover), hasCover);
