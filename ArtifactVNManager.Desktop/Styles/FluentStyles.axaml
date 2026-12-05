@@ -40,7 +40,9 @@
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="OverlayPopupHost">
-        <Setter Property="Background" Value="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
+        <Setter Property="Background">
+            <SolidColorBrush Color="{DynamicResource SolidBackgroundFillColorBase}" Opacity="0.9" />
+        </Setter>
         <Setter Property="Template">
             <ControlTemplate>
                 <Panel>
