@@ -61,6 +61,8 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
         _ => "未安装"
     };
 
+    public bool NotInstalled => Game.LocalStatus is not ("installed" or "missing_path");
+
     private string? ReleaseYear => GameReleaseDate.GetYear(Game.ReleaseDate)?.ToString(CultureInfo.InvariantCulture);
 
     public bool CanLaunch => Game.LocalStatus == "installed"
