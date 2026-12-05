@@ -47,55 +47,19 @@
                     </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
-
-            <SolidColorBrush x:Key="DetailActionText" Color="#F6F8FC" />
-            <ControlTheme x:Key="DetailAction" TargetType="Button">
-                <Setter Property="MinHeight" Value="42" />
-                <Setter Property="Padding" Value="15,8" />
-                <Setter Property="CornerRadius" Value="21" />
-                <Setter Property="BorderThickness" Value="2" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="#394555" />
-                <Setter Property="Foreground" Value="{DynamicResource DetailActionText}" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="Template">
-                    <ControlTemplate>
-                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          Background="{TemplateBinding Background}" Foreground="{TemplateBinding Foreground}"
-                                          BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                          CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
-                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </ControlTemplate>
-                </Setter>
-                <Style Selector="^:pointerover">
-                    <Setter Property="Background" Value="#4B5C73" />
-                </Style>
-                <Style Selector="^:pressed">
-                    <Setter Property="Background" Value="#293444" />
-                </Style>
-                <Style Selector="^.launch">
-                    <Setter Property="Background" Value="#DCEBFF" />
-                    <Setter Property="Foreground" Value="#17263B" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                </Style>
-                <Style Selector="^.launch:pointerover">
-                    <Setter Property="Background" Value="White" />
-                </Style>
-                <Style Selector="^.launch:pressed">
-                    <Setter Property="Background" Value="#B8CDE9" />
-                </Style>
-                <Style Selector="^:focus-visible">
-                    <Setter Property="BorderBrush" Value="#7BB6F8" />
-                </Style>
-                <Style Selector="^:disabled">
-                    <Setter Property="Opacity" Value="0.52" />
-                </Style>
-            </ControlTheme>
         </ResourceDictionary>
     </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Button.detailAction">
+            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Effect">
+                <DropShadowEffect OffsetX="0" OffsetY="8" BlurRadius="16" Opacity="0.14" Color="Black" />
+            </Setter>
+        </Style>
+    </UserControl.Styles>
 
     <Border Margin="0,8,8,8" CornerRadius="{DynamicResource OverlayCornerRadius}" ClipToBounds="True"
             Background="{DynamicResource DetailSurface}"
@@ -122,10 +86,16 @@
                     </Panel>
                 </Canvas>
 
-                <Button x:Name="BackToLibrary" Content="{Binding BackLabel, StringFormat='‹  {0}'}"
+                <Button Grid.Row="0" x:Name="BackToLibrary" Classes="detailAction quiet"
                         Margin="28,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                        Theme="{StaticResource DetailAction}"
-                        Command="{Binding Library.BackFromGameDetailsCommand}" AutomationProperties.Name="{Binding BackLabel}" />
+                        Command="{Binding Library.BackFromGameDetailsCommand}"
+                        AutomationProperties.Name="{Binding BackLabel}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Width="14" Height="14" VerticalAlignment="Center"
+                                  Data="{DynamicResource FluentIconChevronLeftRegular}" />
+                        <TextBlock Text="{Binding BackLabel}" />
+                    </StackPanel>
+                </Button>
 
                 <Grid Grid.Row="1" Margin="28,16,36,14" ColumnDefinitions="Auto,*" VerticalAlignment="Top">
                     <Border Width="288" Height="432" CornerRadius="10" ClipToBounds="True"
@@ -159,27 +129,28 @@
                             <TextBlock x:Name="DetailEstimatedPlaytime" Text="{Binding EstimatedPlaytime, StringFormat='预计时长 {0}'}"
                                        Foreground="{DynamicResource DetailSecondaryText}"
                                        IsVisible="{Binding EstimatedPlaytime, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock Text="{Binding Card.Playtime, StringFormat='游玩 {0}'}"
-                                       Foreground="{DynamicResource DetailSecondaryText}"
-                                       IsVisible="{Binding Card.Playtime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <TextBlock x:Name="DetailPlaytime"
+                                       Text="{Binding Card.RecordedPlaytime, StringFormat='已游玩 {0}'}"
+                                       Foreground="{DynamicResource DetailSecondaryText}" />
                         </WrapPanel>
 
                         <WrapPanel ItemSpacing="8" LineSpacing="8">
-                            <Button Classes="launch" Theme="{StaticResource DetailAction}" Command="{Binding LaunchCommand}"
-                                    IsEnabled="{Binding Card.CanLaunch}">
+                            <Button Classes="detailAction accent" Command="{Binding LaunchCommand}"
+                                    IsEnabled="{Binding Card.CanLaunch}" AutomationProperties.Name="启动游戏">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <PathIcon Width="15" Height="15" VerticalAlignment="Center"
                                               Data="{DynamicResource FluentIconPlayRegular}" />
                                     <TextBlock Text="启动游戏" />
                                 </StackPanel>
                             </Button>
-                            <Button Content="修改信息" Theme="{StaticResource DetailAction}" Command="{Binding EditCommand}" />
-                            <Button Content="搜索游戏信息" Theme="{StaticResource DetailAction}" Command="{Binding SearchCommand}" />
-                            <Button Content="打开来源网页" Theme="{StaticResource DetailAction}" Command="{Binding OpenSourceCommand}"
+                            <Button Content="修改信息" Classes="detailAction" Command="{Binding EditCommand}" />
+                            <Button Content="搜索游戏信息" Classes="detailAction" Command="{Binding SearchCommand}" />
+                            <Button Content="打开来源网页" Classes="detailAction" Command="{Binding OpenSourceCommand}"
                                     IsVisible="{Binding HasSourcePage}" />
-                            <Button Content="下载 VNDB 游玩状态" Theme="{StaticResource DetailAction}" Command="{Binding SyncPlayStateCommand}"
+                            <Button Content="下载 VNDB 游玩状态" Classes="detailAction"
+                                    Command="{Binding SyncPlayStateCommand}"
                                     IsVisible="{Binding Card.Game.VndbId, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <Button Content="{Binding TitleToggleLabel}" Theme="{StaticResource DetailAction}"
+                            <Button Content="{Binding TitleToggleLabel}" Classes="detailAction"
                                     Command="{Binding ToggleTitleCommand}" IsVisible="{Binding HasAlternateTitle}" />
                         </WrapPanel>
 
@@ -228,6 +199,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:CharacterCard">
                                 <Border Width="136" CornerRadius="10" ClipToBounds="True"
+                                        BoxShadow="0 8 16 0 #24000000, 0 0 2 0 #1F000000"
                                         Background="{DynamicResource CharacterCaptionSurface}"
                                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                     <Grid RowDefinitions="136,*">

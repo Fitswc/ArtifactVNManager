@@ -50,6 +50,29 @@ public sealed class GameRepositoryMetadataTests : IDisposable
     }
 
     [Fact]
+    public void VndbPlayStateOnlyAppliesToMatchingVndbId()
+    {
+        var metadata = new ScrapedGame("vndb", "v1", "同步游戏", Details: new ScrapedGameDetails(VndbId: "v1"));
+        string id = _repository.AddScrapedGame(new GameDraft("同步游戏"), metadata);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            _repository.ApplyVndbPlayState(id, "other", new VndbPlayState("completed", 9)));
+        Assert.Equal("want_to_play", Status(id));
+
+        _repository.ApplyVndbPlayState(id, "v1", new VndbPlayState("completed", 9));
+        Assert.Equal("completed", Status(id));
+        Assert.Equal(9, Rating(id));
+    }
+
+    private string Status(string id) =>
+        Assert.Single(new LocalDatabases(_paths).ReadLibraryGames(TestContext.Current.CancellationToken),
+            candidate => candidate.Id == id).Status;
+
+    private double? Rating(string id) =>
+        Assert.Single(new LocalDatabases(_paths).ReadLibraryGames(TestContext.Current.CancellationToken),
+            candidate => candidate.Id == id).Rating;
+
+    [Fact]
     public void PlayStatusIsValidatedAndPersisted()
     {
         string id = _repository.Add(new GameDraft("状态测试"));

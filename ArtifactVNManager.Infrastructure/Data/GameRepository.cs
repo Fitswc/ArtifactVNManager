@@ -877,13 +877,25 @@ public sealed partial class GameRepository(AppDataPaths paths)
         }
     }
 
+    public long? AddPlaytime(string id, long seconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seconds);
+        using var connection = Open(SqliteOpenMode.ReadWrite);
+        using var command = LocalDatabases.Command(connection, "add-library-playtime.sql");
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$seconds", seconds);
+        return (long?)command.ExecuteScalar();
+    }
+
     public void SetPlayStatus(string id, string status)
     {
         ValidatePlayStatus(status);
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var command = LocalDatabases.Command(connection, "update-library-play-status.sql");
+        using var command = LocalDatabases.Command(connection, "update-library-play-state.sql");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$status", status);
+        command.Parameters.AddWithValue("$rating", DBNull.Value);
+        command.Parameters.AddWithValue("$vndb_id", DBNull.Value);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         ExecuteForGame(command);
     }
@@ -898,7 +910,7 @@ public sealed partial class GameRepository(AppDataPaths paths)
             return;
 
         using var connection = Open(SqliteOpenMode.ReadWrite);
-        using var command = LocalDatabases.Command(connection, "sync-vndb-play-state.sql");
+        using var command = LocalDatabases.Command(connection, "update-library-play-state.sql");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$vndb_id", vndbId);
         command.Parameters.AddWithValue("$status", (object?)state.Status ?? DBNull.Value);

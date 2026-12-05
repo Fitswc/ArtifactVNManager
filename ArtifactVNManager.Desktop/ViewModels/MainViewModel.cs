@@ -1510,11 +1510,16 @@ public sealed partial class MainViewModel : ViewModelBase
             var workingDirectory = game.InstallDirectory is { Length: > 0 } install
                 && Path.IsPathFullyQualified(install) && Directory.Exists(install)
                     ? install : Path.GetDirectoryName(executable)!;
-            using var process = Process.Start(new ProcessStartInfo(executable, game.LaunchArguments ?? "")
+            bool useShellExecute = LocalGameExecutable.IsAppBundle(executable);
+            var process = Process.Start(new ProcessStartInfo(executable, game.LaunchArguments ?? "")
             {
                 WorkingDirectory = workingDirectory,
-                UseShellExecute = LocalGameExecutable.IsAppBundle(executable)
+                UseShellExecute = useShellExecute
             });
+            if (useShellExecute)
+                process?.Dispose();
+            else if (process is not null)
+                _ = RecordGamePlaytimeAsync(game.Id, process);
 #if DEBUG
             Trace.TraceInformation($"Launch request sent: {game.Title} · {game.Id}");
 #endif
@@ -1524,6 +1529,43 @@ public sealed partial class MainViewModel : ViewModelBase
             if (LocalGameExecutable.CurrentStatus(game.InstallDirectory, executable) == "missing_path")
                 await RefreshLibraryAsync();
             ReportError("无法启动游戏", error);
+        }
+    }
+
+    private async Task RecordGamePlaytimeAsync(string gameId, Process process)
+    {
+        // shortcut: 只记录启动器直接启动且已退出的进程。需要跨应用退出或追踪子进程时再扩展。
+        using (process)
+        {
+            long started = Stopwatch.GetTimestamp();
+            try
+            {
+                await process.WaitForExitAsync(_shutdown);
+                long seconds = Stopwatch.GetElapsedTime(started).Ticks / TimeSpan.TicksPerSecond;
+                if (seconds == 0)
+                    return;
+
+                await RunLibraryViewUpdateAsync(async () =>
+                {
+                    long? total = await Task.Run(() => _gameRepository.AddPlaytime(gameId, seconds), _shutdown);
+                    if (total is not { } playtime || LibraryGames.FirstOrDefault(item => item.Game.Id == gameId) is not { } card)
+                        return;
+
+                    card.ApplyPlaytime(playtime);
+                    if (SelectedGame == card)
+                    {
+                        OnPropertyChanged(nameof(FeaturedPlaytime));
+                        OnPropertyChanged(nameof(HasFeaturedPlaytime));
+                    }
+                });
+            }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+            {
+            }
+            catch (Exception error)
+            {
+                ReportError("无法记录游玩时长", error);
+            }
         }
     }
 

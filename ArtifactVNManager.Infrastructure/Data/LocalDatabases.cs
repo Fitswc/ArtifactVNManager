@@ -126,7 +126,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         string? mode;
         try
         {
-            command.CommandText = ReadSql("enable-wal.sql");
+            command.CommandText = "PRAGMA journal_mode = WAL;";
             mode = command.ExecuteScalar() as string;
         }
         catch (SqliteException)
@@ -137,7 +137,7 @@ public sealed class LocalDatabases(AppDataPaths paths)
         if (string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
             return;
 
-        command.CommandText = ReadSql("enable-delete-journal.sql");
+        command.CommandText = "PRAGMA journal_mode = DELETE;";
         if (!string.Equals(command.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"SQLite could not configure the journal mode for {Path.GetFileName(path)}.");
 

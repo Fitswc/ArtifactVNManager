@@ -46,6 +46,13 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
     public string? Developer => Game.Developer;
     public string? Playtime => Game.PlaytimeSeconds > 0
         ? $"{Game.PlaytimeSeconds / 3600}:{Game.PlaytimeSeconds / 60 % 60:00}" : null;
+    public string RecordedPlaytime => Game.PlaytimeSeconds switch
+    {
+        <= 0 => "0 分钟",
+        < 60 => $"{Game.PlaytimeSeconds} 秒",
+        < 3600 => $"{Game.PlaytimeSeconds / 60} 分钟",
+        _ => $"{Game.PlaytimeSeconds / 3600} 小时 {Game.PlaytimeSeconds / 60 % 60} 分钟"
+    };
     public string[] Tags { get; } = game.Tags.Take(8).ToArray();
     public string Installation => Game.LocalStatus switch
     {
@@ -62,6 +69,14 @@ public sealed class GameCard(LibraryGame game) : ObservableObject
 
     public bool Matches(string search) => new[] { Game.Title, Game.OriginalTitle, Game.TranslatedTitle, Game.Developer }
         .Concat(Game.Tags).Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+
+    internal void ApplyPlaytime(long seconds)
+    {
+        Game = Game with { PlaytimeSeconds = seconds };
+        OnPropertyChanged(nameof(Game));
+        OnPropertyChanged(nameof(Playtime));
+        OnPropertyChanged(nameof(RecordedPlaytime));
+    }
 
     internal void ApplyPlayState(string status, double? rating)
     {
